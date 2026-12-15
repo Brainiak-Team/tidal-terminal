@@ -1,0 +1,5 @@
+node_modules/
+web/dist/
+data/
+tidal.config.json
+*.log

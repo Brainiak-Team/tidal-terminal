@@ -1,0 +1,60 @@
+import Database from "better-sqlite3";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+
+/**
+ * Interface state (D63): strip order, switch states, allowlists, settings, drafts. Part A holds settings only;
+ * later releases add their tables as new migrations. The metrics log shares the file.
+ */
+const migrations: string[] = [
+  `CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);`,
+  `CREATE TABLE metric_events (
+     id INTEGER PRIMARY KEY,
+     at INTEGER NOT NULL,
+     channel TEXT NOT NULL,
+     identity TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     exchange TEXT,
+     tokens INTEGER,
+     ok INTEGER NOT NULL DEFAULT 1,
+     detail TEXT
+   );
+   CREATE INDEX metric_events_at ON metric_events(at);`,
+  `CREATE TABLE gate_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, peer TEXT, login TEXT, path TEXT, reason TEXT NOT NULL);`,
+];
+
+export type Db = Database.Database;
+
+export function openDb(file: string): Db {
+  if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
+  const db = new Database(file);
+  db.pragma("journal_mode = WAL");
+  db.pragma("foreign_keys = ON");
+  migrate(db);
+  return db;
+}
+
+function migrate(db: Db): void {
+  const version = db.pragma("user_version", { simple: true }) as number;
+  for (let v = version; v < migrations.length; v++) {
+    db.transaction(() => {
+      db.exec(migrations[v]);
+      db.pragma(`user_version = ${v + 1}`);
+    })();
+  }
+}
+
+export class Settings {
+  private readonly db: Db;
+  constructor(db: Db) { this.db = db; }
+
+  get<T>(key: string): T | undefined {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined;
+    return row ? (JSON.parse(row.value) as T) : undefined;
+  }
+
+  set(key: string, value: unknown): void {
+    this.db.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+      .run(key, JSON.stringify(value), Date.now());
+  }
+}
