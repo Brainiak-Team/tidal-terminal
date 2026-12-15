@@ -9,6 +9,18 @@ export interface IdentityConfig {
   profile: string;
 }
 
+/** An agent with a standing chat (D17, D24): reached from Mainiak's work identity in one chat (D8). */
+export interface AgentConfig {
+  /** Short name, as the strip shows it ("alleniak"). */
+  id: string;
+  /** Placeholder glyph code from the design set (D68): pa, al, re, pi, li, cr. */
+  glyph: string;
+  /** The standing chat: a chat id of the work identity. */
+  chat: string;
+  /** The agent's own identity when Tidal runs its daemon (after cutover); its daemon down means the light is down. */
+  identity?: string;
+}
+
 export interface Config {
   /** Address the server listens on. Tailscale Serve proxies to it, so it stays on loopback (D5). */
   host: string;
@@ -26,6 +38,10 @@ export interface Config {
     home: string;
     identities: IdentityConfig[];
   };
+  /** Standing chats (release 1): the identity Mainiak speaks as, and the agents in the strip. */
+  standing: { identity: string | null; agents: AgentConfig[] };
+  /** Test stand-ins (a settable working light). Never on in a real install. */
+  dev: boolean;
   metrics: {
     /** Where the weekly note is written (D55). Part A: a test folder, never the vault. */
     noteDir: string;
@@ -38,6 +54,8 @@ export const defaults: Omit<Config, "allowedLogin"> = {
   trustedProxies: ["127.0.0.1", "::1", "::ffff:127.0.0.1"],
   dataDir: "data",
   ghostly: { bin: "ghostly", home: "data/ghostly", identities: [] },
+  standing: { identity: null, agents: [] },
+  dev: false,
   metrics: { noteDir: "data/notes" },
 };
 
@@ -56,6 +74,7 @@ export function resolveConfig(raw: Partial<Config>, base: string): Config {
     ...raw,
     allowedLogin: raw.allowedLogin,
     ghostly,
+    standing: { ...defaults.standing, ...raw.standing },
     metrics: { ...defaults.metrics, ...raw.metrics },
   };
   config.dataDir = resolve(base, config.dataDir);
@@ -68,5 +87,16 @@ export function resolveConfig(raw: Partial<Config>, base: string): Config {
     if (ids.has(identity.id)) throw new Error(`config: identity id "${identity.id}" appears twice`);
     ids.add(identity.id);
   }
+  const { standing } = config;
+  if (standing.identity && !ids.has(standing.identity)) throw new Error(`config: standing.identity "${standing.identity}" is not one of ghostly.identities`);
+  const agents = new Set<string>();
+  for (const agent of standing.agents) {
+    if (!/^[a-z0-9-]{1,40}$/.test(agent.id)) throw new Error(`config: agent id "${agent.id}" must be lowercase letters, digits, dashes`);
+    if (agents.has(agent.id)) throw new Error(`config: agent "${agent.id}" appears twice`);
+    if (!agent.chat) throw new Error(`config: agent "${agent.id}" needs its standing chat`);
+    if (agent.identity && !ids.has(agent.identity)) throw new Error(`config: agent "${agent.id}" names identity "${agent.identity}", which is not one of ghostly.identities`);
+    agents.add(agent.id);
+  }
+  if (standing.agents.length && !standing.identity) throw new Error("config: standing.agents need standing.identity");
   return config;
 }

@@ -1,0 +1,128 @@
+import { EventEmitter } from "node:events";
+import type { AgentConfig, Config } from "./config.ts";
+import type { Bridge, Message } from "./ghostly/bridge.ts";
+import type { Settings } from "./state.ts";
+
+/** The four status lights (D21). */
+export type Light = "idle" | "working" | "waiting" | "down";
+
+/** What says an agent is working now. Release 1 builds against the fake; NanoClaw's session state comes in C5. */
+export interface StatusSource extends EventEmitter {
+  working(agent: string): boolean;
+}
+
+/** A working light set by hand: tests and the container build (D9). Emits "change". */
+export class FakeStatus extends EventEmitter implements StatusSource {
+  private readonly busy = new Set<string>();
+  working(agent: string): boolean { return this.busy.has(agent); }
+  set(agent: string, working: boolean): void {
+    if (working === this.busy.has(agent)) return;
+    if (working) this.busy.add(agent); else this.busy.delete(agent);
+    this.emit("change");
+  }
+}
+
+/**
+ * Waiting on you (D1): the newest agent card with buttons that nobody answered. Any message of mine after it (a press
+ * is one, a typed reply is one) answers it; so do buttons the agent closed or marked chosen. Returns its message id.
+ */
+export function waitingOn(messages: readonly Message[]): string | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.from === "me") return null;
+    if (m.card && !m.card.closed && m.card.chosen === undefined) return m.id;
+  }
+  return null;
+}
+
+export interface AgentView { id: string; glyph: string; chat: string; light: Light; waiting: string | null }
+
+const ORDER_KEY = "strip.order";
+
+/**
+ * The standing chats (D17, D24) and the agent strip (D22, D23): each agent's light, and Mainiak's order, kept on the
+ * server so every device shows the same strip. Emits "change" with the agents in order when anything shown changes.
+ */
+export class Standing extends EventEmitter {
+  private readonly config: Config["standing"];
+  private readonly bridge: Bridge;
+  private readonly settings: Settings;
+  private readonly status: StatusSource;
+  private readonly waiting = new Map<string, string | null>();
+  private last = "";
+
+  constructor(config: Config["standing"], bridge: Bridge, settings: Settings, status: StatusSource) {
+    super();
+    this.config = config;
+    this.bridge = bridge;
+    this.settings = settings;
+    this.status = status;
+    status.on("change", () => this.changed());
+  }
+
+  get identity(): string | null { return this.config.identity; }
+
+  agent(id: string): AgentConfig | undefined { return this.config.agents.find((a) => a.id === id); }
+
+  /** Mainiak's order: the saved one, without agents no longer configured, new agents at the end. */
+  order(): string[] {
+    const known = this.config.agents.map((a) => a.id);
+    const saved = (this.settings.get<string[]>(ORDER_KEY) ?? []).filter((id) => known.includes(id));
+    return [...saved, ...known.filter((id) => !saved.includes(id))];
+  }
+
+  setOrder(order: unknown): string[] {
+    if (!Array.isArray(order) || !order.every((id) => typeof id === "string")) throw Object.assign(new Error("order must be a list of agent ids"), { statusCode: 400 });
+    const known = new Set(this.config.agents.map((a) => a.id));
+    const unique = [...new Set(order as string[])].filter((id) => known.has(id));
+    this.settings.set(ORDER_KEY, unique);
+    this.changed();
+    return this.order();
+  }
+
+  private connected(identity: string): boolean {
+    return this.bridge.status().some((s) => s.id === identity && s.connected);
+  }
+
+  light(agent: AgentConfig): Light {
+    if (!this.config.identity || !this.connected(this.config.identity)) return "down";
+    if (agent.identity && !this.connected(agent.identity)) return "down";
+    if (this.waiting.get(agent.id)) return "waiting";
+    if (this.status.working(agent.id)) return "working";
+    return "idle";
+  }
+
+  agents(): AgentView[] {
+    return this.order().map((id) => {
+      const agent = this.agent(id)!;
+      return { id, glyph: agent.glyph, chat: agent.chat, light: this.light(agent), waiting: this.waiting.get(id) ?? null };
+    });
+  }
+
+  /** A fresh history of one of the work identity's chats: updates that agent's waiting state. */
+  take(identity: string, chat: string, messages: readonly Message[]): void {
+    if (identity !== this.config.identity) return;
+    const agent = this.config.agents.find((a) => a.chat === chat);
+    if (!agent) return;
+    this.waiting.set(agent.id, waitingOn(messages));
+    this.changed();
+  }
+
+  /** Reads every standing chat once, as after a (re)connect, so waiting states are right before any new event. */
+  async refreshAll(): Promise<void> {
+    const identity = this.config.identity;
+    if (!identity || !this.connected(identity)) return;
+    await Promise.all(this.config.agents.map(async (agent) => {
+      try { this.take(identity, agent.chat, await this.bridge.get(identity).history(agent.chat)); } catch { /* chat not there yet: no card waits */ }
+    }));
+  }
+
+  /** Emits "change" when what the strip shows differs from the last emitted. */
+  changed(): void {
+    const agents = this.agents();
+    const text = JSON.stringify(agents);
+    if (text === this.last) return;
+    this.last = text;
+    this.emit("change", agents);
+  }
+}

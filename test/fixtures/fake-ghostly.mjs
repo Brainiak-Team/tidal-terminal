@@ -2,9 +2,10 @@
 // A stand-in for the `ghostly` command, enough for unit tests: `daemon --profile P` runs a daemon on the profile's
 // socket with the real greeting/hello proofs; `daemon status --profile P` answers like the real one. State and the
 // event journal live in the profile folder, so a restarted daemon replays from a cursor the way the real one does.
-// `test.receive` {chat, text} stands in for a message arriving from a contact.
+// `test.receive` {chat, text, card?, file?} stands in for a message arriving from a contact; a received file's bytes
+// are given as `bytes` (base64). `button.press`, `file.send` and `file.save` keep the real methods' shapes.
 import { createHmac, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 
@@ -14,6 +15,7 @@ const dir = join(process.env.GHOSTLY_HOME, "profiles", profile);
 const sock = join(dir, "daemon.sock");
 const lockFile = join(dir, "daemon.lock");
 const stateFile = join(dir, "fake-state.json");
+const blobs = join(dir, "fake-files");
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -40,8 +42,8 @@ function emit(event) {
   for (const s of subscribers) s.write(JSON.stringify({ event: e }) + "\n");
 }
 
-function message(chat, from, text, delivery) {
-  const m = { id: randomBytes(8).toString("hex"), chat, from, text, timestamp: Date.now(), delivery, nick: from === "me" ? null : "peer" };
+function message(chat, from, text, delivery, extra = {}) {
+  const m = { id: randomBytes(8).toString("hex"), chat, from, text, timestamp: Date.now(), delivery, nick: from === "me" ? null : "peer", ...extra };
   state.messages.push(m);
   const c = state.chats.find((x) => x.id === chat);
   if (c) c.lastMessageAt = m.timestamp;
@@ -61,8 +63,33 @@ const methods = {
     setTimeout(() => { m.delivery = "delivered"; emit({ type: "message.delivery", chat, messageId: m.id, delivery: "delivered" }); }, 20);
     return { chat, messageId: m.id, delivery: "sending" };
   },
-  "test.receive": ({ chat, text }) => {
-    const m = message(chat, "peer-key", text, null);
+  "button.press": ({ chat, message: ref, button }) => {
+    const target = state.messages.find((m) => m.chat === chat && m.id === ref && m.from !== "me");
+    if (!target) throw { code: "not_found", message: "no such message from someone else" };
+    const b = target.card?.buttons.find((x) => x.id === button);
+    if (!b) throw { code: "not_found", message: `no button ${button}` };
+    const m = message(chat, "me", b.label, "sending", { press: { messageId: target.id, button: b.id, label: b.label } });
+    emit({ type: "message.sent", chat, messageId: m.id });
+    return { chat, messageId: target.id, button: b.id, label: b.label, replyId: m.id };
+  },
+  "file.send": ({ chat, path, name, mime, voice }) => {
+    if (!state.chats.some((c) => c.id === chat)) throw { code: "not_found", message: `no chat ${chat}` };
+    const id = `${chat}-out-${randomBytes(6).toString("hex")}`;
+    mkdirSync(blobs, { recursive: true });
+    copyFileSync(path, join(blobs, id));
+    const file = { id, name: name ?? path.split("/").pop(), size: statSync(path).size, mime: mime ?? "application/octet-stream", ...(voice ? { voice: { duration: 1000 } } : {}) };
+    const m = message(chat, "me", file.name, "sending", { file });
+    emit({ type: "message.sent", chat, messageId: m.id });
+    return { chat, messageId: m.id, file };
+  },
+  "file.save": ({ file, path }) => {
+    if (!existsSync(join(blobs, file))) throw { code: "not_found", message: `no file ${file}` };
+    copyFileSync(join(blobs, file), path);
+    return { file, path };
+  },
+  "test.receive": ({ chat, text, card, file, bytes }) => {
+    if (file && bytes) { mkdirSync(blobs, { recursive: true }); writeFileSync(join(blobs, file.id), Buffer.from(bytes, "base64")); }
+    const m = message(chat, "peer-key", text, null, { ...(card ? { card } : {}), ...(file ? { file } : {}) });
     emit({ type: "message.received", chat, messageId: m.id });
     return { messageId: m.id };
   },
