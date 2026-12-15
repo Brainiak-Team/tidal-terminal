@@ -1,9 +1,14 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Tidal Terminal — release 0</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#0a0e13" />
+    <title>Tidal Terminal</title>
+    <script>
+      // Theme before first paint, so a light-theme device never flashes the dark console.
+      try { var s = JSON.parse(localStorage.getItem("tidal.device") || "{}"); if (s.theme) document.documentElement.dataset.theme = s.theme; } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

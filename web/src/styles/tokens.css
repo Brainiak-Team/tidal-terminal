@@ -1,0 +1,52 @@
+/* Tidal Terminal design tokens and base components (D45, D46, D50, D51), ported from the HTML mockups (tt.css, D67). */
+:root{
+  --ground:#0a0e13; --frame:#0f151c; --panel:#141b24; --raise:#1a2330; --line:#263241; --line-hi:#3a4a5e;
+  --ink:#e6ecf2; --ink-2:#a9b6c4; --muted:#6f7e8f; --read:#18202b; --read-ink:#f1f5f9;
+  --signal:#7fd4ff; --signal-dim:#2b5d78; --mine:#1e2a38;
+  --acc-pa:#c9a3ff; --acc-al:#ff9f6b; --acc-re:#7ee0b5; --acc-pi:#ff8fb8; --acc-li:#e6d37a; --acc-cr:#8fb4ff;
+  --mono:ui-monospace,"JetBrains Mono","SFMono-Regular",Menlo,Consolas,monospace;
+  --sans:Inter,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans",sans-serif;
+  --l-idle:#a9bccf; --l-work:#7fd4ff; --l-wait:#ffc46b; --l-down:#ff7a7a; --glow:1;
+  --r:12px; --rr:18px; --soft:0 1px 0 rgba(255,255,255,.03) inset,0 8px 24px -12px rgba(0,0,0,.55);
+}
+[data-theme=light]{
+  --ground:#e9edf1; --frame:#f4f6f8; --panel:#ffffff; --raise:#f2f4f7; --line:#c9d1da; --line-hi:#8995a3;
+  --ink:#0b1016; --ink-2:#2f3a46; --muted:#5b6774; --read:#ffffff; --read-ink:#05080b;
+  --signal:#005f8f; --signal-dim:#9cc3d8; --mine:#e3e9ef;
+  --soft:0 1px 2px rgba(20,30,45,.06),0 8px 22px -14px rgba(20,30,45,.35);
+  --l-idle:#5b6774; --l-work:#0079b8; --l-wait:#b86a00; --l-down:#c62828; --glow:.55;
+}
+[data-grey=on] body{filter:grayscale(1)}
+[data-motion=reduce] *{transition:none!important}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{overscroll-behavior:none;background:radial-gradient(1200px 700px at 70% -10%,color-mix(in srgb,var(--signal) 7%,transparent),transparent 70%),var(--ground);color:var(--ink);font:14px/1.45 var(--sans);-webkit-font-smoothing:antialiased}
+.mono{font-family:var(--mono)}
+.label{font:600 10px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.muted{color:var(--muted)} .ink2{color:var(--ink-2)}
+button{font:inherit;color:inherit;background:var(--raise);border:1px solid transparent;border-radius:999px;padding:6px 15px;cursor:pointer;transition:background .15s,color .15s}
+button:hover{background:color-mix(in srgb,var(--signal) 16%,var(--raise));color:var(--ink)}
+button.primary{background:var(--signal);color:var(--ground);border-color:var(--signal);font-weight:600}
+.tag{font:600 10px/1 var(--mono);letter-spacing:.06em;background:var(--raise);border-radius:999px;padding:4px 8px;color:var(--ink-2)}
+
+/* glyphs + lights */
+.glyph{position:relative;display:inline-grid;place-items:center;width:40px;height:40px;border-radius:50%;background:radial-gradient(circle at 50% 45%,color-mix(in srgb,var(--acc,var(--ink)) 14%,var(--raise)),var(--panel) 72%);flex:none}
+.glyph svg{width:24px;height:24px;fill:var(--ink);stroke:none}
+.glyph svg .haze{fill:var(--acc,var(--ink));opacity:.28;filter:blur(1.6px)}
+.glyph.sm{width:28px;height:28px}.glyph.sm svg{width:17px;height:17px}
+.light{position:absolute;top:-3px;right:-4px;width:13px;height:13px;display:grid;place-items:center;filter:drop-shadow(0 0 1.5px var(--ground)) drop-shadow(0 0 1px var(--ground))}
+.light.inline{position:relative;top:auto;right:auto;display:inline-grid;vertical-align:middle;filter:none}
+.light svg{width:13px;height:13px;overflow:visible}
+/* lights emit (MK Dec 14): fixed per-state hue, hot core, soft halo; shape still carries the state in greyscale (D21, D50) */
+.light{--lc:var(--l-idle)}.light.working{--lc:var(--l-work)}.light.waiting{--lc:var(--l-wait)}.light.down{--lc:var(--l-down)}
+.light svg{filter:drop-shadow(0 0 2px color-mix(in srgb,var(--lc) calc(var(--glow)*100%),transparent)) drop-shadow(0 0 7px color-mix(in srgb,var(--lc) calc(var(--glow)*85%),transparent))}
+.light.idle svg{filter:drop-shadow(0 0 3px color-mix(in srgb,var(--lc) calc(var(--glow)*55%),transparent))}
+.light .s{stroke:var(--lc);fill:color-mix(in srgb,var(--lc) 10%,transparent);stroke-width:1.8}.light .f{fill:var(--lc)}.light .core{fill:#fff;opacity:.55;filter:blur(.9px)}.light .k{stroke:var(--ground);stroke-width:1.7;stroke-linecap:round;fill:none}
+.light.working .ring{stroke:var(--lc);fill:none;stroke-width:1.2;transform-origin:6px 6px;animation:pulse 2.4s ease-out infinite}
+.light.waiting svg{animation:bounce 1.6s ease-in-out infinite}
+@keyframes pulse{0%{transform:scale(.8);opacity:.9}100%{transform:scale(1.9);opacity:0}}
+@keyframes bounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+/* Reduced motion (device setting, or the system one when the setting is "system"): shape and size carry the states alone. */
+[data-motion=reduce] :is(.light .ring,.light svg){animation:none!important}
+[data-motion=reduce] .light.working .ring{display:none}
+
