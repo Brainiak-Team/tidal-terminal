@@ -32,7 +32,8 @@ export class IdentityBridge extends EventEmitter {
     this.settings = settings;
     this.lastSeq = settings.get<number>(this.cursorKey) ?? null;
     daemon.on("status", () => this.emit("status"));
-    daemon.on("ready", (socket: string) => { void this.connect(socket); });
+    // A stopped bridge stays away even if someone else starts its daemon: it would advance the shared cursor.
+    daemon.on("ready", (socket: string) => { if (!this.stopped) void this.connect(socket); });
     daemon.on("exit", () => this.drop());
   }
 
