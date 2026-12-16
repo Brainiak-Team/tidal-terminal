@@ -2,6 +2,7 @@
   "name": "tidal-terminal",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "description": "Tidal Terminal: Mainiak's workspace with his NanoClaw agents. Release 0, part A.",
   "engines": {

@@ -20,3 +20,5 @@ Tests:
 API (all behind the gate): `GET /api/health`, `GET /api/status`, `GET /api/identities/:id/chats`,
 `GET /api/identities/:id/chats/:chat/history?limit=`, `POST /api/identities/:id/chats/:chat/send {text}`,
 `GET /ws` (stream: `status`, and `chat` with the chat's fresh history after any change).
+
+License: AGPL-3.0 (`LICENSE`).
