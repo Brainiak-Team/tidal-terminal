@@ -44,10 +44,10 @@ button:disabled:hover{background:var(--raise)}
 .tree{flex:1;padding:4px 10px;overflow:auto;display:flex;flex-direction:column;gap:2px}
 .tree .c{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 12px 5px 8px;color:var(--ink-2);border-radius:999px;background:none;text-align:left;font-size:13.5px}
 .tree .c:hover{background:var(--raise)}
-.tree .c .nm{display:flex;align-items:center;gap:8px;min-width:0}
+.tree .c .nm{display:flex;align-items:center;gap:10px;min-width:0}
 .tree .c>span:last-child{font:10px var(--mono);color:var(--muted);white-space:nowrap}
 .tree .c.on{background:color-mix(in srgb,var(--signal) 14%,var(--raise));color:var(--ink)}
-.tree .c .glyph.sm{width:26px;height:26px;background:none}.tree .c .glyph.sm svg{width:16px;height:16px}
+.tree .c .glyph.sm{width:26px;height:26px;background:none}.tree .c .glyph.sm>svg{width:16px;height:16px}
 .tree .c .light{top:-2px;right:-3px;width:11px;height:11px}.tree .c .light svg{width:11px;height:11px}
 .foot{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;margin:0 10px;border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent);font-size:12.5px;color:var(--ink-2)}
 
@@ -135,14 +135,14 @@ button:disabled:hover{background:var(--raise)}
 .composer.touch .compose{margin:0 0 0 14px;width:calc(100% - 110px);max-width:520px;position:relative;z-index:3}
 .composer.touch .compose textarea{font-size:16px}
 .sw{position:absolute;z-index:2;right:-170px;bottom:-170px;width:380px;height:380px;border-radius:50%;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
-  background:radial-gradient(circle at 50% 50%,color-mix(in srgb,var(--signal) 58%,transparent) 0,color-mix(in srgb,var(--signal) 30%,transparent) 30%,color-mix(in srgb,var(--signal) 10%,transparent) 50%,transparent 70%);
+  background:radial-gradient(circle closest-side at 50% 50%,color-mix(in srgb,var(--signal) 58%,transparent) 0,color-mix(in srgb,var(--signal) 30%,transparent) 30%,color-mix(in srgb,var(--signal) 10%,transparent) 50%,transparent 70%);
   clip-path:circle(42% at 50% 50%)}
 [data-theme=light] .sw{background:radial-gradient(circle,var(--ink) 1.1px,transparent 1.4px) 0 0/7px 7px;
-  -webkit-mask:radial-gradient(circle at 50% 50%,#000 0,rgba(0,0,0,.7) 30%,rgba(0,0,0,.2) 52%,transparent 70%);mask:radial-gradient(circle at 50% 50%,#000 0,rgba(0,0,0,.7) 30%,rgba(0,0,0,.2) 52%,transparent 70%)}
+  -webkit-mask:radial-gradient(circle closest-side at 50% 50%,#000 0,rgba(0,0,0,.7) 30%,rgba(0,0,0,.2) 52%,transparent 70%);mask:radial-gradient(circle closest-side at 50% 50%,#000 0,rgba(0,0,0,.7) 30%,rgba(0,0,0,.2) 52%,transparent 70%)}
 .sw.pulse0{animation:sp0 .5s ease-out}.sw.pulse1{animation:sp1 .5s ease-out}
 @keyframes sp0{50%{filter:brightness(1.6)}}@keyframes sp1{50%{filter:brightness(1.6)}}
 [data-motion=reduce] .sw{animation:none!important}
-.sw.rec{background:radial-gradient(circle at 50% 50%,color-mix(in srgb,var(--l-down) 55%,transparent) 0,color-mix(in srgb,var(--l-down) 26%,transparent) 30%,color-mix(in srgb,var(--l-down) 8%,transparent) 50%,transparent 70%)}
+.sw.rec{background:radial-gradient(circle closest-side at 50% 50%,color-mix(in srgb,var(--l-down) 55%,transparent) 0,color-mix(in srgb,var(--l-down) 26%,transparent) 30%,color-mix(in srgb,var(--l-down) 8%,transparent) 50%,transparent 70%)}
 .sw .rec-time{position:absolute;left:58px;top:92px;font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap}
 /* on wide touch screens (tablet landscape) the glow sits in the chat pane's corner */
 .app.wide .composer.touch .sw{right:-190px;bottom:-190px}
@@ -164,7 +164,7 @@ button:disabled:hover{background:var(--raise)}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 4px;padding:8px 12px 16px;flex:1;align-content:start;overflow:auto}
 .grid .slot{display:flex;justify-content:center}
 .grid .ag{width:88px}
-.grid .glyph{width:50px;height:50px}.grid .glyph svg{width:30px;height:30px}
+.grid .glyph{width:50px;height:50px}.grid .glyph>svg{width:30px;height:30px}
 .grid .ag small{font-size:11px}
 .drawer .foot{padding-bottom:calc(env(safe-area-inset-bottom) + 14px)}
 .grip{position:absolute;top:0;bottom:0;right:-14px;width:28px;display:grid;place-items:center;touch-action:none;cursor:ew-resize}
@@ -180,3 +180,5 @@ button:disabled:hover{background:var(--raise)}
 .seg{display:flex;gap:6px;flex-wrap:wrap}
 .seg button.on{background:var(--ink);color:var(--ground)}
 .settings .done{align-self:flex-end}
+/* the last message rests above the corner glow */
+.chat:has(.composer.touch) .msgs{padding-bottom:80px}
