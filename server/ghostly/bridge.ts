@@ -7,7 +7,16 @@ import type { Settings } from "../state.ts";
 const CHAT_EVENTS = new Set(["message.received", "message.sent", "message.delivery", "message.edited", "message.reaction", "chat.pairing", "chat.connection"]);
 
 export interface ChatSummary { id: string; name: string | null; live: boolean; lastMessageAt: number | null; pairing: string | null }
-export interface Message { id: string; chat: string; from: string; text: string; timestamp: number; delivery: string | null; nick: string | null }
+/** A file or voice note on a message, as the daemon describes it. */
+export interface MessageFile { id: string; name: string; size: number; mime: string; voice?: { duration: number; peaks?: number[] }; image?: { width: number; height: number } }
+/** Buttons under a message (WISP 406): the text is the question; `chosen` and `closed` once answered. */
+export interface ButtonsCard { kind: "buttons"; id: string; buttons: { id: string; label: string; style?: string; once?: boolean }[]; chosen?: string; closed?: boolean }
+export interface Message {
+  id: string; chat: string; from: string; text: string; timestamp: number; delivery: string | null; nick: string | null;
+  file?: MessageFile; card?: ButtonsCard;
+  /** This message is a press on a button of `messageId`. */
+  press?: { messageId: string; button: string; label: string };
+}
 
 export interface IdentityStatus { id: string; profile: string; daemon: DaemonStatus; connected: boolean; restarts: number; lastError: string | null }
 
@@ -121,7 +130,26 @@ export class IdentityBridge extends EventEmitter {
 
   async history(chat: string, limit = 50): Promise<Message[]> {
     const { messages } = await this.call<{ messages: Message[] }>("chat.history", { chat, limit });
-    return messages.map((m) => ({ id: m.id, chat: m.chat, from: m.from, text: m.text, timestamp: m.timestamp, delivery: m.delivery, nick: m.nick }));
+    return messages.map((m) => ({
+      id: m.id, chat: m.chat, from: m.from, text: m.text, timestamp: m.timestamp, delivery: m.delivery, nick: m.nick,
+      ...(m.file ? { file: m.file } : {}), ...(m.card?.kind === "buttons" ? { card: m.card } : {}),
+      ...(m.press ? { press: { messageId: m.press.messageId, button: m.press.button, label: m.press.label } } : {}),
+    }));
+  }
+
+  /** A press on a button of the contact's message, as the app's tap (D4). */
+  press(chat: string, message: string, button: string): Promise<{ messageId: string; button: string; label: string; replyId: string | null }> {
+    return this.call("button.press", { chat, message, button });
+  }
+
+  /** Sends a file from disk; `voice` sends it as a voice note (the daemon measures length and waveform). */
+  sendFile(chat: string, path: string, opts: { name?: string; mime?: string; voice?: boolean } = {}): Promise<{ chat: string; messageId: string; file: MessageFile }> {
+    return this.call("file.send", { chat, path, ...(opts.name ? { name: opts.name } : {}), ...(opts.mime ? { mime: opts.mime } : {}), ...(opts.voice ? { voice: true } : {}) }, 120_000);
+  }
+
+  /** Writes a received or sent file to `path`, waiting for it to arrive whole. */
+  saveFile(file: string, path: string): Promise<unknown> {
+    return this.call("file.save", { file, path, force: true, wait: true, timeout: 60 }, 75_000);
   }
 
   send(chat: string, text: string): Promise<{ chat: string; messageId: string; delivery: string | null }> {

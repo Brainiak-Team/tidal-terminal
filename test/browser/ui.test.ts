@@ -1,0 +1,402 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { deflateSync } from "node:zlib";
+import type { Server } from "node:http";
+import puppeteer, { type Browser, type BrowserContext, type Page } from "puppeteer-core";
+import type { FastifyInstance } from "fastify";
+import { buildApp } from "../../server/app.ts";
+import { resolveConfig } from "../../server/config.ts";
+import { Bridge, IdentityBridge, type Message } from "../../server/ghostly/bridge.ts";
+import { DaemonConnection } from "../../server/ghostly/client.ts";
+import { ManagedDaemon } from "../../server/ghostly/daemon.ts";
+import { Metrics } from "../../server/metrics.ts";
+import { FakeStatus } from "../../server/standing.ts";
+import { openDb, Settings } from "../../server/state.ts";
+import { serveProxy } from "../live/serve-proxy.ts";
+import { FAKE_BIN, tempHome, until } from "../unit/helpers.ts";
+
+/**
+ * Browser tests for release 1 (spec T15–T19, T21): the built app (`npm run build` first) in headless Chromium against
+ * the fake daemon and the fake status source, behind a stand-in for Serve. Screenshots go to test-output/r1.
+ */
+const LOGIN = "mainiak@example.com";
+const H = { "tailscale-user-login": LOGIN };
+const WEB = resolve(import.meta.dirname, "../../web/dist");
+const OUT = resolve(import.meta.dirname, "../../test-output/r1");
+const CHROMIUM = process.env.CHROMIUM ?? "/usr/bin/chromium";
+const AGENTS = [["alleniak", "al"], ["regalis", "re"], ["picta", "pi"], ["lignorum", "li"], ["crispatus", "cr"], ["paludosus", "pa"]] as const;
+
+/** A 240×140 diagonal gradient PNG, so the picture shows in screenshots. */
+function picture(): Buffer {
+  const w = 240, h = 140, raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set([40 + x * 0.8, 90 + y, 200 - x * 0.3], y * (w * 3 + 1) + 1 + x * 3);
+  const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b: Buffer) => { let r = 0xffffffff; for (const x of b) r = table[(r ^ x) & 255] ^ (r >>> 8); return (r ^ 0xffffffff) >>> 0; };
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]), out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(crc(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+let t: ReturnType<typeof tempHome>;
+let app: FastifyInstance;
+let bridge: Bridge;
+let raw: DaemonConnection;
+let proxy: Server;
+let browser: Browser;
+let base = "";
+const card = { kind: "buttons" as const, id: "ask-1", buttons: [{ id: "a", label: "A · Seal (rec.)" }, { id: "b", label: "B · Hold" }, { id: "o", label: "Other" }] };
+
+const receive = (chat: string, text: string, extra: object = {}) => raw.call<{ messageId: string }>("test.receive", { chat, text, ...extra });
+const history = async (chat: string) => (await app.inject({ url: `/api/identities/work/chats/${chat}/history`, headers: H })).json().messages as Message[];
+const working = (agent: string, on: boolean) => app.inject({ method: "POST", url: "/api/dev/working", headers: H, payload: { agent, working: on } });
+
+beforeAll(async () => {
+  mkdirSync(OUT, { recursive: true });
+  t = tempHome("work");
+  const config = resolveConfig({
+    allowedLogin: LOGIN, dev: true,
+    ghostly: { bin: FAKE_BIN, home: t.home, identities: [{ id: "work", profile: "work" }] },
+    standing: { identity: "work", agents: AGENTS.map(([id, glyph], i) => ({ id, glyph, chat: `c${i + 1}` })) },
+  }, t.home);
+  // The fake daemon starts with these chats, one standing chat per agent.
+  const chats = AGENTS.map(([id], i) => ({ id: `c${i + 1}`, name: id, live: true, lastMessageAt: null, pairing: null }));
+  writeFileSync(join(t.home, "profiles", "work", "fake-state.json"), JSON.stringify({ seq: 0, journal: [], chats, messages: [] }));
+  const db = openDb(":memory:");
+  bridge = new Bridge();
+  const daemon = new ManagedDaemon({ bin: FAKE_BIN, home: t.home, profile: "work", backoffMs: 100 });
+  bridge.add(new IdentityBridge("work", daemon, new Settings(db)));
+  app = await buildApp({ config, db, bridge, metrics: new Metrics(db), status: new FakeStatus(), webDir: WEB });
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  await bridge.start();
+  await until(() => bridge.status()[0].connected, 10_000, "connected");
+  raw = await DaemonConnection.open(daemon.socket!, daemon.profileDir);
+  const p = await serveProxy((app.server.address() as { port: number }).port, LOGIN);
+  proxy = p.server;
+  base = `http://127.0.0.1:${p.port}`;
+
+  // A standing chat with something of everything: Markdown, a card, a picture, a file.
+  await receive("c1", "Transmission received.\n\n**Phase C1** done:\n- strip\n- standing chats\n\n`npm test` passes. See https://example.com/spec.");
+  await receive("c1", "Seal the layout?", { card });
+  const png = picture();
+  await receive("c1", "wide.png", { file: { id: "c1-in-1", name: "wide.png", size: png.length, mime: "image/png" }, bytes: png.toString("base64") });
+  await receive("c1", "notes.pdf", { file: { id: "c1-in-2", name: "notes.pdf", size: 4, mime: "application/pdf" }, bytes: Buffer.from("%PDF").toString("base64") });
+  await receive("c3", "Which vector?", { card: { ...card, id: "ask-2" } });
+  await working("regalis", true);
+
+  browser = await puppeteer.launch({
+    executablePath: CHROMIUM, headless: true,
+    args: ["--no-sandbox", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
+  });
+}, 60_000);
+
+afterAll(async () => {
+  await browser?.close();
+  proxy?.close();
+  raw?.close();
+  await bridge?.stop();
+  await app?.close();
+  t?.done();
+});
+
+type Device = { width: number; height: number; touch?: boolean; theme?: "dark" | "light"; motion?: "reduce" | "full" | "system"; reduced?: boolean };
+const contexts: BrowserContext[] = [];
+afterEach(async () => { while (contexts.length) await contexts.pop()!.close().catch(() => {}); });
+
+async function open(d: Device): Promise<Page> {
+  const ctx = await browser.createBrowserContext();
+  contexts.push(ctx);
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => console.error("pageerror:", e));
+  await page.emulate({ viewport: { width: d.width, height: d.height, deviceScaleFactor: 1, isMobile: !!d.touch, hasTouch: !!d.touch }, userAgent: await browser.userAgent() });
+  if (d.reduced) await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+  await page.evaluateOnNewDocument((s: string) => { if (!localStorage.getItem("tidal.device")) localStorage.setItem("tidal.device", s); }, JSON.stringify({ theme: d.theme ?? "dark", motion: d.motion ?? "system" }));
+  await page.goto(base, { waitUntil: "networkidle0" });
+  await page.waitForSelector(".chat .msgs");
+  return page;
+}
+const shot = (page: Page, name: string) => page.screenshot({ path: `${OUT}/${name}.png` as `${string}.png` });
+const lights = (page: Page) => page.$$eval(".strip .ag, .grid .ag", (els) => els.map((e) => [e.getAttribute("data-agent"), e.querySelector(".light")?.getAttribute("data-light")]));
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Phone: open the drawer and choose an agent. */
+async function choose(page: Page, agent: string) {
+  await page.click("[data-testid=menu]");
+  await page.waitForSelector(".drawer-wrap.open");
+  await pause(350);
+  await page.click(`.grid .ag[data-agent="${agent}"]`);
+  await page.waitForFunction((id) => document.querySelector(".chat .bar b")?.textContent === `# ${id}`, {}, agent);
+}
+
+describe("T15 look: themes and lights", () => {
+  it("laptop, dark and light; every light distinct in greyscale", async () => {
+    for (const theme of ["dark", "light"] as const) {
+      const page = await open({ width: 1440, height: 900, theme });
+      expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
+      await until(async () => (await lights(page)).some(([, l]) => l === "working"), 5000, "working light");
+      expect(Object.fromEntries(await lights(page))).toMatchObject({ alleniak: "waiting", regalis: "working", picta: "waiting", lignorum: "idle" });
+      expect(await page.$(".md strong")).not.toBeNull();
+      expect(await page.$$eval(".card-buttons button", (b) => b.map((x) => x.textContent))).toEqual(["A · Seal (rec.)", "B · Hold", "Other"]);
+      await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>(".pic img")].every((i) => i.complete && i.naturalWidth > 0));
+      expect(await page.$(".tile")).not.toBeNull();
+      expect(await page.$$eval(".circ", (c) => [...new Set(c.map((x) => getComputedStyle(x).display))])).toEqual(theme === "dark" ? ["block"] : ["none"]);
+      await shot(page, `t15-laptop-${theme}`);
+      await page.addStyleTag({ content: "html{filter:grayscale(1)}" });
+      await shot(page, `t15-laptop-${theme}-grey`);
+    }
+  });
+});
+
+describe("T16 layouts", () => {
+  const sizes: Record<string, { width: number; height: number; touch?: boolean }> = { phone: { width: 390, height: 844, touch: true }, "tablet-portrait": { width: 820, height: 1180, touch: true }, "tablet-landscape": { width: 1180, height: 820, touch: true }, laptop: { width: 1440, height: 900 } };
+  it("compact on phone and tablet portrait, wide on tablet landscape and laptop", async () => {
+    for (const [name, size] of Object.entries(sizes)) {
+      const page = await open(size);
+      const cls = await page.$eval(".app", (e) => e.className);
+      const compact = name === "phone" || name === "tablet-portrait";
+      expect(cls, name).toContain(compact ? "compact" : "wide");
+      expect(!!(await page.$("[data-testid=switcher]")), name).toBe(!!size.touch);
+      expect(!!(await page.$("[data-testid=record]")), name).toBe(!size.touch);
+      // No sideways scroll anywhere, and the last message clears the corner glow.
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name).toBe(true);
+      if (size.touch) {
+        const clear = await page.evaluate(() => {
+          const sw = document.querySelector(".sw")!.getBoundingClientRect();
+          const pill = document.querySelector(".compose")!.getBoundingClientRect();
+          const msgs = document.querySelector(".msgs")!;
+          msgs.scrollTop = msgs.scrollHeight;
+          const last = [...msgs.querySelectorAll(".m")].at(-1)!.getBoundingClientRect();
+          // The glow is clipped to a circle of 42% of its box.
+          return { pillRight: pill.right, glowCentre: sw.left + sw.width / 2, msgsBottom: last.bottom, glowTop: sw.top + sw.height * (0.5 - 0.42) };
+        });
+        expect(clear.pillRight, name).toBeLessThan(clear.glowCentre);
+        expect(clear.msgsBottom, name).toBeLessThanOrEqual(clear.glowTop + 1);
+      }
+      await shot(page, `t16-${name}`);
+    }
+  });
+
+  it("phone drawer: opens by button only, closes by button, scrim, Escape and edge drag", async () => {
+    const page = await open({ width: 390, height: 844, touch: true });
+    const isOpen = () => page.$eval(".drawer-wrap", (e) => e.classList.contains("open"));
+    expect(await isOpen()).toBe(false);
+    // A swipe in from the left edge does not open it.
+    await page.mouse.move(2, 400); await page.mouse.down(); await page.mouse.move(200, 400, { steps: 8 }); await page.mouse.up();
+    expect(await isOpen()).toBe(false);
+
+    await page.click("[data-testid=menu]");
+    expect(await isOpen()).toBe(true);
+    await pause(300);
+    await shot(page, "t16-phone-drawer");
+    await page.click("[data-testid=drawer-close]");
+    expect(await isOpen()).toBe(false);
+
+    await page.click("[data-testid=menu]");
+    await page.keyboard.press("Escape");
+    expect(await isOpen()).toBe(false);
+
+    await page.click("[data-testid=menu]");
+    await pause(300);
+    await page.mouse.click(380, 400);
+    expect(await isOpen()).toBe(false);
+
+    await page.click("[data-testid=menu]");
+    await pause(300);
+    const grip = (await (await page.$("[data-testid=drawer-grip]"))!.boundingBox())!;
+    const gx = grip.x + grip.width / 2, gy = grip.y + grip.height / 2;
+    await page.mouse.move(gx, gy); await page.mouse.down(); await page.mouse.move(gx - 120, gy, { steps: 6 }); await page.mouse.up();
+    expect(await isOpen()).toBe(false);
+
+    // Choosing an agent in the drawer opens its chat and closes the drawer.
+    await page.click("[data-testid=menu]");
+    await pause(300);
+    await page.click('.grid .ag[data-agent="picta"]');
+    expect(await isOpen()).toBe(false);
+    await page.waitForFunction(() => document.querySelector(".chat .bar b")?.textContent === "# picta");
+  });
+});
+
+describe("T17 send-switcher", () => {
+  it("swipe up sends; tap only pulses; hold opens the radial; Agents opens the drawer", async () => {
+    const page = await open({ width: 390, height: 844, touch: true });
+    await choose(page, "lignorum");
+    await page.type(".compose textarea", "Swiped up");
+    const sw = (await (await page.$("[data-testid=switcher]"))!.boundingBox())!;
+    const x = sw.x + sw.width * 0.32, y = sw.y + sw.height * 0.32;
+
+    // Tap: a pulse, nothing sent.
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.up();
+    expect(await page.$eval("[data-testid=switcher]", (e) => /pulse/.test(e.className))).toBe(true);
+    await pause(300);
+    expect((await history("c4")).length).toBe(0);
+
+    // Swipe up: sent.
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - 4, y - 70, { steps: 5 }); await page.mouse.up();
+    await until(async () => (await history("c4")).some((m) => m.text === "Swiped up"), 5000, "sent");
+    await page.waitForFunction(() => (document.querySelector(".compose textarea") as HTMLTextAreaElement).value === "");
+    await page.waitForFunction(() => [...document.querySelectorAll(".msgs .m.me")].some((e) => e.textContent?.includes("Swiped up")));
+
+    // Hold: the radial; release on Agents opens the drawer.
+    await page.mouse.move(x, y); await page.mouse.down();
+    await page.waitForSelector(".radial", { timeout: 2000 });
+    expect(await page.$$eval(".radial .opt", (o) => o.map((e) => e.textContent))).toEqual(["Voice", "Agents", "Chat"]);
+    await page.mouse.move(x - 55, y - 55, { steps: 4 });
+    expect(await page.$eval(".radial .opt.on", (e) => e.textContent)).toBe("Agents");
+    await shot(page, "t17-radial");
+    await page.mouse.up();
+    expect(await page.$(".radial")).toBeNull();
+    expect(await page.$eval(".drawer-wrap", (e) => e.classList.contains("open"))).toBe(true);
+  });
+
+  it("laptop: Enter sends, Shift+Enter is a new line", async () => {
+    const page = await open({ width: 1440, height: 900 });
+    await page.click('.strip .ag[data-agent="crispatus"]');
+    await page.type(".compose textarea", "line one");
+    await page.keyboard.down("Shift"); await page.keyboard.press("Enter"); await page.keyboard.up("Shift");
+    await page.type(".compose textarea", "line two");
+    await page.keyboard.press("Enter");
+    await until(async () => (await history("c5")).some((m) => m.text === "line one\nline two"), 5000, "sent with Enter");
+  });
+});
+
+describe("T18 strip order and cards across clients", () => {
+  it("dragging the strip saves the order for every client and survives a reload", async () => {
+    const a = await open({ width: 1440, height: 900 });
+    const b = await open({ width: 1440, height: 900 });
+    const order = (p: Page) => p.$$eval(".strip .ag", (els) => els.map((e) => e.getAttribute("data-agent")));
+    expect(await order(a)).toEqual(AGENTS.map(([id]) => id));
+    const from = (await (await a.$('.strip .ag[data-agent="lignorum"]'))!.boundingBox())!;
+    const to = (await (await a.$('.strip .ag[data-agent="alleniak"]'))!.boundingBox())!;
+    await a.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await a.mouse.down();
+    await a.mouse.move(from.x + from.width / 2, to.y + 4, { steps: 10 });
+    expect(await a.$(".strip .drop")).not.toBeNull();
+    await a.mouse.up();
+    const want = ["lignorum", "alleniak", "regalis", "picta", "crispatus", "paludosus"];
+    await until(async () => JSON.stringify(await order(b)) === JSON.stringify(want), 5000, "order on the other client");
+    // Keyboard too: Alt+ArrowDown moves lignorum back one place.
+    await a.focus('.strip .ag[data-agent="lignorum"]');
+    await a.keyboard.down("Alt"); await a.keyboard.press("ArrowDown"); await a.keyboard.up("Alt");
+    const next = ["alleniak", "lignorum", "regalis", "picta", "crispatus", "paludosus"];
+    await until(async () => JSON.stringify(await order(b)) === JSON.stringify(next), 5000, "keyboard order");
+    await b.reload({ waitUntil: "networkidle0" });
+    await b.waitForSelector(".strip .ag");
+    expect(await order(b)).toEqual(next);
+    // The phone drawer shows the same order.
+    const phone = await open({ width: 390, height: 844, touch: true });
+    expect(await phone.$$eval(".grid .ag", (els) => els.map((e) => e.getAttribute("data-agent")))).toEqual(next);
+  });
+
+  it("a card answered on one client shows the choice on the other, and the light clears", async () => {
+    const a = await open({ width: 1440, height: 900 });
+    const b = await open({ width: 390, height: 844, touch: true });
+    for (const p of [a, b]) await p.waitForSelector(".card-buttons button");
+    // Both open on the last chat (alleniak is first in the strip); press on the laptop.
+    await a.click('.strip .ag[data-agent="alleniak"]');
+    const buttons = await a.$$(".card-buttons button");
+    await buttons[0].click();
+    for (const p of [a, b]) await p.waitForFunction(() => document.querySelector(".card-buttons button.chosen")?.textContent === "✓ A · Seal (rec.)", { timeout: 5000 });
+    expect(await b.$$eval(".card-buttons button", (els) => els.every((e) => (e as HTMLButtonElement).disabled))).toBe(true);
+    await until(async () => Object.fromEntries(await lights(a)).alleniak === "idle", 5000, "light cleared");
+  });
+});
+
+describe("T19 lights and motion", () => {
+  it("working arrives live; reduced motion stops the animation and hides the circuitry", async () => {
+    const page = await open({ width: 1440, height: 900 });
+    await working("crispatus", true);
+    await until(async () => Object.fromEntries(await lights(page)).crispatus === "working", 5000, "live working");
+    const animated = (p: Page) => p.$eval('.strip .ag[data-agent="crispatus"] .light', (e) => {
+      const all = [e, ...e.querySelectorAll("*")].map((x) => getComputedStyle(x).animationName).filter((n) => n && n !== "none");
+      return all.length > 0;
+    });
+    expect(await animated(page)).toBe(true);
+
+    const calm = await open({ width: 1440, height: 900, reduced: true });
+    expect(await calm.evaluate(() => document.documentElement.dataset.motion)).toBe("reduce");
+    expect(await animated(calm)).toBe(false);
+    expect(await calm.$$eval(".circ", (c) => c.every((x) => getComputedStyle(x).display === "none"))).toBe(true);
+
+    // The device setting overrides the system: Full turns motion back on.
+    await calm.click(".foot .link");
+    await calm.click(".settings ::-p-text(Full)");
+    expect(await calm.evaluate(() => document.documentElement.dataset.motion)).toBe("full");
+    await calm.click(".settings .done");
+    await working("crispatus", false);
+  });
+});
+
+describe("T21 voice notes", () => {
+  it("phone: hold, dwell on Voice records and stays on after release; swipe up sends it", async () => {
+    const page = await open({ width: 390, height: 844, touch: true });
+    await choose(page, "paludosus");
+    const sw = (await (await page.$("[data-testid=switcher]"))!.boundingBox())!;
+    const x = sw.x + sw.width * 0.32, y = sw.y + sw.height * 0.32;
+    await page.mouse.move(x, y); await page.mouse.down();
+    await page.waitForSelector(".radial");
+    await page.mouse.move(x - 70, y, { steps: 4 });
+    await page.waitForSelector("[data-testid=switcher].rec", { timeout: 3000 });
+    await page.mouse.up();
+    await pause(1500);
+    expect(await page.$("[data-testid=switcher].rec")).not.toBeNull();
+    expect(await page.$eval(".rec-time", (e) => e.textContent)).toMatch(/^0:0[1-9]/);
+    await shot(page, "t21-recording");
+    // A tap does nothing while recording.
+    await page.mouse.click(x, y);
+    expect(await page.$("[data-testid=switcher].rec")).not.toBeNull();
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y - 70, { steps: 5 }); await page.mouse.up();
+    await page.waitForSelector("[data-testid=switcher]:not(.rec)");
+    const sent = await until(async () => (await history("c6")).find((m) => m.file?.voice), 8000, "voice note sent");
+    expect(sent.file!.name).toMatch(/^voice-.*\.(webm|ogg|m4a)$/);
+    expect(sent.file!.size).toBeGreaterThan(0);
+  });
+
+  it("phone: swipe down discards", async () => {
+    const page = await open({ width: 390, height: 844, touch: true });
+    const before = (await history("c6")).length;
+    const sw = (await (await page.$("[data-testid=switcher]"))!.boundingBox())!;
+    const x = sw.x + sw.width * 0.32, y = sw.y + sw.height * 0.32;
+    await page.mouse.move(x, y); await page.mouse.down();
+    await page.waitForSelector(".radial");
+    await page.mouse.move(x - 70, y, { steps: 4 });
+    await page.waitForSelector("[data-testid=switcher].rec");
+    await page.mouse.up();
+    await pause(800);
+    await page.mouse.move(x, y - 40); await page.mouse.down(); await page.mouse.move(x, y + 30, { steps: 5 }); await page.mouse.up();
+    await page.waitForSelector("[data-testid=switcher]:not(.rec)");
+    await pause(800);
+    expect((await history("c6")).length).toBe(before);
+  });
+
+  it("laptop: hold the button to record, drag up to send", async () => {
+    const page = await open({ width: 1440, height: 900 });
+    await page.click('.strip .ag[data-agent="paludosus"]');
+    const before = (await history("c6")).filter((m) => m.file?.voice).length;
+    const r = (await (await page.$("[data-testid=record]"))!.boundingBox())!;
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    await page.mouse.move(x, y); await page.mouse.down();
+    await page.waitForSelector("[data-testid=record].rec", { timeout: 2000 });
+    await page.mouse.up();
+    await pause(1200);
+    expect(await page.$("[data-testid=record].rec")).not.toBeNull();
+    const r2 = (await (await page.$("[data-testid=record]"))!.boundingBox())!;
+    await page.mouse.move(r2.x + r2.width / 2, r2.y + r2.height / 2); await page.mouse.down();
+    await page.mouse.move(r2.x + r2.width / 2, r2.y - 60, { steps: 5 }); await page.mouse.up();
+    await until(async () => (await history("c6")).filter((m) => m.file?.voice).length === before + 1, 8000, "laptop voice note");
+    // The note plays in the chat.
+    await page.waitForSelector(".m.me .audio .play");
+  });
+});
+
+describe("T15 down lights", () => {
+  it("all agents show down when the work identity is away", async () => {
+    const page = await open({ width: 1440, height: 900 });
+    await bridge.get("work").stop();
+    await until(async () => (await lights(page)).every(([, l]) => l === "down"), 8000, "down");
+    await shot(page, "t15-laptop-down");
+  });
+});

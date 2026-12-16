@@ -6,7 +6,24 @@
   "ghostly": {
     "bin": "ghostly",
     "home": "data/ghostly",
-    "identities": [{ "id": "test-a", "profile": "test-a" }]
+    "identities": [
+      {
+        "id": "test-a",
+        "profile": "test-a"
+      }
+    ]
   },
-  "metrics": { "noteDir": "data/notes" }
+  "standing": {
+    "identity": "test-a",
+    "agents": [
+      {
+        "id": "alleniak",
+        "glyph": "al",
+        "chat": "<chat id>"
+      }
+    ]
+  },
+  "metrics": {
+    "noteDir": "data/notes"
+  }
 }

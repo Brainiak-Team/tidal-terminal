@@ -1,10 +1,10 @@
 {
   "name": "tidal-terminal",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
-  "description": "Tidal Terminal: Mainiak's workspace with his NanoClaw agents. Release 0, part A.",
+  "description": "Tidal Terminal: Mainiak's workspace with his NanoClaw agents. Release 1 (agents), C1–C4.",
   "engines": {
     "node": ">=22.12"
   },
@@ -14,7 +14,8 @@
     "dev": "node --experimental-strip-types server/main.ts --dev",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run test/unit",
-    "test:live": "vitest run test/live"
+    "test:live": "vitest run test/live",
+    "test:browser": "vite build && vitest run test/browser"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",
@@ -29,6 +30,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.3.1",
+    "puppeteer-core": "^26.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",

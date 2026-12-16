@@ -1,0 +1,184 @@
+/* Tidal Terminal release 1 layouts (D47–D49), from the mockups' laptop.css (HTML 01) and phone chat (HTML 20). */
+html,body,#root{height:100%;overflow:hidden}
+button:focus-visible,textarea:focus-visible,a:focus-visible,[role=button]:focus-visible{outline:2px solid var(--signal);outline-offset:2px}
+button:disabled{opacity:.55;cursor:default}
+button:disabled:hover{background:var(--raise)}
+.ib{width:40px;height:40px;padding:0;display:grid;place-items:center;border-radius:50%;color:var(--ink-2);flex:none}
+.ib svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round}
+.link{background:none;padding:4px 0;color:var(--ink-2)}
+.link:hover{background:none;color:var(--ink)}
+.empty{margin:auto;text-align:center}
+
+/* ---- laptop grid: strip | side | chat (Projects and Panel are hidden until release 2) ---- */
+.app{height:100dvh;position:relative}
+.app.wide{display:grid;grid-template-columns:76px 236px minmax(0,1fr);gap:10px;padding:10px}
+.app.wide.noside{grid-template-columns:76px minmax(0,1fr)}
+.circ{display:none}
+[data-theme=dark]:not([data-motion=reduce]) .circ{display:block}
+.circ :is(path){fill:none;stroke-linecap:round;stroke-linejoin:round}
+.cg{position:fixed;inset:0;z-index:0;pointer-events:none}
+.cg path{stroke:var(--signal);stroke-width:1.2;opacity:.3}.cg .n{fill:var(--signal);opacity:.4}.cg .o{fill:none;stroke:var(--signal);stroke-width:1.1;opacity:.4}
+.lv{position:fixed;inset:0;z-index:5;pointer-events:none}
+.lv .t{stroke:var(--signal);stroke-width:1.4;opacity:.45}
+.lv .t.f{stroke-dasharray:6 90;stroke-width:2.2;opacity:1;filter:drop-shadow(0 0 3px var(--signal));animation:run 2.6s linear infinite}
+.lv .hn{fill:var(--signal);filter:drop-shadow(0 0 4px var(--signal))}
+@keyframes run{to{stroke-dashoffset:-96}}
+.app.wide>:not(.circ){position:relative;z-index:1}
+[data-theme=dark]:not([data-motion=reduce]) .app.wide :is(.side,.chat){background:color-mix(in srgb,var(--frame) 80%,transparent);backdrop-filter:blur(1px)}
+
+/* strip (D22, D23, HTML 13) */
+.strip{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 0;overflow:auto}
+.strip .slot{display:flex;flex-direction:column;align-items:center;gap:6px}
+.ag{display:flex;flex-direction:column;align-items:center;gap:5px;padding:7px 4px;border-radius:var(--rr);width:66px;background:none;touch-action:none;user-select:none}
+.ag:hover{background:color-mix(in srgb,var(--signal) 8%,transparent)}
+.ag small{font:10px var(--mono);color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.ag.on{background:var(--panel);box-shadow:var(--soft)}
+.ag.on small{color:var(--ink)}
+.strip .ag{cursor:grab}
+.ag.drag{opacity:.35}
+.drop{height:2px;width:56px;background:var(--signal);border-radius:2px;box-shadow:0 0 6px var(--signal)}
+
+/* side: standing chats only (D3) */
+.side{background:var(--frame);border-radius:var(--rr);display:flex;flex-direction:column;box-shadow:var(--soft);min-height:0}
+.side .top{padding:20px 18px 10px}
+.tree{flex:1;padding:4px 10px;overflow:auto;display:flex;flex-direction:column;gap:2px}
+.tree .c{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 12px 5px 8px;color:var(--ink-2);border-radius:999px;background:none;text-align:left;font-size:13.5px}
+.tree .c:hover{background:var(--raise)}
+.tree .c .nm{display:flex;align-items:center;gap:10px;min-width:0}
+.tree .c>span:last-child{font:10px var(--mono);color:var(--muted);white-space:nowrap}
+.tree .c.on{background:color-mix(in srgb,var(--signal) 14%,var(--raise));color:var(--ink)}
+.tree .c .glyph.sm{width:26px;height:26px;background:none}.tree .c .glyph.sm>svg{width:16px;height:16px}
+.tree .c .light{top:-2px;right:-3px;width:11px;height:11px}.tree .c .light svg{width:11px;height:11px}
+.foot{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;margin:0 10px;border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent);font-size:12.5px;color:var(--ink-2)}
+
+/* chat */
+.chat{display:flex;flex-direction:column;background:var(--frame);border-radius:var(--rr);min-width:0;min-height:0;box-shadow:var(--soft);overflow:hidden;position:relative}
+.chat .bar{display:flex;align-items:center;gap:12px;padding:12px 18px 10px}
+.chat .bar .ttl{min-width:0}
+.chat .bar b{font:600 15px var(--mono);display:block}
+.chat .bar small{font:10.5px var(--mono);color:var(--muted)}
+.chat .bar .side-toggle{width:32px;height:32px;background:none}
+.msgs{flex:1;min-height:0;padding:14px 24px;display:flex;flex-direction:column;gap:16px;overflow:auto;overscroll-behavior:contain}
+.m{display:flex;flex-direction:column;max-width:72%;align-items:flex-start}
+.m .who{font:10.5px var(--mono);color:var(--muted);margin:0 0 4px 4px}
+.m .who .fail{color:var(--l-down)}
+.m .bub{background:var(--read);color:var(--read-ink);border-radius:var(--rr) var(--rr) var(--rr) 6px;padding:10px 15px;font-size:14px;line-height:1.5;box-shadow:var(--soft);max-width:100%;overflow-wrap:anywhere}
+.m.me{align-self:flex-end;align-items:flex-end}.m.me .who{margin:0 4px 4px 0}
+.m.me .bub{background:var(--mine);border-radius:var(--rr) var(--rr) 6px var(--rr)}
+.m .bub.bare{padding:6px}
+.m.has-card{max-width:min(560px,86%)}
+.md>*+*{margin-top:.55em}
+.md ul,.md ol{padding-left:1.3em}
+.md code{font:12.5px var(--mono);background:color-mix(in srgb,var(--ink) 9%,transparent);border-radius:5px;padding:1px 5px}
+.md pre{font:12.5px/1.5 var(--mono);background:color-mix(in srgb,var(--ink) 7%,transparent);border-radius:10px;padding:10px 12px;overflow:auto;white-space:pre}
+.md pre code{background:none;padding:0}
+.md blockquote{border-left:3px solid var(--line-hi);padding-left:10px;color:var(--ink-2)}
+.md .md-h{font-weight:700}
+.md a{color:var(--signal)}
+.pressed{font-size:13px;color:var(--ink-2);background:var(--mine);border-radius:999px;padding:5px 12px}
+.pressed .label{margin-right:4px}
+
+/* cards (D4) */
+.card-buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.card-buttons button{background:var(--raise);border:1px solid var(--line);font-size:13px;padding:6px 14px;color:var(--read-ink)}
+.card-buttons button.primary{background:var(--signal);border-color:var(--signal);color:var(--ground)}
+.card-buttons button.chosen{opacity:1;background:var(--ink);border-color:var(--ink);color:var(--ground);font-weight:600}
+
+/* attachments (D7) */
+.pic{display:block}
+.pic img{display:block;max-width:min(100%,360px);max-height:360px;border-radius:12px;object-fit:contain;background:var(--raise)}
+.tile{display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:12px;background:var(--raise);color:var(--read-ink);text-decoration:none;min-width:220px}
+.md+.tile,.md+.pic,.md+.audio{margin-top:8px}
+.tile .ext{font:700 10px var(--mono);letter-spacing:.06em;width:40px;height:40px;display:grid;place-items:center;border-radius:10px;background:var(--panel);color:var(--ink-2)}
+.tile .nm{flex:1;min-width:0;display:flex;flex-direction:column;font-size:13.5px;overflow-wrap:anywhere}
+.tile .nm small{font:10.5px var(--mono);color:var(--muted)}
+.tile .dl{font:16px var(--mono);color:var(--muted)}
+.audio{display:flex;align-items:center;gap:10px;min-width:220px;padding:2px}
+.audio .play{width:36px;height:36px;padding:0;display:grid;place-items:center;border-radius:50%;background:var(--signal);color:var(--ground)}
+.audio .play svg{width:12px;height:12px;fill:currentColor}
+.audio .track{flex:1;height:18px;display:flex;align-items:center;cursor:pointer;position:relative}
+.audio .track::before{content:"";position:absolute;left:0;right:0;height:3px;border-radius:2px;background:var(--line)}
+.audio .track i{position:relative;height:3px;border-radius:2px;background:var(--signal)}
+.audio .time{font-size:10.5px;color:var(--muted);white-space:nowrap}
+
+/* composer */
+.composer{position:relative}
+.cstatus{margin:0 22px 6px;font:11px var(--mono);color:var(--muted)}
+.cstatus.err{color:var(--l-down)}
+.compose{margin:0 16px 16px;display:flex;gap:8px;align-items:flex-end;border-radius:24px;padding:6px 6px 6px 8px;background:var(--panel);box-shadow:var(--soft)}
+.compose textarea{flex:1;resize:none;background:none;border:0;color:var(--ink);font:14px/1.45 var(--sans);outline:none;padding:9px 4px;max-height:160px;field-sizing:content;min-height:38px}
+.compose textarea::placeholder{color:var(--muted)}
+.compose .attach{width:38px;height:38px;background:none}
+.compose .send{height:38px}
+.rec-btn{height:38px;min-width:38px;padding:0 10px;display:flex;align-items:center;justify-content:center;gap:6px;background:none;color:var(--ink-2);position:relative;touch-action:none;user-select:none}
+.rec-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round}
+.rec-btn.rec{background:color-mix(in srgb,var(--l-down) 16%,var(--raise));color:var(--ink);font-size:12px}
+.rec-btn .arrows{color:var(--muted)}
+.rec-btn .hint{position:absolute;bottom:46px;right:0;white-space:nowrap;font:11px var(--mono);background:var(--raise);padding:4px 8px;border-radius:8px;box-shadow:var(--soft)}
+.rec-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--l-down);margin-right:6px;vertical-align:middle;animation:blink 1.2s ease-in-out infinite}
+.held .rec-dot{animation:none;border-radius:2px}
+@keyframes blink{50%{opacity:.35}}
+[data-motion=reduce] .rec-dot{animation:none}
+
+/* ---- compact: phone and tablet portrait (D47, HTML 20) ---- */
+.app.compact{display:flex;flex-direction:column}
+.app.compact .chat{flex:1;border-radius:0;background:var(--ground);box-shadow:none}
+.app.compact .chat .bar{padding:calc(env(safe-area-inset-top) + 12px) 14px 14px;background:var(--frame);border-radius:0 0 var(--rr) var(--rr);box-shadow:var(--soft);position:relative;z-index:2}
+.app.compact .chat .bar .ib{background:var(--raise)}
+.app.compact .chat .bar b{font-size:16px}
+.app.compact .msgs{padding:18px 16px 12px}
+.app.compact .m{max-width:84%}
+.app.compact .m .bub{font-size:15px;line-height:1.45}
+
+/* touch composer: pill on the left, the corner glow on the right; message text keeps clear of the corner (D48) */
+.composer.touch{padding-bottom:calc(env(safe-area-inset-bottom) + 30px);min-height:110px;display:flex;flex-direction:column;justify-content:flex-end}
+.composer.touch .compose{margin:0 0 0 14px;width:calc(100% - 110px);max-width:520px;position:relative;z-index:3}
+.composer.touch .compose textarea{font-size:16px}
+.sw{position:absolute;z-index:2;right:-170px;bottom:-170px;width:380px;height:380px;border-radius:50%;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+  background:radial-gradient(circle closest-side at 50% 50%,color-mix(in srgb,var(--signal) 58%,transparent) 0,color-mix(in srgb,var(--signal) 30%,transparent) 30%,color-mix(in srgb,var(--signal) 10%,transparent) 50%,transparent 70%);
+  clip-path:circle(42% at 50% 50%)}
+[data-theme=light] .sw{background:radial-gradient(circle,var(--ink) 1.1px,transparent 1.4px) 0 0/7px 7px;
+  -webkit-mask:radial-gradient(circle closest-side at 50% 50%,#000 0,rgba(0,0,0,.7) 30%,rgba(0,0,0,.2) 52%,transparent 70%);mask:radial-gradient(circle closest-side at 50% 50%,#000 0,rgba(0,0,0,.7) 30%,rgba(0,0,0,.2) 52%,transparent 70%)}
+.sw.pulse0{animation:sp0 .5s ease-out}.sw.pulse1{animation:sp1 .5s ease-out}
+@keyframes sp0{50%{filter:brightness(1.6)}}@keyframes sp1{50%{filter:brightness(1.6)}}
+[data-motion=reduce] .sw{animation:none!important}
+.sw.rec{background:radial-gradient(circle closest-side at 50% 50%,color-mix(in srgb,var(--l-down) 55%,transparent) 0,color-mix(in srgb,var(--l-down) 26%,transparent) 30%,color-mix(in srgb,var(--l-down) 8%,transparent) 50%,transparent 70%)}
+.sw .rec-time{position:absolute;left:58px;top:92px;font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap}
+/* on wide touch screens (tablet landscape) the glow sits in the chat pane's corner */
+.app.wide .composer.touch .sw{right:-190px;bottom:-190px}
+.radial{position:fixed;inset:0;z-index:40;pointer-events:none}
+.radial .opt{position:absolute;transform:translate(-50%,-50%);font:600 13px var(--sans);padding:9px 16px;border-radius:999px;background:var(--panel);color:var(--ink);box-shadow:var(--soft);border:1px solid var(--line)}
+.radial .opt.on{background:var(--ink);color:var(--ground);border-color:var(--ink)}
+.radial .origin{position:absolute;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;border:1.5px dashed var(--line-hi)}
+
+/* drawer (D47, WF 22) */
+.drawer-wrap{position:fixed;inset:0;z-index:30;pointer-events:none}
+.drawer-wrap .scrim{position:absolute;inset:0;background:rgba(0,0,0,.45);opacity:0;transition:opacity .2s}
+.drawer{position:absolute;left:0;top:0;bottom:0;width:min(86vw,380px);background:var(--frame);box-shadow:var(--soft);border-radius:0 var(--rr) var(--rr) 0;display:flex;flex-direction:column;transform:translateX(-102%);transition:transform .22s ease-out;padding-top:env(safe-area-inset-top);outline:none}
+.drawer.dragging{transition:none}
+.drawer-wrap.open{pointer-events:auto}
+.drawer-wrap.open .scrim{opacity:1}
+.drawer-wrap.open .drawer{transform:translateX(0)}
+.drawer .dtop{display:flex;justify-content:space-between;align-items:center;padding:14px 14px 6px 20px}
+.drawer .dtop .ib{background:var(--raise)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 4px;padding:8px 12px 16px;flex:1;align-content:start;overflow:auto}
+.grid .slot{display:flex;justify-content:center}
+.grid .ag{width:88px}
+.grid .glyph{width:50px;height:50px}.grid .glyph>svg{width:30px;height:30px}
+.grid .ag small{font-size:11px}
+.drawer .foot{padding-bottom:calc(env(safe-area-inset-bottom) + 14px)}
+.grip{position:absolute;top:0;bottom:0;right:-14px;width:28px;display:grid;place-items:center;touch-action:none;cursor:ew-resize}
+.grip i{width:4px;height:44px;border-radius:2px;background:var(--line-hi)}
+
+/* toast and settings */
+.toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 10px);transform:translateX(-50%);z-index:50;font:11.5px var(--mono);padding:6px 12px;border-radius:999px;background:var(--raise);color:var(--ink-2);box-shadow:var(--soft);max-width:90vw}
+.toast.err{color:var(--l-down);cursor:pointer}
+.scrim.top{position:fixed;inset:0;z-index:55;background:rgba(0,0,0,.4)}
+.settings{position:fixed;z-index:56;left:50%;top:50%;transform:translate(-50%,-50%);width:min(92vw,340px);background:var(--frame);border-radius:var(--rr);box-shadow:var(--soft);padding:18px;display:flex;flex-direction:column;gap:14px;border:1px solid var(--line)}
+.settings fieldset{border:0;display:flex;flex-direction:column;gap:6px}
+.settings legend{font-size:13px;color:var(--ink-2);margin-bottom:6px}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button.on{background:var(--ink);color:var(--ground)}
+.settings .done{align-self:flex-end}
+/* the last message rests above the corner glow */
+.chat:has(.composer.touch) .msgs{padding-bottom:80px}

@@ -1,0 +1,119 @@
+import { useEffect, useRef, useState } from "react";
+import { fileUrl, type Message, type MessageFile } from "../lib/api.ts";
+import { clock } from "../lib/gesture.ts";
+import { Markdown } from "../lib/markdown.tsx";
+
+/** One message in a standing chat: text as Markdown, a card's buttons, a file as picture, player or tile (D4, D7, D11). */
+export function MessageView({ message, identity, agent, chosen, onPress }: {
+  message: Message; identity: string; agent: string;
+  /** The button pressed on this card, as far as anyone knows: the card's own record or a later press of mine. */
+  chosen: string | null;
+  onPress: (message: Message, button: string) => Promise<void>;
+}) {
+  const mine = message.from === "me";
+  const who = mine ? "Mainiak" : (message.nick || agent);
+  if (message.press) {
+    return (
+      <div className={`m me press`} data-id={message.id}>
+        <div className="who">{who}</div>
+        <div className="pressed"><span className="label">pressed</span> {message.press.label}</div>
+      </div>
+    );
+  }
+  const file = message.file;
+  // A file message's text is usually just its name; show it only when it says something more.
+  const text = file && (message.text === file.name || !message.text.trim()) ? "" : message.text;
+  return (
+    <div className={`m${mine ? " me" : ""}${message.card ? " has-card" : ""}`} data-id={message.id}>
+      <div className="who">{who}{message.delivery === "failed" && <span className="fail"> · not delivered</span>}</div>
+      <div className={`bub${file && !text && !message.card ? " bare" : ""}`}>
+        {text && <div className="md"><Markdown text={text} /></div>}
+        {file && <Attachment identity={identity} file={file} />}
+        {message.card && <Card message={message} chosen={chosen} onPress={onPress} />}
+      </div>
+    </div>
+  );
+}
+
+function Card({ message, chosen, onPress }: { message: Message; chosen: string | null; onPress: (m: Message, b: string) => Promise<void> }) {
+  const card = message.card!;
+  const [pending, setPending] = useState<string | null>(null);
+  const answered = chosen !== null || !!card.closed;
+  const press = async (id: string) => {
+    setPending(id);
+    try { await onPress(message, id); } finally { setPending(null); }
+  };
+  return (
+    <div className="card-buttons" role="group" aria-label="Answer">
+      {card.buttons.map((b) => (
+        <button
+          key={b.id}
+          className={`${b.id === chosen ? "chosen" : ""}${b.style === "primary" && !answered ? " primary" : ""}`}
+          disabled={answered || pending !== null}
+          aria-pressed={b.id === chosen}
+          onClick={() => void press(b.id)}
+        >
+          {b.id === chosen && <span aria-hidden="true">✓ </span>}{b.label}{pending === b.id && " …"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Attachment({ identity, file }: { identity: string; file: MessageFile }) {
+  const url = fileUrl(identity, file);
+  if (/^image\/(png|jpeg|gif|webp)$/.test(file.mime)) {
+    return <a className="pic" href={url} target="_blank" rel="noopener"><img src={url} alt={file.name} loading="lazy" style={file.image ? { aspectRatio: `${file.image.width} / ${file.image.height}` } : undefined} /></a>;
+  }
+  if (file.voice || file.mime.startsWith("audio/")) return <AudioPlayer url={url} name={file.name} duration={file.voice?.duration} />;
+  return (
+    <a className="tile" href={url} download={file.name}>
+      <span className="ext">{(/\.([a-z0-9]{1,5})$/i.exec(file.name)?.[1] ?? "file").toUpperCase()}</span>
+      <span className="nm">{file.name}<small>{size(file.size)}</small></span>
+      <span className="dl" aria-hidden="true">↓</span>
+    </a>
+  );
+}
+
+function size(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** Agent audio and voice notes play inline (D11): play, a progress line to seek, elapsed and length. */
+export function AudioPlayer({ url, name, duration }: { url: string; name: string; duration?: number }) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [at, setAt] = useState(0);
+  const [length, setLength] = useState(duration ?? 0);
+  useEffect(() => {
+    const a = audio.current!;
+    const time = () => setAt(a.currentTime * 1000);
+    const meta = () => { if (Number.isFinite(a.duration)) setLength(a.duration * 1000); };
+    const end = () => { setPlaying(false); setAt(0); };
+    a.addEventListener("timeupdate", time);
+    a.addEventListener("loadedmetadata", meta);
+    a.addEventListener("durationchange", meta);
+    a.addEventListener("ended", end);
+    a.addEventListener("pause", () => setPlaying(false));
+    a.addEventListener("play", () => setPlaying(true));
+    return () => { a.removeEventListener("timeupdate", time); a.removeEventListener("loadedmetadata", meta); a.removeEventListener("durationchange", meta); a.removeEventListener("ended", end); };
+  }, []);
+  const toggle = () => { const a = audio.current!; if (a.paused) void a.play(); else a.pause(); };
+  const seek = (e: React.PointerEvent<HTMLDivElement>) => {
+    const a = audio.current!, r = e.currentTarget.getBoundingClientRect();
+    if (!length) return;
+    a.currentTime = (Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1) * length) / 1000;
+  };
+  return (
+    <div className="audio">
+      <audio ref={audio} src={url} preload="metadata" />
+      <button className="play" onClick={toggle} aria-label={playing ? "Pause" : `Play ${name}`}>
+        <svg viewBox="0 0 12 12" aria-hidden="true">{playing ? <path d="M3 2h2v8H3zM7 2h2v8H7z" /> : <path d="M3 1.5 10.5 6 3 10.5z" />}</svg>
+      </button>
+      <div className="track" onPointerDown={seek}><i style={{ width: length ? `${Math.min(100, (at / length) * 100)}%` : 0 }} /></div>
+      <span className="time mono">{clock(at)}{length ? ` / ${clock(length)}` : ""}</span>
+    </div>
+  );
+}

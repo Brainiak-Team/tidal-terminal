@@ -113,6 +113,21 @@ describe("live", () => {
     expect(metrics.summary(0, Date.now() + 1)[0]).toMatchObject({ channel: "tidal" });
   }, 300_000);
 
+  it("T20: a card and a file between identities; a press reaches the sender as the button value", async () => {
+    const b = bridge.get("b");
+    const sent = await b.call<{ messageId: string }>("chat.send", { chat: chatB, text: "T20 seal?", buttons: [{ id: "seal", label: "A · Seal" }, { id: "hold", label: "B · Hold" }] }, 60_000);
+    const card = await until(async () => (await bridge.get("a").history(chatA)).find((m) => m.text === "T20 seal?" && m.card?.kind === "buttons"), 120_000, "T20 card at A");
+    expect(card.card!.buttons.map((x) => x.label)).toEqual(["A · Seal", "B · Hold"]);
+    const press = await app.inject({ method: "POST", url: `/api/identities/a/chats/${chatA}/press`, headers: H, payload: { message: card.id, button: "seal" } });
+    expect(press.statusCode, press.body).toBe(200);
+    const answer = await until(async () => (await b.history(chatB)).find((m) => m.from !== "me" && (m.press?.button === "seal" || /seal/i.test(m.text ?? ""))), 120_000, "T20 press at B");
+    console.log("T20 press as B sees it:", JSON.stringify({ text: answer.text, press: answer.press }), "card sent", sent.messageId);
+
+    const up = await app.inject({ method: "POST", url: `/api/identities/a/chats/${chatA}/files?name=t20.txt`, headers: { ...H, "content-type": "text/plain" }, payload: "T20 file body" });
+    expect(up.statusCode, up.body).toBe(200);
+    await until(async () => (await b.history(chatB)).find((m) => m.file?.name === "t20.txt"), 180_000, "T20 file at B");
+  }, 400_000);
+
   it.skipIf(!existsSync(CHROMIUM) || !existsSync(WEB))("T7: the shell shows status and the live chat (screenshot)", async () => {
     const proxy = await serveProxy((app.server.address() as { port: number }).port, LOGIN);
     try {

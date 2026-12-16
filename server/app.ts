@@ -1,16 +1,19 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { basename, join } from "node:path";
 import type { WebSocket } from "ws";
 import type { Config } from "./config.ts";
 import { installGate } from "./gate.ts";
 import type { Bridge, IdentityStatus, Message } from "./ghostly/bridge.ts";
 import type { GhostlyEvent } from "./ghostly/client.ts";
 import type { Metrics } from "./metrics.ts";
-import type { Db } from "./state.ts";
+import { Settings, type Db } from "./state.ts";
+import { FakeStatus, Standing, type AgentView, type StatusSource } from "./standing.ts";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 /** Every interface message is logged under this channel; Slack's numbers come from elsewhere (D55). */
 export const CHANNEL = "tidal";
 
@@ -22,18 +25,29 @@ export interface AppDeps {
   /** Built browser shell (D2); served when present. */
   webDir?: string;
   logger?: boolean;
+  /** What lights "working" (D21). Default: the settable fake, until NanoClaw's state is wired (C5). */
+  status?: StatusSource;
 }
+
+/** Largest upload from the composer (D7): files and voice notes. */
+export const UPLOAD_LIMIT = 100 * 1024 * 1024;
+/** Shown in the page rather than downloaded: pictures and sound. Anything else is an attachment, never run here. */
+const INLINE = /^(image\/(png|jpeg|gif|webp)|audio\/[a-z0-9.+-]+)$/;
 
 /** Server messages on the browser stream. */
 export type StreamMessage =
   | { type: "status"; identities: IdentityStatus[] }
-  | { type: "chat"; identity: string; chat: string; messages: Message[] };
+  | { type: "chat"; identity: string; chat: string; messages: Message[] }
+  | { type: "agents"; identity: string | null; agents: AgentView[] };
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { config, db, bridge, metrics } = deps;
   const app = Fastify({ logger: deps.logger ?? false, bodyLimit: 256 * 1024 });
   installGate(app, { allowedLogin: config.allowedLogin, trustedProxies: config.trustedProxies, db });
   await app.register(fastifyWebsocket);
+  const status = deps.status ?? new FakeStatus();
+  const standing = new Standing(config.standing, bridge, new Settings(db), status);
+  const agentsMessage = (): StreamMessage => ({ type: "agents", identity: standing.identity, agents: standing.agents() });
 
   const clients = new Set<WebSocket>();
   const broadcast = (message: StreamMessage) => {
@@ -49,7 +63,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     pending.set(key, setTimeout(async () => {
       pending.delete(key);
       try {
-        broadcast({ type: "chat", identity, chat, messages: await bridge.get(identity).history(chat) });
+        const messages = await bridge.get(identity).history(chat);
+        standing.take(identity, chat, messages);
+        broadcast({ type: "chat", identity, chat, messages });
       } catch (error) {
         app.log.warn({ identity, chat, err: (error as Error).message }, "history refresh failed");
       }
@@ -58,6 +74,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   const onChat = (identity: string, chat: string) => refresh(identity, chat);
   const onStatus = () => broadcast({ type: "status", identities: bridge.status() });
+  const onAgents = () => broadcast(agentsMessage());
+  standing.on("change", onAgents);
+  // The standing chats are read again whenever the work identity (re)connects: a card may have come meanwhile.
+  const onConnect = (identity: string, s: IdentityStatus) => {
+    standing.changed();
+    if (identity === standing.identity && s.connected) void standing.refreshAll();
+  };
   const wasDown = new Set<string>();
   const onIdentityStatus = (identity: string, status: IdentityStatus) => {
     if (status.daemon === "restarting" && !wasDown.has(identity)) { wasDown.add(identity); metrics.log({ channel: CHANNEL, identity, kind: "daemon-down", detail: status.lastError }); }
@@ -74,11 +97,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   bridge.on("status", onStatus);
   bridge.on("status", onIdentityStatus);
   bridge.on("event", onEvent);
+  bridge.on("status", onConnect);
   app.addHook("onClose", async () => {
     bridge.off("chat", onChat);
     bridge.off("status", onStatus);
     bridge.off("status", onIdentityStatus);
     bridge.off("event", onEvent);
+    bridge.off("status", onConnect);
+    standing.off("change", onAgents);
     for (const t of pending.values()) clearTimeout(t);
     for (const ws of clients) ws.close();
   });
@@ -103,10 +129,88 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return result;
   });
 
+  app.get("/api/agents", async () => ({ identity: standing.identity, agents: standing.agents() }));
+  app.put<{ Body: { order?: unknown } }>("/api/strip", async (req) => ({ order: standing.setOrder(req.body?.order) }));
+
+  app.post<{ Params: { id: string; chat: string }; Body: { message?: unknown; button?: unknown } }>("/api/identities/:id/chats/:chat/press", async (req, reply) => {
+    const { message, button } = req.body ?? {};
+    if (typeof message !== "string" || typeof button !== "string") return reply.code(400).send({ error: "message and button are required" });
+    const identity = bridge.get(req.params.id);
+    const result = await identity.press(req.params.chat, message, button);
+    metrics.log({ channel: CHANNEL, identity: identity.id, kind: "out", exchange: req.params.chat, detail: "press" });
+    refresh(identity.id, req.params.chat);
+    return result;
+  });
+
+  // Uploads come as the raw bytes; the name and whether it is a voice note ride in the query (D5, D7).
+  const uploads = join(config.dataDir, "uploads");
+  // In its own scope, so every type (text/plain and JSON too) arrives as bytes here and nowhere else.
+  await app.register(async (scope) => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser("*", { parseAs: "buffer", bodyLimit: UPLOAD_LIMIT }, (_req, body, done) => done(null, body));
+    scope.post<{ Params: { id: string; chat: string }; Querystring: { name?: string; voice?: string } }>("/api/identities/:id/chats/:chat/files", { bodyLimit: UPLOAD_LIMIT }, async (req, reply) => {
+      const body = req.body as unknown;
+      if (!Buffer.isBuffer(body) || !body.length) return reply.code(400).send({ error: "the file is empty" });
+      const identity = bridge.get(req.params.id);
+      const voice = req.query.voice === "1";
+      const name = basename(String(req.query.name ?? "")).replace(/[\u0000-\u001f\\/]/g, "").slice(0, 200) || (voice ? "voice.webm" : "file");
+      const mime = String(req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+      const dir = join(uploads, randomUUID());
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, name);
+      try {
+        writeFileSync(path, body);
+        // The daemon copies the bytes into its own store before it answers; the upload is not kept.
+        const result = await identity.sendFile(req.params.chat, path, { name, ...(/^[a-z]+\/[a-z0-9.+-]+$/.test(mime) ? { mime } : {}), voice });
+        metrics.log({ channel: CHANNEL, identity: identity.id, kind: "out", exchange: req.params.chat, detail: voice ? "voice" : "file" });
+        refresh(identity.id, req.params.chat);
+        return result;
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  // A message's file, fetched from the daemon once and kept; byte ranges for the phone's audio player.
+  const files = join(config.dataDir, "files");
+  app.get<{ Params: { id: string; file: string }; Querystring: { mime?: string; name?: string } }>("/api/identities/:id/files/:file", async (req, reply) => {
+    const identity = bridge.get(req.params.id);
+    const path = join(files, identity.id, createHash("sha256").update(req.params.file).digest("hex").slice(0, 32));
+    if (!existsSync(path)) {
+      mkdirSync(join(files, identity.id), { recursive: true });
+      await identity.saveFile(req.params.file, path);
+    }
+    const mime = String(req.query.mime ?? "").toLowerCase();
+    const type = /^[a-z]+\/[a-z0-9.+-]+$/.test(mime) ? mime : "application/octet-stream";
+    const name = basename(String(req.query.name ?? "file")).replace(/["\\\u0000-\u001f]/g, "") || "file";
+    const size = statSync(path).size;
+    reply.header("content-type", type).header("x-content-type-options", "nosniff").header("accept-ranges", "bytes")
+      .header("content-security-policy", "sandbox").header("cache-control", "private, max-age=86400")
+      .header("content-disposition", `${INLINE.test(type) ? "inline" : "attachment"}; filename="${name}"`);
+    const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ""));
+    if (range && (range[1] || range[2])) {
+      const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+      if (start >= size || start > end) return reply.code(416).header("content-range", `bytes */${size}`).send();
+      reply.code(206).header("content-range", `bytes ${start}-${end}/${size}`).header("content-length", end - start + 1);
+      return reply.send(createReadStream(path, { start, end }));
+    }
+    reply.header("content-length", size);
+    return reply.send(createReadStream(path));
+  });
+
+  if (config.dev && status instanceof FakeStatus) {
+    app.post<{ Body: { agent?: unknown; working?: unknown } }>("/api/dev/working", async (req) => {
+      status.set(String(req.body?.agent), req.body?.working === true);
+      return { agents: standing.agents() };
+    });
+  }
+
   app.get("/ws", { websocket: true }, (socket) => {
     clients.add(socket);
     socket.on("close", () => clients.delete(socket));
     socket.send(JSON.stringify({ type: "status", identities: bridge.status() } satisfies StreamMessage));
+    socket.send(JSON.stringify(agentsMessage()));
   });
 
   if (deps.webDir && existsSync(deps.webDir)) {
