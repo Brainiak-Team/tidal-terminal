@@ -1,0 +1,12 @@
+{
+  "allowedLogin": "mainiak@example.com",
+  "host": "127.0.0.1",
+  "port": 8740,
+  "dataDir": "data",
+  "ghostly": {
+    "bin": "ghostly",
+    "home": "data/ghostly",
+    "identities": [{ "id": "test-a", "profile": "test-a" }]
+  },
+  "metrics": { "noteDir": "data/notes" }
+}
