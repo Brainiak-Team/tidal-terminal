@@ -4,6 +4,7 @@ import { loadConfig } from "./config.ts";
 import { Bridge, IdentityBridge } from "./ghostly/bridge.ts";
 import { ManagedDaemon } from "./ghostly/daemon.ts";
 import { Metrics } from "./metrics.ts";
+import { RelayServer } from "./relay.ts";
 import { openDb, Settings } from "./state.ts";
 
 const config = loadConfig();
@@ -17,6 +18,10 @@ for (const identity of config.ghostly.identities) {
 }
 
 const app = await buildApp({ config, db, bridge, metrics, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
+
+// The relay socket for NanoClaw (spec Q8): only when some identity is relayed.
+const relayed = new Set(config.ghostly.identities.filter((i) => i.relay).map((i) => i.id));
+const relay = relayed.size ? new RelayServer(bridge, relayed, config.relay.socket) : null;
 
 // Weekly note (D55): checked hourly, written once a week.
 const WEEK = 7 * 24 * 3600 * 1000;
@@ -35,6 +40,7 @@ const shutdown = async (signal: string) => {
   stopping = true;
   app.log.info({ signal }, "stopping");
   clearInterval(weekly);
+  await relay?.close();
   await app.close();
   await bridge.stop();
   db.close();
@@ -45,3 +51,7 @@ process.on("SIGTERM", () => void shutdown("SIGTERM"));
 
 await app.listen({ host: config.host, port: config.port });
 await bridge.start();
+if (relay) {
+  await relay.listen();
+  app.log.info({ socket: relay.path, identities: [...relayed] }, "relay listening");
+}
