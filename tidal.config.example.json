@@ -9,7 +9,8 @@
     "identities": [
       {
         "id": "test-a",
-        "profile": "test-a"
+        "profile": "test-a",
+        "relay": false
       }
     ]
   },

@@ -7,6 +7,8 @@ export interface IdentityConfig {
   id: string;
   /** The Ghostly profile name inside `home`. */
   profile: string;
+  /** Reachable by NanoClaw over the relay socket (D17, spec Q8). Set per profile as each cutover wave lands. */
+  relay?: boolean;
 }
 
 /** An agent with a standing chat (D17, D24): reached from Mainiak's work identity in one chat (D8). */
@@ -42,6 +44,8 @@ export interface Config {
   standing: { identity: string | null; agents: AgentConfig[] };
   /** Test stand-ins (a settable working light). Never on in a real install. */
   dev: boolean;
+  /** The relay socket for NanoClaw (spec Q8). Default: `<dataDir>/relay.sock`. */
+  relay: { socket: string };
   metrics: {
     /** Where the weekly note is written (D55). Part A: a test folder, never the vault. */
     noteDir: string;
@@ -57,6 +61,7 @@ export const defaults: Omit<Config, "allowedLogin"> = {
   standing: { identity: null, agents: [] },
   dev: false,
   metrics: { noteDir: "data/notes" },
+  relay: { socket: "" },
 };
 
 /** Reads the config file (`TIDAL_CONFIG`, else `tidal.config.json`) over the defaults. Relative paths resolve from the file. */
@@ -76,8 +81,10 @@ export function resolveConfig(raw: Partial<Config>, base: string): Config {
     ghostly,
     standing: { ...defaults.standing, ...raw.standing },
     metrics: { ...defaults.metrics, ...raw.metrics },
+    relay: { ...defaults.relay, ...raw.relay },
   };
   config.dataDir = resolve(base, config.dataDir);
+  config.relay.socket = config.relay.socket ? resolve(base, config.relay.socket) : resolve(config.dataDir, "relay.sock");
   config.ghostly.home = resolve(base, config.ghostly.home);
   config.metrics.noteDir = resolve(base, config.metrics.noteDir);
   if (config.ghostly.bin.includes("/")) config.ghostly.bin = resolve(base, config.ghostly.bin);
