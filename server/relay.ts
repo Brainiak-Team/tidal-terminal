@@ -26,6 +26,10 @@ const CALLS: Record<string, number> = {
   "chat.history": 60_000,
   "chat.send": 60_000,
   "button.press": 60_000,
+  // The adapter's seen emoji and reactions, edits, and closing a question card after a press (Relay — Result, host).
+  "chat.react": 60_000,
+  "chat.edit": 60_000,
+  "button.update": 60_000,
   "file.send": 120_000,
   "file.save": 75_000,
 };

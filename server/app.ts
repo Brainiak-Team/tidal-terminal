@@ -13,7 +13,7 @@ import type { Metrics } from "./metrics.ts";
 import { Settings, type Db } from "./state.ts";
 import { FakeStatus, Standing, type AgentView, type StatusSource } from "./standing.ts";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.2.2";
 /** Every interface message is logged under this channel; Slack's numbers come from elsewhere (D55). */
 export const CHANNEL = "tidal";
 
