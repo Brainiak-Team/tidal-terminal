@@ -74,6 +74,8 @@ describe("relay socket (spec Q8)", () => {
     expect((await client.call("chat.list", { identity: "b" })).error).toMatchObject({ code: "not_relayed" });
     expect((await client.call("chat.list")).error).toMatchObject({ code: "not_relayed" });
     expect((await client.call("test.receive", { identity: "a", chat: "c1", text: "x" })).error).toMatchObject({ code: "unknown_method" });
+    for (const [method, params] of [["chat.react", { chat: "c1", message: "m1", emoji: "eyes" }], ["chat.edit", { chat: "c1", message: "m1", text: "edited" }], ["button.update", { chat: "c1", message: "m1", chosen: "b1", closed: true }]] as const)
+      expect((await client.call(method, { identity: "a", ...params })).result).toEqual(params);
     expect((await client.call("chat.history", { identity: "a", chat: "c1" })).result.messages.some((m: any) => m.text === "hi")).toBe(true);
   });
 

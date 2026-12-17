@@ -26,7 +26,8 @@ some identity in `ghostly.identities` has `"relay": true`; that flag switches on
 One JSON object per line, in the Ghostly daemon's style, with an `identity` on every call:
 
 - `relay.hello` → `{ version: 1, identities: [{ id, profile, connected }] }` (relayed identities only)
-- `chat.list`, `chat.history`, `chat.send`, `button.press`, `file.send`, `file.save`: passed to that identity's daemon
+- `chat.list`, `chat.history`, `chat.send`, `chat.react`, `chat.edit`, `button.press`, `button.update`, `file.send`,
+  `file.save`: passed to that identity's daemon
 - `events.subscribe` `{ identity, since? }`: the connection becomes that identity's event stream, each event with
   `identity` added; `since` replays from the daemon's journal. The stream closes if the daemon stops; reconnect with
   the last `seq`.

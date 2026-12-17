@@ -87,6 +87,10 @@ const methods = {
     copyFileSync(join(blobs, file), path);
     return { file, path };
   },
+  // Relay pass-through checks: answer with what was asked.
+  "chat.react": ({ chat, message, emoji }) => ({ chat, message, emoji }),
+  "chat.edit": ({ chat, message, text }) => ({ chat, message, text }),
+  "button.update": ({ chat, message, chosen, closed }) => ({ chat, message, chosen, closed }),
   "test.receive": ({ chat, text, card, file, bytes }) => {
     if (file && bytes) { mkdirSync(blobs, { recursive: true }); writeFileSync(join(blobs, file.id), Buffer.from(bytes, "base64")); }
     const m = message(chat, "peer-key", text, null, { ...(card ? { card } : {}), ...(file ? { file } : {}) });
