@@ -36,7 +36,7 @@ describe("metrics", () => {
       m.log({ at: now - 400, channel: "tidal", identity: "a", kind: "in", exchange: "c" });
       const file = m.writeWeeklyNote(t.home, now);
       expect(file).toMatch(/week to 2026-12-15\.md$/);
-      expect(readFileSync(file, "utf8")).toContain("| tidal | 1 | — | — | 0.6 s · 0.6 s | 0 | — |");
+      expect(readFileSync(file, "utf8")).toContain("| tidal | 1 | 1 · 0 · 1 | — | — | 0.6 s · 0.6 s | 0 · — | 0 | — |");
     } finally { t.done(); }
   });
 });

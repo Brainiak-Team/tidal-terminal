@@ -9,13 +9,12 @@ import type { Config } from "./config.ts";
 import { installGate } from "./gate.ts";
 import type { Bridge, IdentityStatus, Message } from "./ghostly/bridge.ts";
 import type { GhostlyEvent } from "./ghostly/client.ts";
-import type { Metrics } from "./metrics.ts";
+import { CHANNEL, type Metrics } from "./metrics.ts";
 import { Settings, type Db } from "./state.ts";
 import { FakeStatus, Standing, type AgentView, type StatusSource } from "./standing.ts";
 
-export const VERSION = "0.3.0";
-/** Every interface message is logged under this channel; Slack's numbers come from elsewhere (D55). */
-export const CHANNEL = "tidal";
+export const VERSION = "0.3.1";
+export { CHANNEL };
 
 export interface AppDeps {
   config: Config;
@@ -25,8 +24,10 @@ export interface AppDeps {
   /** Built browser shell (D2); served when present. */
   webDir?: string;
   logger?: boolean;
-  /** What lights "working" (D21). Default: the settable fake, until NanoClaw's state is wired (C5). */
+  /** What lights "working" and "down" (D21). The server passes RelayStatus (0.3.1); default: the settable fake (tests). */
   status?: StatusSource;
+  /** How long a message.sent waits for the page to claim it before it counts as sent elsewhere (0.3.1 Q2). */
+  otherGraceMs?: number;
 }
 
 /** Largest upload from the composer (D7): files and voice notes. */
@@ -101,8 +102,43 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     sentAt.delete(messageId);
     return Math.max(0, at - t);
   };
+  // 0.3.1 Q2: every message I send counts once as an "out", tagged by where it was sent from. The page logs its own
+  // sends; the daemon's message.sent covers every client. A message.sent can arrive before the page's send call
+  // returns its id, so it is decided after a grace period, and later still while a page send to that chat is open.
+  const counted = new Map<string, number>();
+  const inflight = new Map<string, number>();
+  const otherTimers = new Set<NodeJS.Timeout>();
+  const OTHER_GRACE = deps.otherGraceMs ?? 3000;
+  const countedOut = (messageId: string | undefined, at: number) => {
+    if (!messageId) return;
+    for (const [id, t] of counted) { if (at - t > SENT_TTL) counted.delete(id); else break; }
+    counted.delete(messageId);
+    counted.set(messageId, at);
+  };
+  const fromPage = async <T>(identity: string, chat: string, send: () => Promise<T>): Promise<T> => {
+    const key = `${identity}\u0000${chat}`;
+    inflight.set(key, (inflight.get(key) ?? 0) + 1);
+    try { return await send(); } finally {
+      const n = (inflight.get(key) ?? 1) - 1;
+      if (n) inflight.set(key, n); else inflight.delete(key);
+    }
+  };
+  const noteOther = (identity: string, chat: string, messageId: string, at: number) => {
+    const decide = () => {
+      if (counted.has(messageId)) return;
+      if (inflight.has(`${identity}\u0000${chat}`)) return wait();
+      countedOut(messageId, Date.now());
+      metrics.log({ channel: CHANNEL, identity, kind: "out", exchange: chat, at, detail: messageId, source: "other" });
+    };
+    const wait = () => {
+      const t = setTimeout(() => { otherTimers.delete(t); decide(); }, OTHER_GRACE);
+      otherTimers.add(t);
+    };
+    if (!counted.has(messageId)) wait();
+  };
   const onEvent = (identity: string, event: GhostlyEvent) => {
     if (event.type === "message.received" && event.chat) metrics.log({ channel: CHANNEL, identity, kind: "in", exchange: event.chat, at: event.at });
+    if (event.type === "message.sent" && event.chat && typeof event.messageId === "string") noteOther(identity, event.chat, event.messageId, typeof event.at === "number" ? event.at : Date.now());
     if (event.type === "message.delivery" && event.chat) {
       const at = typeof event.at === "number" ? event.at : Date.now();
       if (event.delivery === "delivered") metrics.log({ channel: CHANNEL, identity, kind: "delivered", exchange: event.chat, at: event.at, ms: sinceSent(event.messageId, at), detail: typeof event.messageId === "string" ? event.messageId : null });
@@ -122,6 +158,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     bridge.off("status", onConnect);
     standing.off("change", onAgents);
     for (const t of pending.values()) clearTimeout(t);
+    for (const t of otherTimers) clearTimeout(t);
     for (const ws of clients) ws.close();
   });
 
@@ -140,10 +177,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (typeof text !== "string" || !text.trim()) return reply.code(400).send({ error: "text is required" });
     const identity = bridge.get(req.params.id);
     const started = Date.now();
-    const result = await identity.send(req.params.chat, text);
+    const result = await fromPage(identity.id, req.params.chat, () => identity.send(req.params.chat, text));
     noteSent(result?.messageId, started);
+    countedOut(result?.messageId, started);
     // D9: the "out" carries how long the daemon's send call took, and the message id (detail).
-    metrics.log({ channel: CHANNEL, identity: identity.id, kind: "out", exchange: req.params.chat, ms: Date.now() - started, detail: result?.messageId ?? null });
+    metrics.log({ channel: CHANNEL, identity: identity.id, kind: "out", exchange: req.params.chat, ms: Date.now() - started, detail: result?.messageId ?? null, source: "page" });
     refresh(identity.id, req.params.chat);
     return result;
   });
@@ -152,8 +190,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.post<{ Params: { id: string; chat: string; message: string } }>("/api/identities/:id/chats/:chat/messages/:message/retry", async (req) => {
     const identity = bridge.get(req.params.id);
     const started = Date.now();
-    const result = await identity.retry(req.params.chat, req.params.message);
+    const result = await fromPage(identity.id, req.params.chat, () => identity.retry(req.params.chat, req.params.message));
     noteSent(req.params.message, started);
+    countedOut(req.params.message, started);
     refresh(identity.id, req.params.chat);
     return result;
   });
@@ -165,8 +204,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const { message, button } = req.body ?? {};
     if (typeof message !== "string" || typeof button !== "string") return reply.code(400).send({ error: "message and button are required" });
     const identity = bridge.get(req.params.id);
-    const result = await identity.press(req.params.chat, message, button);
-    metrics.log({ channel: CHANNEL, identity: identity.id, kind: "out", exchange: req.params.chat, detail: "press" });
+    const result = await fromPage(identity.id, req.params.chat, () => identity.press(req.params.chat, message, button));
+    countedOut(result?.replyId ?? undefined, Date.now());
+    metrics.log({ channel: CHANNEL, identity: identity.id, kind: "out", exchange: req.params.chat, detail: "press", source: "page" });
     refresh(identity.id, req.params.chat);
     return result;
   });
@@ -190,8 +230,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       try {
         writeFileSync(path, body);
         // The daemon copies the bytes into its own store before it answers; the upload is not kept.
-        const result = await identity.sendFile(req.params.chat, path, { name, ...(/^[a-z]+\/[a-z0-9.+-]+$/.test(mime) ? { mime } : {}), voice });
-        metrics.log({ channel: CHANNEL, identity: identity.id, kind: "out", exchange: req.params.chat, detail: voice ? "voice" : "file" });
+        const result = await fromPage(identity.id, req.params.chat, () => identity.sendFile(req.params.chat, path, { name, ...(/^[a-z]+\/[a-z0-9.+-]+$/.test(mime) ? { mime } : {}), voice }));
+        countedOut(result?.messageId, Date.now());
+        metrics.log({ channel: CHANNEL, identity: identity.id, kind: "out", exchange: req.params.chat, detail: voice ? "voice" : "file", source: "page" });
         refresh(identity.id, req.params.chat);
         return result;
       } finally {

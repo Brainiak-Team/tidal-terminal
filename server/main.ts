@@ -5,6 +5,7 @@ import { Bridge, IdentityBridge } from "./ghostly/bridge.ts";
 import { ManagedDaemon } from "./ghostly/daemon.ts";
 import { Metrics } from "./metrics.ts";
 import { RelayServer } from "./relay.ts";
+import { RelayStatus } from "./standing.ts";
 import { openDb, Settings } from "./state.ts";
 
 const config = loadConfig();
@@ -17,18 +18,22 @@ for (const identity of config.ghostly.identities) {
   bridge.add(new IdentityBridge(identity.id, daemon, settings));
 }
 
-const app = await buildApp({ config, db, bridge, metrics, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
-
 // The relay socket for NanoClaw (spec Q8): only when some identity is relayed.
 const relayed = new Set(config.ghostly.identities.filter((i) => i.relay).map((i) => i.id));
-const relay = relayed.size ? new RelayServer(bridge, relayed, config.relay.socket) : null;
+const relay = relayed.size ? new RelayServer(bridge, relayed, config.relay.socket, metrics) : null;
+
+// The lights from relay traffic (0.3.1 Q1): down while an agent's relay subscription is closed; working from its chat.
+const status = new RelayStatus(config.standing.agents, relayed);
+relay?.on("subscription", (identity: string, up: boolean) => status.subscription(identity, up));
+
+const app = await buildApp({ config, db, bridge, metrics, status, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
 
 // Weekly note (D55): checked hourly, written once a week.
 const WEEK = 7 * 24 * 3600 * 1000;
 const weekly = setInterval(() => {
   const last = settings.get<number>("metrics.lastNote") ?? 0;
   if (Date.now() - last < WEEK) return;
-  const file = metrics.writeWeeklyNote(config.metrics.noteDir);
+  const file = metrics.writeWeeklyNote(config.metrics.noteDir, Date.now(), config.standing.identity);
   settings.set("metrics.lastNote", Date.now());
   app.log.info({ file }, "weekly metrics note written");
 }, 3600 * 1000);

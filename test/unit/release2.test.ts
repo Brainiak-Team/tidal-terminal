@@ -114,7 +114,7 @@ describe("T5 migration", () => {
       old.close();
 
       const db = openDb(file);
-      expect(db.pragma("user_version", { simple: true })).toBe(4);
+      expect(db.pragma("user_version", { simple: true })).toBe(5);
       const metrics = new Metrics(db);
       metrics.log({ channel: "tidal", identity: "a", kind: "in", exchange: "c1", at: 3000, ms: 5 });
       const rows = metrics.events(0, 10_000);

@@ -6,9 +6,16 @@ import type { Settings } from "./state.ts";
 /** The four status lights (D21). */
 export type Light = "idle" | "working" | "waiting" | "down";
 
-/** What says an agent is working now. Release 1 builds against the fake; NanoClaw's session state comes in C5. */
+/**
+ * What says an agent is working now, and whether its NanoClaw side is down. Emits "change". 0.3.1 infers both from
+ * relay traffic (RelayStatus); NanoClaw's own session state replaces it in 0.4.0.
+ */
 export interface StatusSource extends EventEmitter {
   working(agent: string): boolean;
+  /** NanoClaw's side of the agent is away (its relay subscription is closed). */
+  down?(agent: string): boolean;
+  /** A fresh history of the agent's standing chat, as the work identity sees it. */
+  take?(agent: string, messages: readonly Message[]): void;
 }
 
 /** A working light set by hand: tests and the container build (D9). Emits "change". */
@@ -33,6 +40,59 @@ export function waitingOn(messages: readonly Message[]): string | null {
     if (m.card && !m.card.closed && m.card.chosen === undefined) return m.id;
   }
   return null;
+}
+
+/**
+ * Working (0.3.1 Q1): the agent has seen my latest messages (its seen emoji, or any reaction of its own, on one of my
+ * messages since its last message) and has not answered yet. Its next message ends it.
+ */
+export function workingOn(messages: readonly Message[]): boolean {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.from !== "me") return false;
+    if (m.reactions?.some((r) => r.by !== "me")) return true;
+  }
+  return false;
+}
+
+/**
+ * The lights from relay traffic (0.3.1 Q1 C). Down: an agent whose identity is relayed has no open relay subscription
+ * (NanoClaw's adapter is away). Working: `workingOn` its standing chat. Work NanoClaw starts on its own (scheduled
+ * tasks) does not light. Emits "change". Replaced by NanoClaw's session state in 0.4.0.
+ */
+export class RelayStatus extends EventEmitter implements StatusSource {
+  private readonly agents: readonly AgentConfig[];
+  private readonly relayed: ReadonlySet<string>;
+  private readonly subscriptions = new Map<string, number>();
+  private readonly busy = new Set<string>();
+
+  constructor(agents: readonly AgentConfig[], relayed: ReadonlySet<string>) {
+    super();
+    this.agents = agents;
+    this.relayed = relayed;
+  }
+
+  working(agent: string): boolean { return this.busy.has(agent); }
+
+  down(agent: string): boolean {
+    const identity = this.agents.find((a) => a.id === agent)?.identity;
+    return !!identity && this.relayed.has(identity) && !this.subscriptions.get(identity);
+  }
+
+  take(agent: string, messages: readonly Message[]): void {
+    const working = workingOn(messages);
+    if (working === this.busy.has(agent)) return;
+    if (working) this.busy.add(agent); else this.busy.delete(agent);
+    this.emit("change");
+  }
+
+  /** The relay opened (`up`) or closed one event subscription for an identity. */
+  subscription(identity: string, up: boolean): void {
+    const was = this.subscriptions.get(identity) ?? 0;
+    const now = Math.max(0, was + (up ? 1 : -1));
+    if (now) this.subscriptions.set(identity, now); else this.subscriptions.delete(identity);
+    if (!was !== !now) this.emit("change");
+  }
 }
 
 export interface AgentView { id: string; glyph: string; chat: string; light: Light; waiting: string | null }
@@ -87,6 +147,7 @@ export class Standing extends EventEmitter {
   light(agent: AgentConfig): Light {
     if (!this.config.identity || !this.connected(this.config.identity)) return "down";
     if (agent.identity && !this.connected(agent.identity)) return "down";
+    if (this.status.down?.(agent.id)) return "down";
     if (this.waiting.get(agent.id)) return "waiting";
     if (this.status.working(agent.id)) return "working";
     return "idle";
@@ -105,6 +166,7 @@ export class Standing extends EventEmitter {
     const agent = this.config.agents.find((a) => a.chat === chat);
     if (!agent) return;
     this.waiting.set(agent.id, waitingOn(messages));
+    this.status.take?.(agent.id, messages);
     this.changed();
   }
 

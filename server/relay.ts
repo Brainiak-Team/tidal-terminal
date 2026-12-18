@@ -1,8 +1,10 @@
+import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
 import { DaemonConnection, type GhostlyEvent } from "./ghostly/client.ts";
 import type { Bridge } from "./ghostly/bridge.ts";
+import { CHANNEL, type Metrics } from "./metrics.ts";
 
 /**
  * The relay endpoint for NanoClaw's thin Ghostly adapter (D17, spec Q8): a Unix socket, owner-only, no token.
@@ -17,6 +19,9 @@ import type { Bridge } from "./ghostly/bridge.ts";
  * A subscribing connection becomes that identity's event stream (one per connection, as with the daemon). It reads
  * the daemon's own journal through its own daemon connection, so `since` replays what the adapter missed. When the
  * daemon goes away the relay connection closes; the adapter reconnects with its last `seq`.
+ *
+ * 0.3.1: emits "subscription" (identity, up) when an event subscription opens or closes, which drives the down light,
+ * and logs each relayed call as a metric of kind `relay` under the agent's identity (Q3).
  */
 export const RELAY_VERSION = 1;
 
@@ -38,16 +43,19 @@ const MAX_LINE = 1024 * 1024;
 
 interface Request { id?: unknown; method?: unknown; params?: unknown }
 
-export class RelayServer {
+export class RelayServer extends EventEmitter {
   private readonly server: Server;
   private readonly sockets = new Set<Socket>();
   private readonly streams = new Set<DaemonConnection>();
 
   private readonly bridge: Bridge;
   private readonly relayed: ReadonlySet<string>;
+  private readonly metrics: Metrics | null;
   readonly path: string;
 
-  constructor(bridge: Bridge, relayed: ReadonlySet<string>, path: string) {
+  constructor(bridge: Bridge, relayed: ReadonlySet<string>, path: string, metrics: Metrics | null = null) {
+    super();
+    this.metrics = metrics;
     this.bridge = bridge;
     this.relayed = relayed;
     this.path = path;
@@ -125,9 +133,15 @@ export class RelayServer {
         setStream(conn);
         this.streams.add(conn);
         conn.on("event", (event: GhostlyEvent) => write({ event: { ...event, identity: identityId } }));
-        conn.on("close", () => { this.streams.delete(conn); socket.end(); });
+        let up = false;
+        conn.on("close", () => {
+          this.streams.delete(conn);
+          socket.end();
+          if (up) { up = false; this.emit("subscription", identityId, false); }
+        });
         const since = typeof params.since === "number" ? params.since : null;
         const result = await conn.subscribe(since);
+        if (!conn.isClosed) { up = true; this.emit("subscription", identityId, true); }
         return write({ id, result: { ...result, identity: identityId } });
       } catch (error) {
         return fail((error as { code?: string }).code ?? "error", (error as Error).message);
@@ -136,9 +150,17 @@ export class RelayServer {
 
     const timeout = CALLS[method];
     if (!timeout) return fail("unknown_method", `method ${method} is not relayed`);
+    const started = Date.now();
+    const log = (ok: boolean) => this.metrics?.log({
+      channel: CHANNEL, identity: identityId, kind: "relay", exchange: typeof params.chat === "string" ? params.chat : null,
+      ms: Date.now() - started, ok, detail: method,
+    });
     try {
-      write({ id, result: await identity.call(method, params, timeout) });
+      const result = await identity.call(method, params, timeout);
+      log(true);
+      write({ id, result });
     } catch (error) {
+      log(false);
       fail((error as { code?: string }).code ?? "error", (error as Error).message);
     }
   }
