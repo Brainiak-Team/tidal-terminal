@@ -3,10 +3,11 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 /** Per-device settings (§9): kept in this browser only, so the phone and the laptop can differ. */
 export type Theme = "dark" | "light";
 export type Motion = "system" | "reduce" | "full";
-export interface DeviceSettings { theme: Theme; motion: Motion }
+/** `returnSends` (D8): with a keyboard on a touch screen, Return sends and Shift+Return makes a line. */
+export interface DeviceSettings { theme: Theme; motion: Motion; returnSends: boolean }
 
 const KEY = "tidal.device";
-const DEFAULTS: DeviceSettings = { theme: "dark", motion: "system" };
+const DEFAULTS: DeviceSettings = { theme: "dark", motion: "system", returnSends: false };
 
 function read(): DeviceSettings {
   try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { return DEFAULTS; }

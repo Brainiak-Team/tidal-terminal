@@ -13,7 +13,7 @@ import type { Metrics } from "./metrics.ts";
 import { Settings, type Db } from "./state.ts";
 import { FakeStatus, Standing, type AgentView, type StatusSource } from "./standing.ts";
 
-export const VERSION = "0.2.2";
+export const VERSION = "0.3.0";
 /** Every interface message is logged under this channel; Slack's numbers come from elsewhere (D55). */
 export const CHANNEL = "tidal";
 
@@ -86,11 +86,27 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (status.daemon === "restarting" && !wasDown.has(identity)) { wasDown.add(identity); metrics.log({ channel: CHANNEL, identity, kind: "daemon-down", detail: status.lastError }); }
     if (status.daemon === "running" && wasDown.has(identity)) { wasDown.delete(identity); metrics.log({ channel: CHANNEL, identity, kind: "daemon-up" }); }
   };
+  // Send to delivered (D9): when each of my messages left, by message id. Dropped on delivered or failed, or after a day.
+  const sentAt = new Map<string, number>();
+  const SENT_TTL = 24 * 3600 * 1000;
+  const noteSent = (messageId: string | undefined, at: number) => {
+    if (!messageId) return;
+    for (const [id, t] of sentAt) { if (at - t > SENT_TTL) sentAt.delete(id); else break; }
+    sentAt.delete(messageId);
+    sentAt.set(messageId, at);
+  };
+  const sinceSent = (messageId: unknown, at: number): number | null => {
+    if (typeof messageId !== "string" || !sentAt.has(messageId)) return null;
+    const t = sentAt.get(messageId)!;
+    sentAt.delete(messageId);
+    return Math.max(0, at - t);
+  };
   const onEvent = (identity: string, event: GhostlyEvent) => {
     if (event.type === "message.received" && event.chat) metrics.log({ channel: CHANNEL, identity, kind: "in", exchange: event.chat, at: event.at });
     if (event.type === "message.delivery" && event.chat) {
-      if (event.delivery === "delivered") metrics.log({ channel: CHANNEL, identity, kind: "delivered", exchange: event.chat, at: event.at });
-      if (event.delivery === "failed") metrics.log({ channel: CHANNEL, identity, kind: "failed", exchange: event.chat, at: event.at, ok: false, detail: typeof event.error === "string" ? event.error : null });
+      const at = typeof event.at === "number" ? event.at : Date.now();
+      if (event.delivery === "delivered") metrics.log({ channel: CHANNEL, identity, kind: "delivered", exchange: event.chat, at: event.at, ms: sinceSent(event.messageId, at), detail: typeof event.messageId === "string" ? event.messageId : null });
+      if (event.delivery === "failed") { sinceSent(event.messageId, at); metrics.log({ channel: CHANNEL, identity, kind: "failed", exchange: event.chat, at: event.at, ok: false, detail: typeof event.error === "string" ? event.error : null }); }
     }
   };
   bridge.on("chat", onChat);
@@ -123,8 +139,21 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const text = req.body?.text;
     if (typeof text !== "string" || !text.trim()) return reply.code(400).send({ error: "text is required" });
     const identity = bridge.get(req.params.id);
+    const started = Date.now();
     const result = await identity.send(req.params.chat, text);
-    metrics.log({ channel: CHANNEL, identity: identity.id, kind: "out", exchange: req.params.chat });
+    noteSent(result?.messageId, started);
+    // D9: the "out" carries how long the daemon's send call took, and the message id (detail).
+    metrics.log({ channel: CHANNEL, identity: identity.id, kind: "out", exchange: req.params.chat, ms: Date.now() - started, detail: result?.messageId ?? null });
+    refresh(identity.id, req.params.chat);
+    return result;
+  });
+
+  // D6: a failed message, sent again under the same id. The daemon refuses a delivered one.
+  app.post<{ Params: { id: string; chat: string; message: string } }>("/api/identities/:id/chats/:chat/messages/:message/retry", async (req) => {
+    const identity = bridge.get(req.params.id);
+    const started = Date.now();
+    const result = await identity.retry(req.params.chat, req.params.message);
+    noteSent(req.params.message, started);
     refresh(identity.id, req.params.chat);
     return result;
   });

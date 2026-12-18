@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Circuitry } from "./components/Circuitry.tsx";
 import { ChatView } from "./components/ChatView.tsx";
 import { Drawer } from "./components/Drawer.tsx";
 import { Glyph } from "./components/Glyph.tsx";
 import { SettingsPanel } from "./components/Settings.tsx";
 import { Strip } from "./components/Strip.tsx";
-import { api, openStream, type AgentView, type Message } from "./lib/api.ts";
+import { api, openStream, type AgentView, type ChatMessage, type Message } from "./lib/api.ts";
+import { newPending, prune, withPending, type PendingSend } from "./lib/delivery.ts";
 import { LIGHT_LABEL } from "./lib/glyphs.ts";
 import { useDeviceSettings, useLayout } from "./lib/settings.ts";
 
@@ -22,6 +23,8 @@ export function App() {
   const [agents, setAgents] = useState<AgentView[]>([]);
   const [current, setCurrent] = useState<string | null>(() => localStorage.getItem(LAST));
   const [chats, setChats] = useState<Record<string, Message[]>>({});
+  // D1: texts sent from here that history does not hold yet, per chat.
+  const [pending, setPending] = useState<Record<string, PendingSend[]>>({});
   const [loading, setLoading] = useState(false);
   const [live, setLive] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,6 +51,59 @@ export function App() {
     ).finally(() => { if (!gone) setLoading(false); });
     return () => { gone = true; };
   }, [identity, agent?.chat, live, agent?.light === "down"]);
+
+  // History now holding a pending send replaces it; the daemon's delivery governs from there (D1).
+  useEffect(() => {
+    setPending((all) => {
+      let changed = false;
+      const out: Record<string, PendingSend[]> = {};
+      for (const [k, list] of Object.entries(all)) {
+        const kept = prune(list, chats[k] ?? []);
+        if (kept !== list) changed = true;
+        if (kept.length) out[k] = kept; else if (list.length) changed = true;
+      }
+      return changed ? out : all;
+    });
+  }, [chats]);
+
+  const patchPending = (k: string, localId: string, patch: Partial<PendingSend>) =>
+    setPending((all) => ({ ...all, [k]: (all[k] ?? []).map((p) => (p.localId === localId ? { ...p, ...patch } : p)) }));
+
+  const post = async (k: string, id: string, chat: string, p: PendingSend) => {
+    try {
+      const r = await api.send(id, chat, p.text);
+      patchPending(k, p.localId, { messageId: r.messageId, state: r.delivery ?? "sent" });
+    } catch (e) {
+      patchPending(k, p.localId, { state: "failed" });
+      setError((e as Error).message);
+    }
+  };
+
+  const send = (text: string) => {
+    if (!identity || !agent || !key) return;
+    const p = newPending(text, chats[key] ?? []);
+    setPending((all) => ({ ...all, [key]: [...(all[key] ?? []), p] }));
+    void post(key, identity, agent.chat, p);
+  };
+
+  // D6: a failed message. With a daemon id, the daemon sends it again; a POST that never reached it is posted again.
+  const retry = async (m: ChatMessage) => {
+    if (!identity || !key) return;
+    const local = (pending[key] ?? []).find((p) => p.localId === m.id);
+    if (local && !local.messageId) {
+      patchPending(key, local.localId, { state: "sending" });
+      void post(key, identity, m.chat || agent!.chat, local);
+      return;
+    }
+    const messageId = local?.messageId ?? m.id;
+    if (local) patchPending(key, local.localId, { state: "sending" });
+    try { await api.retry(identity, m.chat || agent!.chat, messageId); } catch (e) {
+      if (local) patchPending(key, local.localId, { state: "failed" });
+      setError((e as Error).message);
+    }
+  };
+
+  const shown = useMemo(() => (key ? withPending(chats[key] ?? [], pending[key] ?? []) : []), [key, chats, pending]);
 
   const select = useCallback((id: string) => {
     setCurrent(id);
@@ -90,8 +146,8 @@ export function App() {
       )}
       {agent && identity ? (
         <ChatView
-          agent={agent} identity={identity} messages={(key && chats[key]) || []} loading={loading}
-          compact={compact} touch={touch} sideOpen={side}
+          agent={agent} identity={identity} messages={shown} loading={loading}
+          compact={compact} touch={touch} sideOpen={side} returnSends={settings.returnSends} onSend={send} onRetry={(m) => void retry(m)}
           onMenu={() => setDrawer(true)} onToggleSide={() => setSide((s) => !s)}
           onAgents={() => setDrawer(true)} onChat={closeDrawer} onPress={press}
         />
@@ -109,7 +165,7 @@ export function App() {
         </Drawer>
       )}
       {(error || !live) && <div className={`toast${error ? " err" : ""}`} role="status" onClick={() => setError(null)}>{error ?? "reconnecting"}</div>}
-      {settingsOpen && <><div className="scrim top" onClick={() => setSettingsOpen(false)} /><SettingsPanel settings={settings} onChange={setSettings} onClose={() => setSettingsOpen(false)} /></>}
+      {settingsOpen && <><div className="scrim top" onClick={() => setSettingsOpen(false)} /><SettingsPanel settings={settings} touch={touch} onChange={setSettings} onClose={() => setSettingsOpen(false)} /></>}
     </div>
   );
 }

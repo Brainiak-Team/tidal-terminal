@@ -60,8 +60,27 @@ const methods = {
     if (!state.chats.some((c) => c.id === chat)) throw { code: "not_found", message: `no chat ${chat}` };
     const m = message(chat, "me", text, "sending");
     emit({ type: "message.sent", chat, messageId: m.id });
-    setTimeout(() => { m.delivery = "delivered"; emit({ type: "message.delivery", chat, messageId: m.id, delivery: "delivered" }); }, 20);
+    // Release 2 tests: a text containing "#fail" fails to deliver, so it can be retried.
+    const outcome = text.includes("#fail") ? "failed" : "delivered";
+    setTimeout(() => { m.delivery = outcome; emit({ type: "message.delivery", chat, messageId: m.id, delivery: outcome, ...(outcome === "failed" ? { error: "peer offline" } : {}) }); }, 20);
     return { chat, messageId: m.id, delivery: "sending" };
+  },
+  // As the real daemon: only my own message, never a delivered one; same id.
+  "chat.retry": ({ chat, message: ref }) => {
+    const m = state.messages.find((x) => x.chat === chat && x.id === ref);
+    if (!m) throw { code: "not_found", message: "no such message" };
+    if (m.from !== "me") throw { code: "invalid", message: "Only your own messages can be sent again" };
+    if (m.delivery === "delivered") throw { code: "invalid", message: "Nothing to send again: it was delivered" };
+    m.delivery = "sending";
+    setTimeout(() => { m.delivery = "delivered"; emit({ type: "message.delivery", chat, messageId: m.id, delivery: "delivered" }); }, 20);
+    return { chat, messageId: m.id };
+  },
+  "test.react": ({ chat, message: ref, emoji, by = "peer-key" }) => {
+    const m = state.messages.find((x) => x.chat === chat && x.id === ref);
+    if (!m) throw { code: "not_found", message: "no such message" };
+    m.reactions = [...(m.reactions ?? []), { by, emoji, at: Date.now() }];
+    emit({ type: "message.reaction", chat, messageId: m.id, by, emoji, removed: false, mine: false });
+    return { ok: true };
   },
   "button.press": ({ chat, message: ref, button }) => {
     const target = state.messages.find((m) => m.chat === chat && m.id === ref && m.from !== "me");

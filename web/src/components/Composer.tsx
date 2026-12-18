@@ -1,5 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { api } from "../lib/api.ts";
+import { enterSends } from "../lib/delivery.ts";
 import { clock, IDLE, step, type Effect, type Gesture } from "../lib/gesture.ts";
 import { useVoice } from "../lib/voice.ts";
 import { SendSwitcher } from "./SendSwitcher.tsx";
@@ -9,8 +10,15 @@ import { SendSwitcher } from "./SendSwitcher.tsx";
  * corner send-switcher (D48); on a laptop Enter sends and a hold-to-record button takes voice notes, sent by
  * dragging up from it (or Enter) and discarded by dragging down (or Escape).
  */
-export function Composer({ identity, chat, label, touch, onAgents, onChat }: {
-  identity: string; chat: string; label: string; touch: boolean; onAgents: () => void; onChat: () => void;
+export function Composer({ identity, chat, label, touch, returnSends, sending, onSend, onAgents, onChat }: {
+  identity: string; chat: string; label: string; touch: boolean;
+  /** D8: on touch, Return sends only with this on. */
+  returnSends: boolean;
+  /** A text of mine is still sending (D3): the glow pulses. */
+  sending: boolean;
+  /** Hands the text to the chat as a pending send (D1); the chat posts it. */
+  onSend: (text: string) => void;
+  onAgents: () => void; onChat: () => void;
 }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -23,14 +31,13 @@ export function Composer({ identity, chat, label, touch, onAgents, onChat }: {
   });
   const recording = voice.voice.mode !== "off";
 
-  const sendText = async () => {
+  // D1: the box clears at once; the chat shows the message as pending and follows its delivery.
+  const sendText = () => {
     const body = text.trim();
     if (!body) return;
     setError(null);
-    try {
-      await api.send(identity, chat, body);
-      setText("");
-    } catch (e) { setError((e as Error).message); }
+    setText("");
+    onSend(body);
   };
 
   const attach = async (files: FileList | null) => {
@@ -48,7 +55,7 @@ export function Composer({ identity, chat, label, touch, onAgents, onChat }: {
   };
 
   const act = (effect: Exclude<Effect, null | "radial">) => {
-    if (effect === "send") void sendText();
+    if (effect === "send") sendText();
     if (effect === "agents") onAgents();
     if (effect === "chat") { onChat(); input.current?.focus(); }
     if (effect === "voice-start") voice.start();
@@ -57,9 +64,9 @@ export function Composer({ identity, chat, label, touch, onAgents, onChat }: {
   };
 
   const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (touch || e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+    if (!enterSends({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing }, touch, returnSends)) return;
     e.preventDefault();
-    void sendText();
+    sendText();
   };
 
   const status = voice.error ?? error ?? busy;
@@ -74,9 +81,9 @@ export function Composer({ identity, chat, label, touch, onAgents, onChat }: {
         <textarea ref={input} rows={1} value={text} placeholder={`Message ${label}`} aria-label={`Message ${label}`}
           onChange={(e) => setText(e.target.value)} onKeyDown={key} />
         {!touch && <RecordButton recording={recording} held={voice.voice.mode === "held"} elapsed={voice.elapsed} onEffect={act} />}
-        {!touch && <button className="primary send" onClick={() => void sendText()} disabled={!text.trim()}>Send</button>}
+        {!touch && <button className="primary send" onClick={sendText} disabled={!text.trim()}>Send</button>}
       </div>
-      {touch && <SendSwitcher recording={recording} held={voice.voice.mode === "held"} elapsed={voice.elapsed} onEffect={act} />}
+      {touch && <SendSwitcher sending={sending} recording={recording} held={voice.voice.mode === "held"} elapsed={voice.elapsed} onEffect={act} />}
     </div>
   );
 }

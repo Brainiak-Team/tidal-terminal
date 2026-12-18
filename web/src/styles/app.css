@@ -180,5 +180,54 @@ button:disabled:hover{background:var(--raise)}
 .seg{display:flex;gap:6px;flex-wrap:wrap}
 .seg button.on{background:var(--ink);color:var(--ground)}
 .settings .done{align-self:flex-end}
-/* the last message rests above the corner glow */
-.chat:has(.composer.touch) .msgs{padding-bottom:80px}
+/* the last message rests above the pill and the corner glow; the composer floats over the list (D11) */
+.chat:has(.composer.touch) .msgs{padding-bottom:calc(var(--composer-h,110px) + 8px)}
+
+/* ---- release 2: send feedback (D1–D8, D11), from the send-feedback mockups ---- */
+/* D11: on touch the composer floats over the bottom of the list, no band; only the pill and the glow take touches */
+.chat .msgs{position:relative;z-index:1}
+.composer.touch{position:absolute;left:0;right:0;bottom:0;z-index:3;pointer-events:none;background:none}
+.composer.touch :is(.compose,.sw,.cstatus){pointer-events:auto}
+/* delivery states on my messages (D1, D2, D6) */
+.m .bubwrap{position:relative;max-width:100%;display:flex;flex-direction:column;align-items:inherit}
+.m.me.pending .bub{opacity:.55}
+.m .state{font:10.5px var(--mono);color:var(--muted);margin:5px 4px 0 0;background:none;padding:0;border-radius:0}
+.m.me.failed .bub{box-shadow:0 0 0 1.5px var(--l-down),var(--soft)}
+.m.me.failed .state{color:var(--l-down);cursor:pointer}
+.m.me.failed .state:hover{background:none}
+.m.me.failed .state u{text-decoration:underline;text-underline-offset:2px}
+/* reactions (D4, D7): top right on mine, the seen glyph first; top left on the agent's */
+.m .rx{position:absolute;top:-11px;right:8px;display:flex;flex-direction:row-reverse;gap:4px;align-items:center}
+.m:not(.me) .rx{right:auto;left:8px;flex-direction:row}
+.rx .seen{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--panel);box-shadow:0 0 0 2px var(--frame),var(--soft)}
+.rx .seen .glyph{width:26px;height:26px;background:none}.rx .seen .glyph>svg{width:16px;height:16px}
+.rx .emo{height:20px;min-width:20px;padding:0 5px;border-radius:999px;display:grid;place-items:center;font-size:12px;line-height:1;background:var(--panel);box-shadow:0 0 0 2px var(--frame)}
+.m.has-rx .who{margin-bottom:14px}
+.m.me.has-rx .bub{padding-top:20px}
+.m:not(.me).has-rx .bub{padding-top:18px}
+/* the pulse behind the bubbles, from the chat's bottom-right corner (D3, D5, D6) */
+.wave{position:absolute;right:0;bottom:0;width:0;height:0;z-index:0;pointer-events:none}
+.wave i{position:absolute;left:0;top:0;border-radius:50%;transform:translate(-50%,-50%) scale(.15);opacity:0;
+  background:radial-gradient(circle closest-side,transparent 55%,color-mix(in srgb,var(--signal) 22%,transparent) 78%,transparent 100%)}
+[data-theme=light] .wave i{background:radial-gradient(circle,var(--ink) 1.1px,transparent 1.4px) 0 0/7px 7px;
+  -webkit-mask:radial-gradient(circle closest-side,transparent 55%,rgba(0,0,0,.5) 78%,transparent 100%);mask:radial-gradient(circle closest-side,transparent 55%,rgba(0,0,0,.5) 78%,transparent 100%)}
+.wave.sending i{width:440px;height:440px;--o:.9;animation:wave 1.2s ease-out infinite}
+.wave.sent i{width:1000px;height:1000px;--o:.75;animation:wave .9s ease-out 1 forwards}
+.wave.slow i{width:520px;height:520px;--o:.35;animation:wave 2.4s ease-out infinite}
+@keyframes wave{0%{transform:translate(-50%,-50%) scale(.15);opacity:var(--o)}100%{transform:translate(-50%,-50%) scale(1);opacity:0}}
+.sw.sending{animation:swb 1.2s ease-in-out infinite}
+@keyframes swb{50%{filter:brightness(1.45)}}
+[data-motion=reduce] .wave{display:none}
+/* laptop: the same corner glow, display only (D5); the pill keeps clear of it */
+.glow{position:absolute;z-index:0;right:-190px;bottom:-190px;width:380px;height:380px;border-radius:50%;pointer-events:none;
+  background:radial-gradient(circle closest-side at 50% 50%,color-mix(in srgb,var(--signal) 40%,transparent) 0,color-mix(in srgb,var(--signal) 18%,transparent) 30%,color-mix(in srgb,var(--signal) 6%,transparent) 50%,transparent 70%)}
+[data-theme=light] .glow{background:radial-gradient(circle,var(--ink) 1.1px,transparent 1.4px) 0 0/7px 7px;
+  -webkit-mask:radial-gradient(circle closest-side at 50% 50%,rgba(0,0,0,.6) 0,rgba(0,0,0,.3) 30%,rgba(0,0,0,.1) 52%,transparent 70%);mask:radial-gradient(circle closest-side at 50% 50%,rgba(0,0,0,.6) 0,rgba(0,0,0,.3) 30%,rgba(0,0,0,.1) 52%,transparent 70%)}
+.composer:not(.touch){z-index:2}
+.composer:not(.touch) .compose{margin-right:120px}
+/* settings: Return sends (D8) */
+.switch-row{display:flex;justify-content:space-between;align-items:center;gap:16px;font-size:13px;color:var(--ink-2);cursor:pointer}
+.switch-row small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.tog{appearance:none;-webkit-appearance:none;width:40px;height:24px;border-radius:999px;background:var(--raise);position:relative;flex:none;margin:0;cursor:pointer}
+.tog::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:var(--muted);transition:left .15s}
+.tog:checked{background:var(--signal)}.tog:checked::after{left:19px;background:var(--ground)}

@@ -104,7 +104,7 @@ afterAll(async () => {
   t?.done();
 });
 
-type Device = { width: number; height: number; touch?: boolean; theme?: "dark" | "light"; motion?: "reduce" | "full" | "system"; reduced?: boolean };
+type Device = { width: number; height: number; touch?: boolean; theme?: "dark" | "light"; motion?: "reduce" | "full" | "system"; reduced?: boolean; returnSends?: boolean };
 const contexts: BrowserContext[] = [];
 afterEach(async () => { while (contexts.length) await contexts.pop()!.close().catch(() => {}); });
 
@@ -115,7 +115,7 @@ async function open(d: Device): Promise<Page> {
   page.on("pageerror", (e) => console.error("pageerror:", e));
   await page.emulate({ viewport: { width: d.width, height: d.height, deviceScaleFactor: 1, isMobile: !!d.touch, hasTouch: !!d.touch }, userAgent: await browser.userAgent() });
   if (d.reduced) await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
-  await page.evaluateOnNewDocument((s: string) => { if (!localStorage.getItem("tidal.device")) localStorage.setItem("tidal.device", s); }, JSON.stringify({ theme: d.theme ?? "dark", motion: d.motion ?? "system" }));
+  await page.evaluateOnNewDocument((s: string) => { if (!localStorage.getItem("tidal.device")) localStorage.setItem("tidal.device", s); }, JSON.stringify({ theme: d.theme ?? "dark", motion: d.motion ?? "system", returnSends: !!d.returnSends }));
   await page.goto(base, { waitUntil: "networkidle0" });
   await page.waitForSelector(".chat .msgs");
   return page;
@@ -392,6 +392,130 @@ describe("T21 voice notes", () => {
   });
 });
 
+/** Release 2 (Send Feedback): T9–T11, T15 (D11). Screenshots go to test-output/r2. */
+const OUT2 = resolve(import.meta.dirname, "../../test-output/r2");
+const shot2 = (page: Page, name: string) => { mkdirSync(OUT2, { recursive: true }); return page.screenshot({ path: `${OUT2}/${name}.png` as `${string}.png` }); };
+const mine = (page: Page, text: string) => page.$$eval(".msgs .m.me", (els, t) => els.filter((e) => e.textContent?.includes(t)).map((e) => ({ delivery: e.getAttribute("data-delivery"), cls: e.className, state: e.querySelector(".state")?.textContent ?? null })), text);
+
+describe("T9 pending, failed and retry", () => {
+  it("laptop: a failed send shows not delivered; tapping it retries the same message; the pulse and glow show", async () => {
+    const page = await open({ width: 1440, height: 900 });
+    await page.click('.strip .ag[data-agent="picta"]');
+    expect(await page.$("[data-testid=glow]")).not.toBeNull();
+    await page.type(".compose textarea", "lost #fail");
+    await page.keyboard.press("Enter");
+    // The bubble shows at once, then the daemon's verdict.
+    await page.waitForFunction(() => [...document.querySelectorAll(".msgs .m.me")].some((e) => e.textContent?.includes("lost #fail")), { timeout: 2000 });
+    await page.waitForSelector("[data-testid=retry]", { timeout: 5000 });
+    const [failed] = await mine(page, "lost #fail");
+    expect(failed.delivery).toBe("failed");
+    expect(failed.state).toMatch(/not delivered/);
+    expect(await mine(page, "lost #fail")).toHaveLength(1);
+    await shot2(page, "t9-failed");
+
+    await page.click("[data-testid=retry]");
+    await until(async () => (await history("c3")).find((m) => m.text === "lost #fail")?.delivery === "delivered", 5000, "delivered after retry");
+    await page.waitForFunction(() => !document.querySelector("[data-testid=retry]"), { timeout: 5000 });
+    expect((await history("c3")).filter((m) => m.text === "lost #fail")).toHaveLength(1);
+
+    // A good send: the pulse runs, and the bubble ends delivered with no label.
+    await page.type(".compose textarea", "arrives");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("[data-testid=wave]", { timeout: 2000 });
+    await until(async () => (await mine(page, "arrives"))[0]?.delivery === "delivered", 5000, "delivered");
+    expect((await mine(page, "arrives"))[0].state).toBeNull();
+  });
+});
+
+describe("T9 + T11 motion and the laptop glow", () => {
+  it("reduced motion hides the pulse; the laptop glow takes no clicks", async () => {
+    const calm = await open({ width: 1440, height: 900, reduced: true });
+    await calm.click('.strip .ag[data-agent="crispatus"]');
+    await calm.type(".compose textarea", "quietly");
+    await calm.keyboard.press("Enter");
+    await calm.waitForFunction(() => [...document.querySelectorAll(".msgs .m.me")].some((e) => e.textContent?.includes("quietly")));
+    expect(await calm.$eval("[data-testid=wave]", (w) => Array.from(w as unknown as ArrayLike<Element>).every((x) => getComputedStyle(x).display === "none"))).toBe(true);
+    const glow = await calm.$eval("[data-testid=glow]", (g) => {
+      const r = g.getBoundingClientRect(), x = Math.min(r.right, innerWidth) - 30, y = Math.min(r.bottom, innerHeight) - 30;
+      return { events: getComputedStyle(g).pointerEvents, hit: document.elementFromPoint(x, y) === g };
+    });
+    expect(glow).toEqual({ events: "none", hit: false });
+  });
+});
+
+describe("T10 Return sends on touch", () => {
+  it("off: Return makes a line; on: Return sends; the switch shows on touch only", async () => {
+    const before = (await history("c6")).length;
+    const off = await open({ width: 390, height: 844, touch: true });
+    await choose(off, "paludosus");
+    await off.type(".compose textarea", "one");
+    await off.keyboard.press("Enter");
+    await pause(300);
+    expect(await off.$eval(".compose textarea", (e) => (e as HTMLTextAreaElement).value)).toBe("one\n");
+    expect((await history("c6")).length).toBe(before);
+
+    const on = await open({ width: 390, height: 844, touch: true, returnSends: true });
+    await choose(on, "paludosus");
+    await on.type(".compose textarea", "returned");
+    await on.keyboard.press("Enter");
+    await until(async () => (await history("c6")).some((m) => m.text === "returned"), 5000, "sent with Return");
+
+    const tablet = await open({ width: 1180, height: 820, touch: true });
+    await tablet.click(".foot .link");
+    expect(await tablet.$("[data-testid=return-sends]")).not.toBeNull();
+    const laptop = await open({ width: 1440, height: 900 });
+    await laptop.click(".foot .link");
+    expect(await laptop.$("[data-testid=return-sends]")).toBeNull();
+  });
+});
+
+describe("T11 reactions", () => {
+  it("the agent's reactions show as emoji tags on my message, live", async () => {
+    const page = await open({ width: 1440, height: 900 });
+    await page.click('.strip .ag[data-agent="regalis"]');
+    await page.type(".compose textarea", "react to this");
+    await page.keyboard.press("Enter");
+    const m = await until(async () => (await history("c2")).find((x) => x.text === "react to this" && x.delivery === "delivered"), 5000, "delivered");
+    await raw.call("test.react", { chat: "c2", message: m.id, emoji: "👀" });
+    await raw.call("test.react", { chat: "c2", message: m.id, emoji: "👍" });
+    await page.waitForFunction(() => document.querySelectorAll(".msgs .m.me .rx .emo").length >= 2, { timeout: 5000 });
+    const tags = await page.$$eval(".msgs .m.me.has-rx .rx .emo", (e) => e.map((x) => x.textContent));
+    expect(tags.join(" ")).toContain("👀");
+    expect(tags.join(" ")).toContain("👍");
+    await shot2(page, "t11-reactions");
+  });
+});
+
+describe("T15 (D11) floating composer", () => {
+  for (const [name, size] of [["phone", { width: 390, height: 844 }], ["tablet-portrait", { width: 820, height: 1180 }]] as const) {
+    it(`${name}: the composer floats with no band, and the last message clears it`, async () => {
+      const page = await open({ ...size, touch: true });
+      const look = await page.$eval(".composer.touch", (e) => {
+        const c = getComputedStyle(e), list = document.querySelector(".chat .msgs")!;
+        const chat = document.querySelector(".chat")!.getBoundingClientRect(), l = list.getBoundingClientRect();
+        return { position: c.position, bg: c.backgroundColor, image: c.backgroundImage, listBottom: Math.round(l.bottom), chatBottom: Math.round(chat.bottom), pad: parseFloat(getComputedStyle(list).paddingBottom), h: (e as HTMLElement).offsetHeight };
+      });
+      expect(look.position).toBe("absolute");
+      expect(look.bg).toBe("rgba(0, 0, 0, 0)");
+      expect(look.image).toBe("none");
+      expect(look.listBottom).toBe(look.chatBottom); // the list runs under the composer
+      expect(look.pad).toBeGreaterThanOrEqual(look.h); // and keeps room for it
+      // Scrolled to the end, the newest message sits clear above the pill and the switcher. (Not tested on open: a
+      // picture that loads after the first scroll leaves the list short of the end, as in release 1; reported.)
+      const clear = await page.evaluate(() => {
+        const msgs = document.querySelector(".chat .msgs")!;
+        msgs.scrollTop = msgs.scrollHeight;
+        const last = [...document.querySelectorAll(".msgs .m")].at(-1)!.getBoundingClientRect();
+        const tops = [...document.querySelectorAll(".composer.touch .compose, .composer.touch .sw")].map((e) => e.getBoundingClientRect().top);
+        return { last: last.bottom, top: Math.min(...tops) };
+      });
+      expect(clear.last).toBeLessThanOrEqual(clear.top + 1);
+      await shot2(page, `t15-d11-${name}`);
+    });
+  }
+});
+
+// Last: it stops the daemon.
 describe("T15 down lights", () => {
   it("all agents show down when the work identity is away", async () => {
     const page = await open({ width: 1440, height: 900 });

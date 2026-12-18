@@ -11,12 +11,12 @@ describe("state", () => {
       let db = openDb(file);
       new Settings(db).set("ghostly.cursor.a", 41);
       new Settings(db).set("ghostly.cursor.a", 42);
-      expect(db.pragma("user_version", { simple: true })).toBe(3);
+      expect(db.pragma("user_version", { simple: true })).toBe(4);
       db.close();
       db = openDb(file);
       expect(new Settings(db).get<number>("ghostly.cursor.a")).toBe(42);
       expect(new Settings(db).get("missing")).toBeUndefined();
-      expect(db.pragma("user_version", { simple: true })).toBe(3);
+      expect(db.pragma("user_version", { simple: true })).toBe(4);
       db.close();
     } finally { t.done(); }
   });

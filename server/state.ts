@@ -21,6 +21,8 @@ const migrations: string[] = [
    );
    CREATE INDEX metric_events_at ON metric_events(at);`,
   `CREATE TABLE gate_log (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, peer TEXT, login TEXT, path TEXT, reason TEXT NOT NULL);`,
+  // Release 2 (D9): send timings. On "out", the daemon's chat.send call; on "delivered", the time since the send.
+  `ALTER TABLE metric_events ADD COLUMN ms INTEGER;`,
 ];
 
 export type Db = Database.Database;

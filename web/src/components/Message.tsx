@@ -1,14 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import { fileUrl, type Message, type MessageFile } from "../lib/api.ts";
+import { fileUrl, type ChatMessage, type Message, type MessageFile, type Reaction } from "../lib/api.ts";
+import { deliveryLook, reactionRow } from "../lib/delivery.ts";
+import { Glyph } from "./Glyph.tsx";
 import { clock } from "../lib/gesture.ts";
 import { Markdown } from "../lib/markdown.tsx";
 
 /** One message in a standing chat: text as Markdown, a card's buttons, a file as picture, player or tile (D4, D7, D11). */
-export function MessageView({ message, identity, agent, chosen, onPress }: {
-  message: Message; identity: string; agent: string;
+export function MessageView({ message, identity, agent, glyph, isSeen = () => false, chosen, onPress, onRetry }: {
+  message: ChatMessage; identity: string; agent: string;
+  /** The agent's glyph code: its seen reaction shows as the glyph on my messages (D4). */
+  glyph?: string;
+  /** Which reaction is the agent's seen one. Empty until the patch fills the lookup (B0): all show as emoji. */
+  isSeen?: (r: Reaction) => boolean;
   /** The button pressed on this card, as far as anyone knows: the card's own record or a later press of mine. */
   chosen: string | null;
   onPress: (message: Message, button: string) => Promise<void>;
+  /** Tap on a failed message of mine (D6). */
+  onRetry?: (message: ChatMessage) => void;
 }) {
   const mine = message.from === "me";
   const who = mine ? "Mainiak" : (message.nick || agent);
@@ -23,14 +31,29 @@ export function MessageView({ message, identity, agent, chosen, onPress }: {
   const file = message.file;
   // A file message's text is usually just its name; show it only when it says something more.
   const text = file && (message.text === file.name || !message.text.trim()) ? "" : message.text;
+  const look = mine ? deliveryLook(message.delivery) : deliveryLook(null);
+  const rx = reactionRow(message, isSeen);
+  const hasRx = (rx.seen && !!glyph) || rx.emoji.length > 0;
   return (
-    <div className={`m${mine ? " me" : ""}${message.card ? " has-card" : ""}`} data-id={message.id}>
-      <div className="who">{who}{message.delivery === "failed" && <span className="fail"> · not delivered</span>}</div>
-      <div className={`bub${file && !text && !message.card ? " bare" : ""}`}>
-        {text && <div className="md"><Markdown text={text} /></div>}
-        {file && <Attachment identity={identity} file={file} />}
-        {message.card && <Card message={message} chosen={chosen} onPress={onPress} />}
+    <div className={`m${mine ? " me" : ""}${message.card ? " has-card" : ""}${look.cls ? ` ${look.cls}` : ""}${hasRx ? " has-rx" : ""}`}
+      data-id={message.id} data-delivery={mine ? (message.delivery ?? "") : undefined}>
+      <div className="who">{who}</div>
+      <div className="bubwrap">
+        <div className={`bub${file && !text && !message.card ? " bare" : ""}`}>
+          {text && <div className="md"><Markdown text={text} /></div>}
+          {file && <Attachment identity={identity} file={file} />}
+          {message.card && <Card message={message} chosen={chosen} onPress={onPress} />}
+        </div>
+        {hasRx && (
+          <div className="rx" data-testid="reactions">
+            {rx.seen && glyph && <span className="seen" title={`seen by ${agent}`} data-testid="seen"><Glyph code={glyph} size="sm" /></span>}
+            {rx.emoji.map((r, i) => <span key={`${r.by}-${r.emoji}-${i}`} className="emo" title={r.by}>{r.emoji}</span>)}
+          </div>
+        )}
       </div>
+      {look.label && (look.cls === "failed"
+        ? <button className="state" onClick={() => onRetry?.(message)} data-testid="retry">{look.label} · <u>tap to retry</u></button>
+        : <div className="state" role="status">{look.label}</div>)}
     </div>
   );
 }

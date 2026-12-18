@@ -1,8 +1,10 @@
 import type { StreamMessage } from "../../../server/app.ts";
-import type { IdentityStatus, Message, MessageFile } from "../../../server/ghostly/bridge.ts";
+import type { IdentityStatus, Message, MessageFile, Reaction } from "../../../server/ghostly/bridge.ts";
 import type { AgentView } from "../../../server/standing.ts";
 
-export type { AgentView, IdentityStatus, Message, MessageFile, StreamMessage };
+export type { AgentView, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
+/** A message as the chat shows it: from history, or `local`, a send history does not hold yet (D1). */
+export type ChatMessage = Message & { local?: boolean };
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
@@ -17,7 +19,9 @@ export const api = {
   agents: () => call<{ identity: string | null; agents: AgentView[] }>("/api/agents"),
   setOrder: (order: string[]) => call<{ order: string[] }>("/api/strip", json("PUT", { order })),
   history: (identity: string, chat: string) => call<{ messages: Message[] }>(`${chatPath(identity, chat)}/history?limit=200`),
-  send: (identity: string, chat: string, text: string) => call<unknown>(`${chatPath(identity, chat)}/send`, json("POST", { text })),
+  send: (identity: string, chat: string, text: string) => call<{ chat: string; messageId: string; delivery: string | null }>(`${chatPath(identity, chat)}/send`, json("POST", { text })),
+  /** Sends a failed message of mine again under the same id (D6). */
+  retry: (identity: string, chat: string, message: string) => call<{ chat: string; messageId: string }>(`${chatPath(identity, chat)}/messages/${encodeURIComponent(message)}/retry`, json("POST", {})),
   press: (identity: string, chat: string, message: string, button: string) => call<unknown>(`${chatPath(identity, chat)}/press`, json("POST", { message, button })),
   /** The raw bytes as the body; the name and the voice flag ride in the query (D5, D7). */
   upload: (identity: string, chat: string, file: Blob, name: string, voice = false) =>
