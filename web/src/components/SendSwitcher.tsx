@@ -9,8 +9,11 @@ const REACH = 118;
  * the radial (Voice, Agents, Chat), a tap only pulses. While a voice note records the glow shows the time; swipe up
  * sends the note, swipe down discards it (D5, D10). In light theme the glow is a dot stipple (CSS).
  */
-export function SendSwitcher({ recording, held, elapsed, onEffect }: {
-  recording: boolean; held: boolean; elapsed: number; onEffect: (effect: Exclude<Effect, null | "radial">) => void;
+export function SendSwitcher({ recording, held, elapsed, sending = false, onEffect }: {
+  recording: boolean; held: boolean; elapsed: number;
+  /** A text of mine is still sending: the glow pulses brighter (D3). */
+  sending?: boolean;
+  onEffect: (effect: Exclude<Effect, null | "radial">) => void;
 }) {
   const [gesture, setGesture] = useState<Gesture>(IDLE);
   const [pulse, setPulse] = useState(0);
@@ -51,7 +54,7 @@ export function SendSwitcher({ recording, held, elapsed, onEffect }: {
   return (
     <>
       <div
-        className={`sw${recording ? " rec" : ""}${held ? " held" : ""}${pulse ? ` pulse${pulse % 2}` : ""}`}
+        className={`sw${recording ? " rec" : ""}${held ? " held" : ""}${sending && !recording ? " sending" : ""}${pulse ? ` pulse${pulse % 2}` : ""}`}
         data-testid="switcher"
         role="button"
         aria-label={recording ? "Voice note recording: swipe up to send, down to discard" : "Send: swipe up. Hold for the switcher"}

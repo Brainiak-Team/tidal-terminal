@@ -11,9 +11,11 @@ export interface ChatSummary { id: string; name: string | null; live: boolean; l
 export interface MessageFile { id: string; name: string; size: number; mime: string; voice?: { duration: number; peaks?: number[] }; image?: { width: number; height: number } }
 /** Buttons under a message (WISP 406): the text is the question; `chosen` and `closed` once answered. */
 export interface ButtonsCard { kind: "buttons"; id: string; buttons: { id: string; label: string; style?: string; once?: boolean }[]; chosen?: string; closed?: boolean }
+/** A reaction on a message, as the daemon's `chat.history` reports it: who, which emoji, when. */
+export interface Reaction { by: string; emoji: string; at: number }
 export interface Message {
   id: string; chat: string; from: string; text: string; timestamp: number; delivery: string | null; nick: string | null;
-  file?: MessageFile; card?: ButtonsCard;
+  file?: MessageFile; card?: ButtonsCard; reactions?: Reaction[];
   /** This message is a press on a button of `messageId`. */
   press?: { messageId: string; button: string; label: string };
 }
@@ -134,6 +136,7 @@ export class IdentityBridge extends EventEmitter {
       id: m.id, chat: m.chat, from: m.from, text: m.text, timestamp: m.timestamp, delivery: m.delivery, nick: m.nick,
       ...(m.file ? { file: m.file } : {}), ...(m.card?.kind === "buttons" ? { card: m.card } : {}),
       ...(m.press ? { press: { messageId: m.press.messageId, button: m.press.button, label: m.press.label } } : {}),
+      ...(Array.isArray(m.reactions) && m.reactions.length ? { reactions: m.reactions.map((r) => ({ by: r.by, emoji: r.emoji, at: r.at })) } : {}),
     }));
   }
 
@@ -154,6 +157,11 @@ export class IdentityBridge extends EventEmitter {
 
   send(chat: string, text: string): Promise<{ chat: string; messageId: string; delivery: string | null }> {
     return this.call("chat.send", { chat, text });
+  }
+
+  /** Sends one of my messages again under the same id (D6). The daemon refuses a delivered message. */
+  retry(chat: string, message: string): Promise<{ chat: string; messageId: string }> {
+    return this.call("chat.retry", { chat, message });
   }
 }
 

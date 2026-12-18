@@ -1,7 +1,7 @@
 import type { DeviceSettings } from "../lib/settings.ts";
 
-/** The settings release 1 needs (§2): theme and reduced motion, for this device only. */
-export function SettingsPanel({ settings, onChange, onClose }: { settings: DeviceSettings; onChange: (s: Partial<DeviceSettings>) => void; onClose: () => void }) {
+/** This device only: theme and reduced motion (release 1), and on touch screens "Return sends" (D8). */
+export function SettingsPanel({ settings, touch, onChange, onClose }: { settings: DeviceSettings; touch: boolean; onChange: (s: Partial<DeviceSettings>) => void; onClose: () => void }) {
   return (
     <div className="settings" role="dialog" aria-label="Settings">
       <div className="label">This device</div>
@@ -21,6 +21,12 @@ export function SettingsPanel({ settings, onChange, onClose }: { settings: Devic
           ))}
         </div>
       </fieldset>
+      {touch && (
+        <label className="switch-row">
+          <span>Return sends<small>With a keyboard attached: Return sends, Shift+Return adds a line</small></span>
+          <input type="checkbox" role="switch" className="tog" checked={settings.returnSends} onChange={(e) => onChange({ returnSends: e.target.checked })} data-testid="return-sends" />
+        </label>
+      )}
       <button className="done" onClick={onClose}>Done</button>
     </div>
   );

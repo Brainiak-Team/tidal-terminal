@@ -25,6 +25,8 @@ export interface MetricEvent {
   tokens?: number | null;
   ok?: boolean;
   detail?: string | null;
+  /** Milliseconds (D9): on "out", the daemon's send call; on "delivered", the time since the send. */
+  ms?: number | null;
 }
 
 export class Metrics {
@@ -32,12 +34,12 @@ export class Metrics {
   constructor(db: Db) { this.db = db; }
 
   log(e: MetricEvent): void {
-    this.db.prepare("INSERT INTO metric_events (at, channel, identity, kind, exchange, tokens, ok, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(e.at ?? Date.now(), e.channel, e.identity, e.kind, e.exchange ?? null, e.tokens ?? null, e.ok === false ? 0 : 1, e.detail ?? null);
+    this.db.prepare("INSERT INTO metric_events (at, channel, identity, kind, exchange, tokens, ok, detail, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(e.at ?? Date.now(), e.channel, e.identity, e.kind, e.exchange ?? null, e.tokens ?? null, e.ok === false ? 0 : 1, e.detail ?? null, e.ms ?? null);
   }
 
   events(from: number, to: number): Required<MetricEvent>[] {
-    return (this.db.prepare("SELECT at, channel, identity, kind, exchange, tokens, ok, detail FROM metric_events WHERE at >= ? AND at < ? ORDER BY at, id").all(from, to) as Array<Omit<Required<MetricEvent>, "ok"> & { ok: number }>)
+    return (this.db.prepare("SELECT at, channel, identity, kind, exchange, tokens, ok, detail, ms FROM metric_events WHERE at >= ? AND at < ? ORDER BY at, id").all(from, to) as Array<Omit<Required<MetricEvent>, "ok"> & { ok: number }>)
       .map((r) => ({ ...r, ok: r.ok === 1 }));
   }
 
