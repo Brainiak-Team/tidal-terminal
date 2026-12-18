@@ -14,7 +14,14 @@ export type MetricKind =
   | "failed"      // an out message failed
   | "daemon-down" // an identity's daemon exited unexpectedly
   | "daemon-up"   // an identity's daemon is running again
-  | "usage";      // a plan-usage reading (detail: JSON)
+  | "usage"       // a plan-usage reading (detail: JSON)
+  | "relay";      // a call NanoClaw made through the relay (0.3.1 Q3; detail: method, ms: its duration)
+
+/** Every interface message is logged under this channel; Slack's numbers come from elsewhere (D55). */
+export const CHANNEL = "tidal";
+
+/** Where an `out` was sent from (0.3.1 Q2): this page, or another client (another Ghostly app, the command line). */
+export type OutSource = "page" | "other";
 
 export interface MetricEvent {
   at?: number;
@@ -27,6 +34,8 @@ export interface MetricEvent {
   detail?: string | null;
   /** Milliseconds (D9): on "out", the daemon's send call; on "delivered", the time since the send. */
   ms?: number | null;
+  /** On "out": where it was sent from (0.3.1 Q2). Older rows have none; they were all page sends. */
+  source?: OutSource | null;
 }
 
 export class Metrics {
@@ -34,23 +43,28 @@ export class Metrics {
   constructor(db: Db) { this.db = db; }
 
   log(e: MetricEvent): void {
-    this.db.prepare("INSERT INTO metric_events (at, channel, identity, kind, exchange, tokens, ok, detail, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(e.at ?? Date.now(), e.channel, e.identity, e.kind, e.exchange ?? null, e.tokens ?? null, e.ok === false ? 0 : 1, e.detail ?? null, e.ms ?? null);
+    this.db.prepare("INSERT INTO metric_events (at, channel, identity, kind, exchange, tokens, ok, detail, ms, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(e.at ?? Date.now(), e.channel, e.identity, e.kind, e.exchange ?? null, e.tokens ?? null, e.ok === false ? 0 : 1, e.detail ?? null, e.ms ?? null, e.source ?? null);
   }
 
   events(from: number, to: number): Required<MetricEvent>[] {
-    return (this.db.prepare("SELECT at, channel, identity, kind, exchange, tokens, ok, detail, ms FROM metric_events WHERE at >= ? AND at < ? ORDER BY at, id").all(from, to) as Array<Omit<Required<MetricEvent>, "ok"> & { ok: number }>)
+    return (this.db.prepare("SELECT at, channel, identity, kind, exchange, tokens, ok, detail, ms, source FROM metric_events WHERE at >= ? AND at < ? ORDER BY at, id").all(from, to) as Array<Omit<Required<MetricEvent>, "ok"> & { ok: number }>)
       .map((r) => ({ ...r, ok: r.ok === 1 }));
   }
 
-  summary(from: number, to: number): ChannelSummary[] {
-    return summarise(this.events(from, to));
+  /**
+   * The core set for a period. With `identity` (Mainiak's work identity, 0.3.1 Q3), only that identity's events count;
+   * relay calls count whatever identity made them, since they are the agent side of the delay.
+   */
+  summary(from: number, to: number, identity?: string | null): ChannelSummary[] {
+    const events = this.events(from, to);
+    return summarise(identity ? events.filter((e) => e.identity === identity || e.kind === "relay") : events);
   }
 
   /** Writes the weekly note for the seven days ending at `to`. Returns the file written. */
-  writeWeeklyNote(dir: string, to = Date.now()): string {
+  writeWeeklyNote(dir: string, to = Date.now(), identity?: string | null): string {
     const from = to - 7 * 24 * 3600 * 1000;
-    const rows = this.summary(from, to);
+    const rows = this.summary(from, to, identity);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `Tidal metrics — week to ${new Date(to).toISOString().slice(0, 10)}.md`);
     writeFileSync(file, renderNote(rows, from, to));
@@ -63,6 +77,9 @@ export interface ChannelSummary {
   exchanges: number;
   tokensPerExchange: number | null;
   sent: number;
+  /** Of `sent`: from this page (older rows without a source count here) and from other clients (0.3.1 Q2). */
+  sentPage: number;
+  sentOther: number;
   delivered: number;
   failed: number;
   reliability: number | null;
@@ -70,6 +87,9 @@ export interface ChannelSummary {
   medianReplyMs: number | null;
   p90ReplyMs: number | null;
   lastUsage: string | null;
+  /** Calls NanoClaw made through the relay, and their median duration (0.3.1 Q3). */
+  relayCalls: number;
+  medianRelayMs: number | null;
 }
 
 function quantile(sorted: number[], q: number): number | null {
@@ -97,7 +117,9 @@ export function summarise(events: Required<MetricEvent>[]): ChannelSummary[] {
       }
     }
     latencies.sort((a, b) => a - b);
-    const sent = list.filter((e) => e.kind === "out").length;
+    const outs = list.filter((e) => e.kind === "out");
+    const sentOther = outs.filter((e) => e.source === "other").length;
+    const relay = list.filter((e) => e.kind === "relay").map((e) => e.ms).filter((ms): ms is number => typeof ms === "number").sort((a, b) => a - b);
     const delivered = list.filter((e) => e.kind === "delivered").length;
     const failed = list.filter((e) => e.kind === "failed").length;
     const usage = list.filter((e) => e.kind === "usage").pop();
@@ -105,12 +127,14 @@ export function summarise(events: Required<MetricEvent>[]): ChannelSummary[] {
       channel,
       exchanges: latencies.length,
       tokensPerExchange: tokenExchanges ? Math.round(tokens / tokenExchanges) : null,
-      sent, delivered, failed,
+      sent: outs.length, sentPage: outs.length - sentOther, sentOther, delivered, failed,
       reliability: delivered + failed ? delivered / (delivered + failed) : null,
       daemonDowns: list.filter((e) => e.kind === "daemon-down").length,
       medianReplyMs: quantile(latencies, 0.5),
       p90ReplyMs: quantile(latencies, 0.9),
       lastUsage: usage?.detail ?? null,
+      relayCalls: list.filter((e) => e.kind === "relay").length,
+      medianRelayMs: quantile(relay, 0.5),
     });
   }
   return out;
@@ -130,13 +154,13 @@ export function renderNote(rows: ChannelSummary[], from: number, to: number): st
     "",
     `# Tidal metrics, ${day(from)} to ${day(to)}`,
     "",
-    "Core set (D55). Tokens stay empty until per-channel attribution is wired (Phase 0 check).",
+    "Core set (D55), Mainiak's identity only (0.3.1). Sent: from this page · from other clients · total. Relay: calls NanoClaw made through the relay, median time. Tokens stay empty until per-channel attribution is wired (Phase 0 check).",
     "",
-    "| Channel | Exchanges | Tokens / exchange | Reliability | Reply latency (median · p90) | Daemon drops | Usage (last reading) |",
-    "|---|---|---|---|---|---|---|",
-    ...rows.map((r) => `| ${r.channel} | ${r.exchanges} | ${r.tokensPerExchange ?? dash} | ${r.reliability === null ? dash : `${(r.reliability * 100).toFixed(1)}% (${r.delivered}/${r.delivered + r.failed})`} | ${secs(r.medianReplyMs)} · ${secs(r.p90ReplyMs)} | ${r.daemonDowns} | ${r.lastUsage ?? dash} |`),
+    "| Channel | Exchanges | Sent (page · other · total) | Tokens / exchange | Reliability | Reply latency (median · p90) | Relay (calls · median) | Daemon drops | Usage (last reading) |",
+    "|---|---|---|---|---|---|---|---|---|",
+    ...rows.map((r) => `| ${r.channel} | ${r.exchanges} | ${r.sentPage} · ${r.sentOther} · ${r.sent} | ${r.tokensPerExchange ?? dash} | ${r.reliability === null ? dash : `${(r.reliability * 100).toFixed(1)}% (${r.delivered}/${r.delivered + r.failed})`} | ${secs(r.medianReplyMs)} · ${secs(r.p90ReplyMs)} | ${r.relayCalls} · ${secs(r.medianRelayMs)} | ${r.daemonDowns} | ${r.lastUsage ?? dash} |`),
   ];
-  if (!rows.length) lines.push("| (no events) | | | | | | |");
+  if (!rows.length) lines.push("| (no events) | | | | | | | | |");
   lines.push("", "_Written by the Tidal server._", "");
   return lines.join("\n");
 }
