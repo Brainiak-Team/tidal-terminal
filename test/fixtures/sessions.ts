@@ -22,6 +22,7 @@ export function makeSession(root: string, path: string) {
     CREATE TABLE messages_out (id TEXT PRIMARY KEY, seq INTEGER UNIQUE, in_reply_to TEXT, timestamp TEXT NOT NULL,
       deliver_after TEXT, recurrence TEXT, kind TEXT NOT NULL, platform_id TEXT, channel_type TEXT, thread_id TEXT, content TEXT NOT NULL);
     CREATE TABLE processing_ack (message_id TEXT PRIMARY KEY, status TEXT NOT NULL, status_changed TEXT NOT NULL);
+    CREATE TABLE session_state (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE container_state (id INTEGER PRIMARY KEY CHECK (id = 1), current_tool TEXT, tool_declared_timeout_ms INTEGER, tool_started_at TEXT, updated_at TEXT NOT NULL);
   `);
   let seq = 0;
@@ -40,6 +41,9 @@ export function makeSession(root: string, path: string) {
     },
     tool(name: string | null) {
       out.prepare("INSERT OR REPLACE INTO container_state (id, current_tool, updated_at) VALUES (1, ?, ?)").run(name, "2026-12-19T15:00:00.000Z");
+    },
+    continuation(id: string) {
+      out.prepare("INSERT OR REPLACE INTO session_state VALUES ('continuation:claude', ?, ?)").run(id, "2026-12-19T15:00:00.000Z");
     },
     heartbeat(atMs: number) {
       const f = join(dir, ".heartbeat");

@@ -147,6 +147,16 @@ export class SessionReader {
     return rows.map((r) => ({ session: path, id: r.id, channel: r.channel_type, kind: r.kind, at: r.timestamp, repliedAt: first.get(r.id) ?? null }));
   }
 
+  /** The Claude SDK session behind this NanoClaw session (`session_state`, key `continuation:claude`), or null. */
+  transcriptId(path: string): string | null {
+    const out = open(join(this.root, path, OUTBOUND));
+    try {
+      if (!tableExists(out, "session_state")) return null;
+      const row = out.prepare("SELECT value FROM session_state WHERE key = 'continuation:claude'").get() as { value: string | null } | undefined;
+      return row?.value ?? null;
+    } finally { out.close(); }
+  }
+
   /** Table layout found, for the first host run's log (P1 technical notes). */
   layout(path: string): Record<string, string[]> {
     const result: Record<string, string[]> = {};
