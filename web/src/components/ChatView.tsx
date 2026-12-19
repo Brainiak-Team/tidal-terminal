@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import type { AgentView, ChatMessage, Message } from "../lib/api.ts";
 import { latestPulse, seenBy } from "../lib/delivery.ts";
-import { LIGHT_LABEL } from "../lib/glyphs.ts";
+import { statusLabel } from "../lib/glyphs.ts";
 import { Composer } from "./Composer.tsx";
 import { Glyph } from "./Glyph.tsx";
 import { MessageView } from "./Message.tsx";
@@ -65,10 +65,10 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
           : <button className="ib side-toggle" onClick={onToggleSide} aria-label={sideOpen ? "Hide sidebar" : "Show sidebar"} title={sideOpen ? "Hide sidebar" : "Show sidebar"}>
               <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M6 2.5v11" /></svg>
             </button>}
-        <Glyph code={agent.glyph} light={agent.light} />
+        <Glyph code={agent.glyph} light={agent.light} state={agent.state} />
         <div className="ttl">
           <b>{label}</b>
-          <small>standing chat · {LIGHT_LABEL[agent.light]}</small>
+          <small>standing chat · {statusLabel(agent)}</small>
         </div>
       </header>
       <SendPulse pulse={pulse} id={pulseId} />

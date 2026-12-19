@@ -61,11 +61,46 @@ async function setup() {
 }
 
 describe("standing chats and the strip", () => {
-  it("lists agents with lights; down when the work identity is away", async () => {
-    const { agents, bridge, light } = await setup();
-    expect((await agents()).map((a) => [a.id, a.glyph, a.light])).toEqual([["alleniak", "al", "idle"], ["regalis", "re", "idle"]]);
+  it("lists agents with lights; the glyph down when the work identity is away", async () => {
+    const { agents, bridge } = await setup();
+    expect((await agents()).map((a) => [a.id, a.glyph, a.light, a.state, a.unread])).toEqual([["alleniak", "al", "idle", "awake", false], ["regalis", "re", "idle", "awake", false]]);
     await bridge.get("work").stop();
-    await until(async () => (await light("alleniak")) === "down", 5000, "down");
+    await until(async () => (await agents()).every((a) => a.state === "down" && a.light === "idle"), 5000, "down");
+  });
+
+  it("P1 D9: blockage outranks waiting, waiting outranks working; sleeping and down from the source", async () => {
+    const { app, raw, status, light, agents } = await setup();
+    const dev = (agent: string, flag: string, on: boolean) => app.inject({ method: "POST", url: "/api/dev/working", headers: H, payload: { agent, flag, working: on } });
+    await dev("alleniak", "working", true);
+    await raw.call("test.receive", { chat: "c1", text: "Seal?", card });
+    await until(async () => (await light("alleniak")) === "waiting", 5000, "waiting");
+    await dev("alleniak", "blocked", true);
+    expect(await light("alleniak")).toBe("blockage");
+    status.set("regalis", true, "asleep");
+    expect((await agents()).find((a) => a.id === "regalis")!.state).toBe("sleeping");
+    status.set("regalis", true, "down");
+    expect((await agents()).find((a) => a.id === "regalis")).toMatchObject({ state: "down", light: "idle" });
+  });
+
+  it("P1 D9 unread: set by a new agent message, cleared by seen; history at first sight counts as seen", async () => {
+    const { app, raw, agents } = await setup();
+    const unread = async () => (await agents()).find((a) => a.id === "alleniak")!.unread;
+    await raw.call("test.receive", { chat: "c1", text: "hello" });
+    await until(unread, 5000, "unread");
+    await app.inject({ method: "POST", url: "/api/agents/alleniak/seen", headers: H });
+    expect(await unread()).toBe(false);
+    await raw.call("test.receive", { chat: "c1", text: "again" });
+    await until(unread, 5000, "unread again");
+    expect((await app.inject({ method: "POST", url: "/api/agents/ghost/seen", headers: H })).statusCode).toBe(404);
+  });
+
+  it("P1 D13: clients connected are passed to the status source", async () => {
+    const { port, status } = await setup();
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: H });
+    await new Promise((r) => ws.on("open", r));
+    await until(() => status.watchers === 1, 5000, "watching");
+    ws.close();
+    await until(() => status.watchers === 0, 5000, "stopped watching");
   });
 
   it("T18: saves the strip order on the server and keeps it whole", async () => {

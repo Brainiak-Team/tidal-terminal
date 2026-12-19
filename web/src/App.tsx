@@ -7,7 +7,7 @@ import { SettingsPanel } from "./components/Settings.tsx";
 import { Strip } from "./components/Strip.tsx";
 import { api, openStream, type AgentView, type ChatMessage, type Message } from "./lib/api.ts";
 import { newPending, prune, withPending, type PendingSend } from "./lib/delivery.ts";
-import { LIGHT_LABEL } from "./lib/glyphs.ts";
+import { statusLabel } from "./lib/glyphs.ts";
 import { useDeviceSettings, useLayout } from "./lib/settings.ts";
 
 const LAST = "tidal.agent";
@@ -50,7 +50,18 @@ export function App() {
       (e: Error) => { if (!gone) setError(e.message); },
     ).finally(() => { if (!gone) setLoading(false); });
     return () => { gone = true; };
-  }, [identity, agent?.chat, live, agent?.light === "down"]);
+  }, [identity, agent?.chat, live, agent?.state === "down"]);
+
+  // P1 D9 unread: the open standing chat, while the page is visible, is seen; so is anything arriving in it.
+  const [visible, setVisible] = useState(() => document.visibilityState === "visible");
+  useEffect(() => {
+    const on = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, []);
+  useEffect(() => {
+    if (agent?.unread && visible && live) api.seen(agent.id).catch(() => { /* next change retries */ });
+  }, [agent?.id, agent?.unread, visible, live]);
 
   // History now holding a pending send replaces it; the daemon's delivery governs from there (D1).
   useEffect(() => {
@@ -136,8 +147,8 @@ export function App() {
           <div className="tree">
             {agents.map((a) => (
               <button key={a.id} className={`c${a.id === agent?.id ? " on" : ""}`} onClick={() => select(a.id)}>
-                <span className="nm"><Glyph code={a.glyph} light={a.light} size="sm" /># {a.id}</span>
-                <span>{LIGHT_LABEL[a.light]}</span>
+                <span className="nm"><Glyph code={a.glyph} light={a.light} state={a.state} unread={a.unread} size="sm" /># {a.id}</span>
+                <span>{statusLabel(a)}</span>
               </button>
             ))}
           </div>

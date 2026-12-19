@@ -3,8 +3,10 @@ import type { AgentConfig, Config } from "./config.ts";
 import type { Bridge, Message } from "./ghostly/bridge.ts";
 import type { Settings } from "./state.ts";
 
-/** The four status lights (D21). */
-export type Light = "idle" | "working" | "waiting" | "down";
+/** The status light (0.4.0 P1 D9, amends D21): none when idle; working; waiting on you; blockage. */
+export type Light = "idle" | "working" | "waiting" | "blockage";
+/** The glyph (P1 D9): lit when awake, unlit when sleeping, its light pulsing on and off when down. */
+export type GlyphState = "awake" | "sleeping" | "down";
 
 /**
  * What says an agent is working now, and whether its NanoClaw side is down. Emits "change". 0.3.1 infers both from
@@ -12,19 +14,31 @@ export type Light = "idle" | "working" | "waiting" | "down";
  */
 export interface StatusSource extends EventEmitter {
   working(agent: string): boolean;
-  /** NanoClaw's side of the agent is away (its relay subscription is closed). */
+  /** NanoClaw's side of the agent is away (relay subscription closed; 0.4.0: the CLI fails). */
   down?(agent: string): boolean;
+  /** P1 D9 blockage: retrying after the 2nd failed try, usage block, a message not delivered. */
+  blocked?(agent: string): boolean;
+  /** P1 D13: no running container for the agent. */
+  asleep?(agent: string): boolean;
+  /** A Tidal Terminal client connected (+1) or left (-1): sources that poll do so only while one is (P1 D13). */
+  watch?(delta: 1 | -1): void;
   /** A fresh history of the agent's standing chat, as the work identity sees it. */
   take?(agent: string, messages: readonly Message[]): void;
 }
 
 /** A working light set by hand: tests and the container build (D9). Emits "change". */
 export class FakeStatus extends EventEmitter implements StatusSource {
-  private readonly busy = new Set<string>();
-  working(agent: string): boolean { return this.busy.has(agent); }
-  set(agent: string, working: boolean): void {
-    if (working === this.busy.has(agent)) return;
-    if (working) this.busy.add(agent); else this.busy.delete(agent);
+  private readonly flags = { working: new Set<string>(), blocked: new Set<string>(), asleep: new Set<string>(), down: new Set<string>() };
+  watchers = 0;
+  working(agent: string): boolean { return this.flags.working.has(agent); }
+  blocked(agent: string): boolean { return this.flags.blocked.has(agent); }
+  asleep(agent: string): boolean { return this.flags.asleep.has(agent); }
+  down(agent: string): boolean { return this.flags.down.has(agent); }
+  watch(delta: 1 | -1): void { this.watchers = Math.max(0, this.watchers + delta); }
+  set(agent: string, on: boolean, flag: keyof FakeStatus["flags"] = "working"): void {
+    const set = this.flags[flag];
+    if (on === set.has(agent)) return;
+    if (on) set.add(agent); else set.delete(agent);
     this.emit("change");
   }
 }
@@ -95,9 +109,18 @@ export class RelayStatus extends EventEmitter implements StatusSource {
   }
 }
 
-export interface AgentView { id: string; glyph: string; chat: string; light: Light; waiting: string | null }
+export interface AgentView { id: string; glyph: string; chat: string; light: Light; state: GlyphState; waiting: string | null; unread: boolean }
 
 const ORDER_KEY = "strip.order";
+/** P1 D9 unread: per agent, the timestamp of the newest message Mainiak has seen in the standing chat. */
+const SEEN_KEY = (agent: string) => `seen.${agent}`;
+
+/** The newest message timestamp from the agent's side (not mine), or null. */
+function newestFromAgent(messages: readonly Message[]): number | null {
+  let t: number | null = null;
+  for (const m of messages) if (m.from !== "me" && (t === null || m.timestamp > t)) t = m.timestamp;
+  return t;
+}
 
 /**
  * The standing chats (D17, D24) and the agent strip (D22, D23): each agent's light, and Mainiak's order, kept on the
@@ -109,6 +132,7 @@ export class Standing extends EventEmitter {
   private readonly settings: Settings;
   private readonly status: StatusSource;
   private readonly waiting = new Map<string, string | null>();
+  private readonly newest = new Map<string, number>();
   private last = "";
 
   constructor(config: Config["standing"], bridge: Bridge, settings: Settings, status: StatusSource) {
@@ -144,19 +168,45 @@ export class Standing extends EventEmitter {
     return this.bridge.status().some((s) => s.id === identity && s.connected);
   }
 
-  light(agent: AgentConfig): Light {
+  /** P1 D9 glyph: down when Mainiak's identity, the agent's identity or NanoClaw is away; else sleeping or awake. */
+  state(agent: AgentConfig): GlyphState {
     if (!this.config.identity || !this.connected(this.config.identity)) return "down";
     if (agent.identity && !this.connected(agent.identity)) return "down";
     if (this.status.down?.(agent.id)) return "down";
+    return this.status.asleep?.(agent.id) ? "sleeping" : "awake";
+  }
+
+  /** P1 D9 light. Blockage outranks waiting, waiting outranks working (build card B4). No light while down. */
+  light(agent: AgentConfig): Light {
+    if (this.state(agent) === "down") return "idle";
+    if (this.status.blocked?.(agent.id)) return "blockage";
     if (this.waiting.get(agent.id)) return "waiting";
     if (this.status.working(agent.id)) return "working";
     return "idle";
   }
 
+  /** P1 D9: the standing chat holds a message from the agent newer than the last one Mainiak saw. */
+  unread(id: string): boolean {
+    const newest = this.newest.get(id);
+    const seen = this.settings.get<number>(SEEN_KEY(id));
+    return newest !== undefined && seen !== undefined && newest > seen;
+  }
+
+  /** Mainiak opened (or is looking at) the agent's standing chat: everything in it so far is seen. */
+  seen(id: string): void {
+    if (!this.agent(id)) throw Object.assign(new Error(`no agent "${id}"`), { statusCode: 404 });
+    const newest = this.newest.get(id);
+    if (newest !== undefined) this.settings.set(SEEN_KEY(id), newest);
+    this.changed();
+  }
+
+  /** Clients connected (+1) or left (-1), passed to the status source (P1 D13). */
+  watch(delta: 1 | -1): void { this.status.watch?.(delta); }
+
   agents(): AgentView[] {
     return this.order().map((id) => {
       const agent = this.agent(id)!;
-      return { id, glyph: agent.glyph, chat: agent.chat, light: this.light(agent), waiting: this.waiting.get(id) ?? null };
+      return { id, glyph: agent.glyph, chat: agent.chat, light: this.light(agent), state: this.state(agent), waiting: this.waiting.get(id) ?? null, unread: this.unread(id) };
     });
   }
 
@@ -166,6 +216,10 @@ export class Standing extends EventEmitter {
     const agent = this.config.agents.find((a) => a.chat === chat);
     if (!agent) return;
     this.waiting.set(agent.id, waitingOn(messages));
+    const newest = newestFromAgent(messages);
+    if (newest !== null) this.newest.set(agent.id, newest);
+    // First sight of this chat: what is already there counts as seen.
+    if (this.settings.get<number>(SEEN_KEY(agent.id)) === undefined) this.settings.set(SEEN_KEY(agent.id), newest ?? 0);
     this.status.take?.(agent.id, messages);
     this.changed();
   }

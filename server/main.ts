@@ -5,6 +5,7 @@ import { Bridge, IdentityBridge } from "./ghostly/bridge.ts";
 import { ManagedDaemon } from "./ghostly/daemon.ts";
 import { Metrics } from "./metrics.ts";
 import { RelayServer } from "./relay.ts";
+import { SessionStatus } from "./nanoclaw.ts";
 import { RelayStatus } from "./standing.ts";
 import { openDb, Settings } from "./state.ts";
 
@@ -22,9 +23,17 @@ for (const identity of config.ghostly.identities) {
 const relayed = new Set(config.ghostly.identities.filter((i) => i.relay).map((i) => i.id));
 const relay = relayed.size ? new RelayServer(bridge, relayed, config.relay.socket, metrics) : null;
 
-// The lights from relay traffic (0.3.1 Q1): down while an agent's relay subscription is closed; working from its chat.
-const status = new RelayStatus(config.standing.agents, relayed);
-relay?.on("subscription", (identity: string, up: boolean) => status.subscription(identity, up));
+// 0.4.0 P1 D8, D12–D14: with NanoClaw's sessions folder configured, its own state replaces relay inference.
+let status: RelayStatus | SessionStatus;
+if (config.sessions.dir) {
+  const sessions = new SessionStatus(config.standing.agents, config.sessions.dir);
+  sessions.onError = (err) => console.warn("nanoclaw status:", err instanceof Error ? err.message : err);
+  status = sessions;
+} else {
+  const relayStatus = new RelayStatus(config.standing.agents, relayed);
+  relay?.on("subscription", (identity: string, up: boolean) => relayStatus.subscription(identity, up));
+  status = relayStatus;
+}
 
 const app = await buildApp({ config, db, bridge, metrics, status, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
 
@@ -46,6 +55,7 @@ const shutdown = async (signal: string) => {
   app.log.info({ signal }, "stopping");
   clearInterval(weekly);
   await relay?.close();
+  if (status instanceof SessionStatus) status.stop();
   await app.close();
   await bridge.stop();
   db.close();

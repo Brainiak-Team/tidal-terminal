@@ -21,6 +21,8 @@ export interface AgentConfig {
   chat: string;
   /** The agent's own identity when Tidal runs its daemon (after cutover); its daemon down means the light is down. */
   identity?: string;
+  /** 0.4.0 P1 D13: the agent's NanoClaw agent group id; its sessions sit under `<sessions.dir>/<group>/`. */
+  group?: string;
 }
 
 export interface Config {
@@ -111,6 +113,7 @@ export function resolveConfig(raw: Partial<Config>, base: string): Config {
     if (!/^[a-z0-9-]{1,40}$/.test(agent.id)) throw new Error(`config: agent id "${agent.id}" must be lowercase letters, digits, dashes`);
     if (agents.has(agent.id)) throw new Error(`config: agent "${agent.id}" appears twice`);
     if (!agent.chat) throw new Error(`config: agent "${agent.id}" needs its standing chat`);
+    if (agent.group !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(agent.group)) throw new Error(`config: agent "${agent.id}" group "${agent.group}" must be a NanoClaw agent group id`);
     if (agent.identity && !ids.has(agent.identity)) throw new Error(`config: agent "${agent.id}" names identity "${agent.identity}", which is not one of ghostly.identities`);
     agents.add(agent.id);
   }

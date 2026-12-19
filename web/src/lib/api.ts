@@ -18,6 +18,7 @@ const chatPath = (identity: string, chat: string) => `/api/identities/${encodeUR
 export const api = {
   agents: () => call<{ identity: string | null; agents: AgentView[] }>("/api/agents"),
   setOrder: (order: string[]) => call<{ order: string[] }>("/api/strip", json("PUT", { order })),
+  seen: (agent: string) => call<{ ok: true }>(`/api/agents/${encodeURIComponent(agent)}/seen`, { method: "POST" }),
   history: (identity: string, chat: string) => call<{ messages: Message[] }>(`${chatPath(identity, chat)}/history?limit=200`),
   send: (identity: string, chat: string, text: string) => call<{ chat: string; messageId: string; delivery: string | null }>(`${chatPath(identity, chat)}/send`, json("POST", { text })),
   /** Sends a failed message of mine again under the same id (D6). */

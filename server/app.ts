@@ -198,6 +198,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   app.get("/api/agents", async () => ({ identity: standing.identity, agents: standing.agents() }));
+  // P1 D9 unread: the client opened (or is showing) the agent's standing chat.
+  app.post<{ Params: { id: string } }>("/api/agents/:id/seen", async (req) => { standing.seen(req.params.id); return { ok: true }; });
   app.put<{ Body: { order?: unknown } }>("/api/strip", async (req) => ({ order: standing.setOrder(req.body?.order) }));
 
   app.post<{ Params: { id: string; chat: string }; Body: { message?: unknown; button?: unknown } }>("/api/identities/:id/chats/:chat/press", async (req, reply) => {
@@ -270,15 +272,17 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   if (config.dev && status instanceof FakeStatus) {
-    app.post<{ Body: { agent?: unknown; working?: unknown } }>("/api/dev/working", async (req) => {
-      status.set(String(req.body?.agent), req.body?.working === true);
+    app.post<{ Body: { agent?: unknown; working?: unknown; flag?: unknown } }>("/api/dev/working", async (req) => {
+      const flag = ["working", "blocked", "asleep", "down"].includes(String(req.body?.flag)) ? String(req.body?.flag) as "working" : "working";
+      status.set(String(req.body?.agent), req.body?.working === true, flag);
       return { agents: standing.agents() };
     });
   }
 
   app.get("/ws", { websocket: true }, (socket) => {
     clients.add(socket);
-    socket.on("close", () => clients.delete(socket));
+    standing.watch(1);
+    socket.on("close", () => { if (clients.delete(socket)) standing.watch(-1); });
     socket.send(JSON.stringify({ type: "status", identities: bridge.status() } satisfies StreamMessage));
     socket.send(JSON.stringify(agentsMessage()));
   });
