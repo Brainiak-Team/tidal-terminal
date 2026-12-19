@@ -50,6 +50,10 @@ export interface Config {
     /** Where the weekly note is written (D55). Part A: a test folder, never the vault. */
     noteDir: string;
   };
+  /** 0.4.0 P1: `Tidal Projects/`, its own git repo in the vault (PRD D39). Unset = projects off. */
+  projects: { dir: string | null };
+  /** 0.4.0 P1 D8: NanoClaw's sessions folder, read-only. Unset = relay inference only. */
+  sessions: { dir: string | null };
 }
 
 export const defaults: Omit<Config, "allowedLogin"> = {
@@ -62,6 +66,8 @@ export const defaults: Omit<Config, "allowedLogin"> = {
   dev: false,
   metrics: { noteDir: "data/notes" },
   relay: { socket: "" },
+  projects: { dir: null },
+  sessions: { dir: null },
 };
 
 /** Reads the config file (`TIDAL_CONFIG`, else `tidal.config.json`) over the defaults. Relative paths resolve from the file. */
@@ -82,7 +88,11 @@ export function resolveConfig(raw: Partial<Config>, base: string): Config {
     standing: { ...defaults.standing, ...raw.standing },
     metrics: { ...defaults.metrics, ...raw.metrics },
     relay: { ...defaults.relay, ...raw.relay },
+    projects: { ...defaults.projects, ...raw.projects },
+    sessions: { ...defaults.sessions, ...raw.sessions },
   };
+  if (config.projects.dir) config.projects.dir = resolve(base, config.projects.dir);
+  if (config.sessions.dir) config.sessions.dir = resolve(base, config.sessions.dir);
   config.dataDir = resolve(base, config.dataDir);
   config.relay.socket = config.relay.socket ? resolve(base, config.relay.socket) : resolve(config.dataDir, "relay.sock");
   config.ghostly.home = resolve(base, config.ghostly.home);
