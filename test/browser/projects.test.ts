@@ -10,6 +10,7 @@ import { Bridge, IdentityBridge } from "../../server/ghostly/bridge.ts";
 import { ManagedDaemon } from "../../server/ghostly/daemon.ts";
 import { Metrics } from "../../server/metrics.ts";
 import { ChatStore, type ChatControl } from "../../server/chats.ts";
+import { GuestStore, type GuestControl } from "../../server/guests.ts";
 import { ProjectStore } from "../../server/projects.ts";
 import { MountSetup } from "../../server/setup.ts";
 import { FakeStatus } from "../../server/standing.ts";
@@ -26,6 +27,8 @@ const AGENTS = ["alleniak", "regalis", "picta", "lignorum", "crispatus"];
 let t: ReturnType<typeof tempHome>, app: FastifyInstance, bridge: Bridge, proxy: Server, browser: Browser, base: string;
 let switches: SwitchStore;
 let chats: ChatStore;
+let guests: GuestStore;
+const guestSent: string[] = [];
 const wired: string[] = [];
 const status = new FakeStatus();
 const mounted = new Set(["alleniak", "regalis", "picta", "crispatus"]);
@@ -63,7 +66,13 @@ beforeAll(async () => {
     rename: async () => {}, remove: async (_o, c) => { wired.push(`remove ${c}`); }, send: async () => {}, lastMessages: async () => new Map(),
   };
   chats = new ChatStore(db, control, switches, store);
-  app = await buildApp({ config, db, bridge, metrics: new Metrics(db), status, webDir: WEB, switches: { store, switches, setup, chats, ownedChats: (p, a) => (p === "Tidal Terminal" && a === "regalis" ? ["Sidebar copy", "Release notes"] : []) } });
+  let g = 0;
+  const guestControl: GuestControl = {
+    open: async () => { g++; return { chat: `g${g}`, agentChat: `ga${g}` }; }, wire: async () => {}, unwire: async () => {}, remove: async () => {},
+    send: async (chat, text) => { guestSent.push(`${chat}: ${text}`); }, history: async () => [], clear: async () => {},
+  };
+  guests = new GuestStore({ db, control: guestControl, switches, chats, work: "me", projects: () => store.list().map((p) => p.name), agents: () => AGENTS });
+  app = await buildApp({ config, db, bridge, metrics: new Metrics(db), status, webDir: WEB, switches: { store, switches, setup, chats, guests, ownedChats: (p, a) => (p === "Tidal Terminal" && a === "regalis" ? ["Sidebar copy", "Release notes"] : []) } });
   await app.listen({ host: "127.0.0.1", port: 0 });
   await bridge.start();
   await until(() => bridge.status()[0].connected, 10_000, "connected");
@@ -171,6 +180,40 @@ describe("project header (0.4.0 P2 T11)", () => {
     await until(() => chats.list().length === 0, 3000, "deleted");
     expect(wired).toContain("remove p1");
     await page.screenshot({ path: `${OUT}/p3-sidebar.png`, fullPage: true });
+    await page.close();
+  }, 60_000);
+
+  it("T10 (P4): a project chat shows pending, queued and guest-reply labels; Approve calls the guest; tag suggestions", async () => {
+    // The fake daemon has one chat, c1: it stands in as a project chat owned by regalis.
+    if (!switches.state("Tidal Terminal", "picta")) switches.add("Tidal Terminal", "picta");
+    switches.set("Tidal Terminal", "picta", "approval");
+    await guests.sync();
+    db.prepare("INSERT INTO project_chats (id, project, owner, name, agent_chat, archived, created_at) VALUES ('c1', 'Tidal Terminal', 'regalis', 'Guest room', 'ac1', 0, 0)").run();
+    const work = bridge.get("work");
+    const tag = (await work.send("c1", "I'll ask @picta to check the switch rules.")).messageId;
+    const queued = (await work.send("c1", "@picta quick check on the header?")).messageId;
+    const reply = (await work.send("c1", "↳ picta · guest, one reply\nTwo labels are long.")).messageId;
+    const add = db.prepare("INSERT INTO guest_calls (chat, project, message, guest, by_owner, state, text, reply_message, queued_behind, created_at) VALUES ('c1', 'Tidal Terminal', ?, 'picta', ?, ?, 'x', ?, ?, 0)");
+    add.run(tag, 1, "pending", null, null);
+    add.run(queued, 0, "queued", null, "Host brief");
+    add.run("m0", 0, "answered", reply, null);
+    chats.emit("change");
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => console.error("pageerror:", e));
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto(base, { waitUntil: "networkidle0" });
+    await page.waitForSelector('[data-testid="chat-Guest room"]');
+    await page.click('[data-testid="chat-Guest room"] .nm');
+    await page.waitForSelector('[data-testid="guest-pending"]');
+    expect(await page.$eval('[data-testid="guest-queued"]', (e) => e.textContent)).toBe('↳ picta · queued behind "Host brief"');
+    expect(await page.$eval('[data-testid="guest-reply"]', (e) => e.textContent)).toContain("picta · guest, one reply");
+    await page.waitForSelector('[data-testid="guest-context"]');
+    await page.screenshot({ path: `${OUT}/p4-guests.png` });
+    await page.type('textarea', "ask @pi");
+    expect(await page.$eval('[data-testid="tag-suggest"]', (e) => e.textContent)).toBe("@picta");
+    await page.click('[data-testid="guest-pending"] button.primary');
+    await until(() => guestSent.length === 1, 3000, "guest called");
+    expect(guestSent[0]).toMatch(/^g\d+: Guest call from the project chat "Guest room"/);
     await page.close();
   }, 60_000);
 });
