@@ -9,6 +9,7 @@ import { resolveConfig } from "../../server/config.ts";
 import { Bridge, IdentityBridge } from "../../server/ghostly/bridge.ts";
 import { ManagedDaemon } from "../../server/ghostly/daemon.ts";
 import { Metrics } from "../../server/metrics.ts";
+import { ChatStore, type ChatControl } from "../../server/chats.ts";
 import { ProjectStore } from "../../server/projects.ts";
 import { MountSetup } from "../../server/setup.ts";
 import { FakeStatus } from "../../server/standing.ts";
@@ -24,6 +25,8 @@ const OUT = resolve(import.meta.dirname, "../../test-output/p2");
 const AGENTS = ["alleniak", "regalis", "picta", "lignorum", "crispatus"];
 let t: ReturnType<typeof tempHome>, app: FastifyInstance, bridge: Bridge, proxy: Server, browser: Browser, base: string;
 let switches: SwitchStore;
+let chats: ChatStore;
+const wired: string[] = [];
 const status = new FakeStatus();
 const mounted = new Set(["alleniak", "regalis", "picta", "crispatus"]);
 
@@ -53,7 +56,14 @@ beforeAll(async () => {
   bridge = new Bridge();
   const daemon = new ManagedDaemon({ bin: FAKE_BIN, home: t.home, profile: "work", backoffMs: 100 });
   bridge.add(new IdentityBridge("work", daemon, new Settings(db)));
-  app = await buildApp({ config, db, bridge, metrics: new Metrics(db), status, webDir: WEB, switches: { store, switches, setup, ownedChats: (p, a) => (p === "Tidal Terminal" && a === "regalis" ? ["Sidebar copy", "Release notes"] : []) } });
+  let n = 0;
+  const control: ChatControl = {
+    open: async () => { n++; return { chat: `p${n}`, agentChat: `a${n}` }; },
+    wire: async (_o, c) => { wired.push(`wire ${c}`); }, unwire: async (_o, c) => { wired.push(`unwire ${c}`); },
+    rename: async () => {}, remove: async (_o, c) => { wired.push(`remove ${c}`); }, send: async () => {}, lastMessages: async () => new Map(),
+  };
+  chats = new ChatStore(db, control, switches, store);
+  app = await buildApp({ config, db, bridge, metrics: new Metrics(db), status, webDir: WEB, switches: { store, switches, setup, chats, ownedChats: (p, a) => (p === "Tidal Terminal" && a === "regalis" ? ["Sidebar copy", "Release notes"] : []) } });
   await app.listen({ host: "127.0.0.1", port: 0 });
   await bridge.start();
   await until(() => bridge.status()[0].connected, 10_000, "connected");
@@ -111,6 +121,7 @@ describe("project header (0.4.0 P2 T11)", () => {
     await page.click('[data-testid="project-dialog"] [data-testid="dialog-close"]');
     await page.click('[data-testid="gear-0.4.0 Projects"]');
     await page.waitForSelector(child);
+    await until(async () => /regalis · set here/.test(await text(page, child)), 3000, "set here back");
     // Update: inherited "from parent" / "set here" with revert; no Off for inherited; "added here".
     expect(await text(page, child)).toMatch(/regalis · set here[\s\S]*Revert to parent permission/);
     expect(await text(page, child)).toMatch(/crispatus · added here/);
@@ -119,6 +130,47 @@ describe("project header (0.4.0 P2 T11)", () => {
     await page.click(`${child} [data-testid="ph-revert-regalis"]`);
     await until(() => switches.list("0.4.0 Projects").find((s) => s.agent === "regalis")?.source === "from parent", 3000, "reverted");
     await page.screenshot({ path: `${OUT}/t11-header.png`, fullPage: true });
+    await page.close();
+  }, 60_000);
+
+  it("T8–T10 (P3): new chat from the row menu, open it, frozen when Off, archive and typed delete", async () => {
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => console.error("pageerror:", e));
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto(base, { waitUntil: "networkidle0" });
+    const row = '[data-testid="project-Tidal Terminal"] > .prow';
+    const menu = async (rowSel: string, item: string) => {
+      await page.click(`${rowSel} .menu > .ib`);
+      await page.waitForSelector(`${rowSel} .menu-list button`);
+      await page.evaluate((sel, t) => { const b = Array.from(document.querySelectorAll<HTMLElement>(sel)); const hit = b.find((e) => e.textContent === t); if (!hit) throw new Error(`no ${t} in ${b.map((e) => e.textContent).join("|")}`); hit.click(); }, `${rowSel} .menu-list button`, item);
+    };
+    await page.waitForSelector(row);
+    await menu(row, "New chat…");
+    await page.waitForSelector('[data-testid="chat-name"]');
+    await page.type('[data-testid="chat-name"]', "Roadmap");
+    await page.select('[data-testid="project-dialog"] select', "regalis");
+    await page.click('[data-testid="dialog-go"]');
+    await page.waitForSelector('[data-testid="chat-Roadmap"]');
+    expect(chats.list()[0]).toMatchObject({ name: "Roadmap", owner: "regalis", project: "Tidal Terminal" });
+    expect(wired).toContain("wire a1");
+    await page.click('[data-testid="chat-Roadmap"] .nm');
+    await page.waitForSelector('[aria-label="Project chat Roadmap"]');
+    await page.screenshot({ path: `${OUT}/p3-chat.png` });
+    switches.set("Tidal Terminal", "regalis", "off");
+    await page.waitForSelector('[data-testid="chat-frozen"]');
+    switches.set("Tidal Terminal", "regalis", "approval");
+    await menu('[data-testid="chat-Roadmap"]', "Archive");
+    await until(() => chats.list()[0].archived, 3000, "archived");
+    await page.waitForSelector('[data-testid="project-Tidal Terminal"] details.arch summary');
+    await page.$eval('[data-testid="project-Tidal Terminal"] details.arch summary', (e) => (e as HTMLElement).click());
+    await menu('[data-testid="chat-Roadmap"]', "Delete…");
+    await page.waitForSelector('[data-testid="confirm-text"]');
+    expect(await page.$eval('[data-testid="dialog-go"]', (e) => (e as HTMLButtonElement).disabled)).toBe(true);
+    await page.type('[data-testid="confirm-text"]', "Roadmap");
+    await page.click('[data-testid="dialog-go"]');
+    await until(() => chats.list().length === 0, 3000, "deleted");
+    expect(wired).toContain("remove p1");
+    await page.screenshot({ path: `${OUT}/p3-sidebar.png`, fullPage: true });
     await page.close();
   }, 60_000);
 });
