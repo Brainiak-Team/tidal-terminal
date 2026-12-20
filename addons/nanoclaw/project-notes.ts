@@ -37,7 +37,8 @@ export function takeNotes(file: string = NOTES_PATH): string[] {
 }
 
 export function withProjectNotes(prompt: string, file: string = NOTES_PATH): string {
-  const notes = takeNotes(file);
+  // A repeating note (P5 D5 held files) can pile up while the agent is idle: show each text once.
+  const notes = [...new Set(takeNotes(file).map((n) => n.replace(/\s+/g, " ")))];
   if (!notes.length) return prompt;
-  return `[Projects — ${notes.map((n) => n.replace(/\s+/g, " ")).join(" · ")} (see /workspace/extra/projects/_access.md)]\n\n${prompt}`;
+  return `[Projects — ${notes.join(" · ")} (see /workspace/extra/projects/_access.md)]\n\n${prompt}`;
 }

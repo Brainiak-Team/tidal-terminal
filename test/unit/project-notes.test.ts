@@ -18,6 +18,16 @@ describe("agent-runner notes add-on (0.4.0 P2 D8)", () => {
     } finally { rmSync(t.home, { recursive: true, force: true }); }
   });
 
+  it("a held note repeated across idle turns shows once", () => {
+    const t = tempHome();
+    try {
+      const f = join(t.home, "notes.jsonl");
+      const held = JSON.stringify({ at: 1, text: "Held: TT/a.md changed" }) + "\n";
+      writeFileSync(f, held + held + JSON.stringify({ at: 2, text: "Rejected: b" }) + "\n" + held);
+      expect(withProjectNotes("hi", f)).toBe("[Projects — Held: TT/a.md changed · Rejected: b (see /workspace/extra/projects/_access.md)]\n\nhi");
+    } finally { rmSync(t.home, { recursive: true, force: true }); }
+  });
+
   it("race: a note appended after the rename survives for the next prompt; a crash leftover is picked up", () => {
     const t = tempHome();
     try {
