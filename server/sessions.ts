@@ -38,6 +38,8 @@ export interface SessionSnapshot {
 export interface Exchange {
   session: string;
   id: string;
+  /** Inbound order within the session; transcripts name messages by it (D16). */
+  seq: number;
   channel: string | null;
   kind: string;
   /** Arrival, ISO. */
@@ -64,7 +66,8 @@ export function findSessions(root: string, depth = 4): string[] {
   return out.sort();
 }
 
-function open(file: string): Database.Database {
+/** Opens a NanoClaw database read-only (D8): writes fail. */
+export function open(file: string): Database.Database {
   const db = new Database(file, { readonly: true, fileMustExist: true });
   db.pragma("query_only = ON");
   return db;
@@ -124,11 +127,11 @@ export class SessionReader {
   exchanges(path: string, since: string): Exchange[] {
     const dir = join(this.root, path);
     const inb = open(join(dir, INBOUND));
-    let rows: Array<{ id: string; kind: string; channel_type: string | null; timestamp: string }>;
+    let rows: Array<{ id: string; seq: number; kind: string; channel_type: string | null; timestamp: string }>;
     let delivered: Map<string, string>;
     try {
       rows = inb.prepare(
-        "SELECT id, kind, channel_type, timestamp FROM messages_in WHERE \"trigger\" = 1 AND kind != 'system' AND timestamp >= ? ORDER BY seq",
+        "SELECT id, seq, kind, channel_type, timestamp FROM messages_in WHERE \"trigger\" = 1 AND kind != 'system' AND timestamp >= ? ORDER BY seq",
       ).all(since) as typeof rows;
       delivered = new Map((inb.prepare("SELECT message_out_id, delivered_at FROM delivered WHERE status = 'delivered'").all() as Array<{ message_out_id: string; delivered_at: string }>)
         .map((r) => [r.message_out_id, r.delivered_at]));
@@ -144,7 +147,7 @@ export class SessionReader {
         if (!was || at < was) first.set(r.in_reply_to, at);
       }
     } finally { out.close(); }
-    return rows.map((r) => ({ session: path, id: r.id, channel: r.channel_type, kind: r.kind, at: r.timestamp, repliedAt: first.get(r.id) ?? null }));
+    return rows.map((r) => ({ session: path, id: r.id, seq: r.seq, channel: r.channel_type, kind: r.kind, at: r.timestamp, repliedAt: first.get(r.id) ?? null }));
   }
 
   /** The Claude SDK session behind this NanoClaw session (`session_state`, key `continuation:claude`), or null. */

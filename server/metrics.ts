@@ -62,12 +62,13 @@ export class Metrics {
   }
 
   /** Writes the weekly note for the seven days ending at `to`. Returns the file written. */
-  writeWeeklyNote(dir: string, to = Date.now(), identity?: string | null): string {
+  /** `extra` adds sections after the core table (0.4.0 P1: NanoClaw, every channel). */
+  writeWeeklyNote(dir: string, to = Date.now(), identity?: string | null, extra?: (from: number, to: number) => string[]): string {
     const from = to - 7 * 24 * 3600 * 1000;
     const rows = this.summary(from, to, identity);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `Tidal metrics — week to ${new Date(to).toISOString().slice(0, 10)}.md`);
-    writeFileSync(file, renderNote(rows, from, to));
+    writeFileSync(file, renderNote(rows, from, to, extra?.(from, to)));
     return file;
   }
 }
@@ -143,7 +144,7 @@ export function summarise(events: Required<MetricEvent>[]): ChannelSummary[] {
 const dash = "—";
 const secs = (ms: number | null) => (ms === null ? dash : `${(ms / 1000).toFixed(1)} s`);
 
-export function renderNote(rows: ChannelSummary[], from: number, to: number): string {
+export function renderNote(rows: ChannelSummary[], from: number, to: number, extra?: string[]): string {
   const day = (t: number) => new Date(t).toISOString().slice(0, 10);
   const lines = [
     "---",
@@ -154,13 +155,14 @@ export function renderNote(rows: ChannelSummary[], from: number, to: number): st
     "",
     `# Tidal metrics, ${day(from)} to ${day(to)}`,
     "",
-    "Core set (D55), Mainiak's identity only (0.3.1). Sent: from this page · from other clients · total. Relay: calls NanoClaw made through the relay, median time. Tokens stay empty until per-channel attribution is wired (Phase 0 check).",
+    "Core set (D55), Mainiak's identity only (0.3.1). Sent: from this page · from other clients · total. Relay: calls NanoClaw made through the relay, median time. Tokens per channel: see the NanoClaw section below, when configured.",
     "",
     "| Channel | Exchanges | Sent (page · other · total) | Tokens / exchange | Reliability | Reply latency (median · p90) | Relay (calls · median) | Daemon drops | Usage (last reading) |",
     "|---|---|---|---|---|---|---|---|---|",
     ...rows.map((r) => `| ${r.channel} | ${r.exchanges} | ${r.sentPage} · ${r.sentOther} · ${r.sent} | ${r.tokensPerExchange ?? dash} | ${r.reliability === null ? dash : `${(r.reliability * 100).toFixed(1)}% (${r.delivered}/${r.delivered + r.failed})`} | ${secs(r.medianReplyMs)} · ${secs(r.p90ReplyMs)} | ${r.relayCalls} · ${secs(r.medianRelayMs)} | ${r.daemonDowns} | ${r.lastUsage ?? dash} |`),
   ];
   if (!rows.length) lines.push("| (no events) | | | | | | | | |");
+  if (extra?.length) lines.push("", ...extra);
   lines.push("", "_Written by the Tidal server._", "");
   return lines.join("\n");
 }

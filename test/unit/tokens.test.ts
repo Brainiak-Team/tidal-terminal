@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { findTranscript, readTranscript, tokensBySeq } from "../../server/tokens.ts";
+import { findTranscripts, readTranscripts, tokensBySeq } from "../../server/tokens.ts";
 import { tempHome } from "./helpers.ts";
 
 const user = (text: string) => JSON.stringify({ type: "user", message: { content: text } });
@@ -27,17 +27,21 @@ describe("Token reader (0.4.0 P1 D7, D10)", () => {
     expect(t.size).toBe(2);
   });
 
-  it("T11: finds the transcript by session id; reads it without changing it; keeps no text", () => {
+  it("D16: finds the transcript and its rotated copies by session id; reads without changing; keeps no text", () => {
     const t = tempHome();
     try {
       const dir = join(t.home, "projects", "-workspace-agent");
       mkdirSync(dir, { recursive: true });
       const f = join(dir, "abc.jsonl");
       writeFileSync(f, [user('<message id="1">secret words</message>'), turn("a", { output_tokens: 4 })].join("\n"));
+      const rot = join(dir, "abc.jsonl.rotated-1");
+      writeFileSync(rot, [user('<message id="1">x</message>'), turn("z", { output_tokens: 6 })].join("\n"));
       const before = readFileSync(f, "utf8");
-      expect(findTranscript(t.home, "abc")).toBe(f);
-      expect(findTranscript(t.home, "nope")).toBeNull();
-      expect(JSON.stringify([...readTranscript(f)])).not.toContain("secret");
+      expect(findTranscripts(t.home, "abc")).toEqual([rot, f]);
+      expect(findTranscripts(t.home, "nope")).toEqual([]);
+      const got = readTranscripts([rot, f]);
+      expect(got.get(1)).toEqual({ total: 10, cacheRead: 0 });
+      expect(JSON.stringify([...got])).not.toContain("secret");
       expect(readFileSync(f, "utf8")).toBe(before);
       const src = readFileSync(resolve(import.meta.dirname, "../../server/tokens.ts"), "utf8");
       expect(src).not.toMatch(/writeFile|appendFile|password|secret/i);

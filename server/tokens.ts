@@ -46,25 +46,39 @@ export function tokensBySeq(jsonl: string): Map<number, Tokens> {
   return out;
 }
 
-/** The transcript `<id>.jsonl` under `root` (up to `depth` levels), or null. */
-export function findTranscript(root: string, id: string, depth = 4): string | null {
+/**
+ * The transcript files of one Claude session under `root` (up to `depth` levels): `<id>.jsonl` and its rotated
+ * copies `<id>.jsonl.rotated-*` (D16), oldest first. Empty when none is found.
+ */
+export function findTranscripts(root: string, id: string, depth = 6): string[] {
   const name = `${id}.jsonl`;
-  const walk = (dir: string, left: number): string | null => {
+  const walk = (dir: string, left: number): string[] => {
     let names: string[];
-    try { names = readdirSync(dir); } catch { return null; }
-    if (names.includes(name)) return join(dir, name);
-    if (!left) return null;
+    try { names = readdirSync(dir); } catch { return []; }
+    const hits = names.filter((n) => n === name || n.startsWith(`${name}.rotated`)).sort((a, b) => (a === name ? 1 : b === name ? -1 : a.localeCompare(b)));
+    if (hits.length) return hits.map((n) => join(dir, n));
+    if (!left) return [];
     for (const n of names) {
       const p = join(dir, n);
       try { if (!statSync(p).isDirectory()) continue; } catch { continue; }
-      const hit = walk(p, left - 1);
-      if (hit) return hit;
+      const found = walk(p, left - 1);
+      if (found.length) return found;
     }
-    return null;
+    return [];
   };
   return walk(root, depth);
 }
 
-export function readTranscript(file: string): Map<number, Tokens> {
-  return tokensBySeq(readFileSync(file, "utf8"));
+/** Tokens per seq over several transcript files; a seq seen in more than one file sums. */
+export function readTranscripts(files: string[]): Map<number, Tokens> {
+  const out = new Map<number, Tokens>();
+  for (const f of files) {
+    let text: string;
+    try { text = readFileSync(f, "utf8"); } catch { continue; }
+    for (const [seq, t] of tokensBySeq(text)) {
+      const was = out.get(seq);
+      out.set(seq, was ? { total: was.total + t.total, cacheRead: was.cacheRead + t.cacheRead } : t);
+    }
+  }
+  return out;
 }

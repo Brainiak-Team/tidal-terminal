@@ -4,6 +4,7 @@ import { loadConfig } from "./config.ts";
 import { Bridge, IdentityBridge } from "./ghostly/bridge.ts";
 import { ManagedDaemon } from "./ghostly/daemon.ts";
 import { Metrics } from "./metrics.ts";
+import { nanoSection } from "./nanometrics.ts";
 import { RelayServer } from "./relay.ts";
 import { SessionStatus } from "./nanoclaw.ts";
 import { RelayStatus } from "./standing.ts";
@@ -42,7 +43,10 @@ const WEEK = 7 * 24 * 3600 * 1000;
 const weekly = setInterval(() => {
   const last = settings.get<number>("metrics.lastNote") ?? 0;
   if (Date.now() - last < WEEK) return;
-  const file = metrics.writeWeeklyNote(config.metrics.noteDir, Date.now(), config.standing.identity);
+  const extra = config.sessions.dir
+    ? nanoSection(config.standing.agents, config.sessions.dir, config.sessions.transcripts, (err) => console.warn("nanoclaw metrics:", err instanceof Error ? err.message : err))
+    : undefined;
+  const file = metrics.writeWeeklyNote(config.metrics.noteDir, Date.now(), config.standing.identity, extra);
   settings.set("metrics.lastNote", Date.now());
   app.log.info({ file }, "weekly metrics note written");
 }, 3600 * 1000);
