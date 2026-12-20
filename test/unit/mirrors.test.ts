@@ -114,7 +114,8 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
       s.mirrors.reject(2);
       s.mirrors.turnEnd("regalis");
       expect(readFileSync(s.m("regalis", "TT", "plan.md"), "utf8")).toBe("theirs\n");
-      expect(s.notes.at(-1)).toMatch(/^Rejected: .*TT\/plan.md/);
+      expect(s.notes.find((n) => n.startsWith("Rejected"))).toMatch(/^Rejected: .*TT\/plan.md/);
+      expect(s.notes.at(-1)).toMatch(/^Held: TT\/plan.md/);
     } finally { s.done(); }
   });
 
