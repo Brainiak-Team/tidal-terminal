@@ -162,7 +162,7 @@ export function App() {
   const foot = <>{settingsButton}{approvalsButton}<span className="mono muted">{live ? "live" : "reconnecting"}</span></>;
   const sideProps = {
     agents, current: projectChat ? current : agent?.id ?? null, onSelect: select, projects: projects?.projects ?? [], allAgents: projects?.agents ?? [],
-    data: sidebar, onData: setSidebar, onProjects: (p: HeaderProject[]) => setProjects((x) => (x ? { ...x, projects: p } : x)), onError: setError, foot,
+    data: sidebar, onData: setSidebar, onProjects: (p: HeaderProject[]) => setProjects((x) => (x ? { ...x, projects: p } : x)), onError: setError, foot, approvals,
   };
 
   return (

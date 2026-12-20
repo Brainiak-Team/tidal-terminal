@@ -243,6 +243,10 @@ describe("project header (0.4.0 P2 T11)", () => {
     await page.goto(base, { waitUntil: "networkidle0" });
     await page.waitForSelector('[data-testid="approvals-badge"]');
     expect(await page.$eval('[data-testid="approvals-badge"]', (e) => e.textContent)).toBe("3");
+    // Answer B: the project header carries its own count, warn while a conflict is open.
+    await page.click('[data-testid="gear-Tidal Terminal"]');
+    await page.waitForSelector('[data-testid="ph-approvals"]');
+    expect(await page.$eval('[data-testid="ph-approvals"]', (e) => [e.textContent, e.classList.contains("warn")])).toEqual(["3", true]);
     await page.$eval('[data-testid="approvals-open"]', (e) => (e as HTMLElement).click());
     await page.waitForSelector('[data-testid="ap-agent-crispatus"]');
     const order = await page.$$eval('[data-testid^="ap-item-"] .ap-meta', (els) => els.map((e) => e.textContent ?? ""));

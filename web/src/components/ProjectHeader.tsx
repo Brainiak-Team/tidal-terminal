@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, type HeaderProject, type SwitchState } from "../lib/api.ts";
+import { api, type HeaderProject, type SwitchState, type ApprovalItem } from "../lib/api.ts";
 
 const LABEL: Record<SwitchState, string> = { direct: "Direct", approval: "Approval", readonly: "Read-only", off: "Off" };
 const ORDER: SwitchState[] = ["direct", "approval", "readonly", "off"];
@@ -13,7 +13,7 @@ type Confirm =
  * Off and removal confirm first, naming the chats that freeze (D11, D14). In an update, inherited agents show
  * "from parent" or "set here" with "Revert to parent permission"; Off is not offered for them (D10).
  */
-export function ProjectHeader({ project, parentName, agents, onProjects }: { project: HeaderProject; parentName: string | null; agents: string[]; onProjects: (p: HeaderProject[]) => void }) {
+export function ProjectHeader({ project, parentName, agents, onProjects, approvals = [] }: { project: HeaderProject; parentName: string | null; agents: string[]; onProjects: (p: HeaderProject[]) => void; approvals?: ApprovalItem[] }) {
   const [adding, setAdding] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -23,6 +23,7 @@ export function ProjectHeader({ project, parentName, agents, onProjects }: { pro
   };
   const inHeader = new Set(project.switches.map((s) => s.agent));
   const name = project.name;
+  const mine = approvals.filter((i) => i.project === name);
 
   const add = async (agent: string) => {
     setAdding(false);
@@ -41,6 +42,7 @@ export function ProjectHeader({ project, parentName, agents, onProjects }: { pro
     <div className="project-header" data-testid={`project-header-${name}`}>
       <div className="ph-title">
         <span>{parentName ? <>{parentName} <span className="muted">›</span> {name}</> : name}</span>
+        {mine.length > 0 && <span className={`badge${mine.some((i) => i.kind === "conflict") ? " warn" : ""}`} title="Waiting for approval" data-testid="ph-approvals">{mine.length}</span>}
         <button className="ib add" aria-label={`Add an agent to ${name}`} onClick={() => setAdding((a) => !a)} data-testid="ph-add">+</button>
       </div>
       {adding && (
