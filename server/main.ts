@@ -4,7 +4,10 @@ import { loadConfig } from "./config.ts";
 import { Bridge, IdentityBridge } from "./ghostly/bridge.ts";
 import { ManagedDaemon } from "./ghostly/daemon.ts";
 import { Metrics } from "./metrics.ts";
+import { migrateP1 } from "./migrate.ts";
 import { nanoSection } from "./nanometrics.ts";
+import { ProjectStore } from "./projects.ts";
+import { ObsidianWatcher } from "./watcher.ts";
 import { RelayServer } from "./relay.ts";
 import { SessionStatus } from "./nanoclaw.ts";
 import { RelayStatus } from "./standing.ts";
@@ -36,6 +39,17 @@ if (config.sessions.dir) {
   status = relayStatus;
 }
 
+// 0.4.0 P1: the projects folder, its Obsidian watcher (D6) and the Tidal Terminal pointer record (D2, D17).
+let watcher: ObsidianWatcher | null = null;
+if (config.projects.dir) {
+  const store = new ProjectStore(config.projects.dir);
+  store.init();
+  const migrated = migrateP1(store, settings);
+  if (migrated === "created") console.info("projects: Tidal Terminal pointer record created");
+  watcher = new ObsidianWatcher(store);
+  watcher.start();
+}
+
 const app = await buildApp({ config, db, bridge, metrics, status, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
 
 // Weekly note (D55): checked hourly, written once a week.
@@ -60,6 +74,7 @@ const shutdown = async (signal: string) => {
   clearInterval(weekly);
   await relay?.close();
   if (status instanceof SessionStatus) status.stop();
+  watcher?.stop();
   await app.close();
   await bridge.stop();
   db.close();
