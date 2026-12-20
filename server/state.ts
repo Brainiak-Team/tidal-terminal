@@ -25,9 +25,22 @@ const migrations: string[] = [
   `ALTER TABLE metric_events ADD COLUMN ms INTEGER;`,
   // 0.3.1 (Q2): where an "out" was sent from, "page" or "other".
   `ALTER TABLE metric_events ADD COLUMN source TEXT;`,
+  // 0.4.0 P2 D9: switch states live here only. A row is an agent's own state in a project; an inherited agent in an
+  // update has no row while it follows the parent (D10). `tightened` marks a tightening flip not yet handled by sync (D6).
+  `CREATE TABLE switches (
+     project TEXT NOT NULL,
+     agent TEXT NOT NULL,
+     state TEXT NOT NULL CHECK (state IN ('direct', 'approval', 'readonly', 'off')),
+     updated_at INTEGER NOT NULL,
+     PRIMARY KEY (project, agent)
+   );
+   CREATE TABLE switch_marks (agent TEXT NOT NULL, project TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (agent, project));`,
 ];
 
 export type Db = Database.Database;
+
+/** The schema version a fresh or migrated database ends at. */
+export const SCHEMA_VERSION = migrations.length;
 
 export function openDb(file: string): Db {
   if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });

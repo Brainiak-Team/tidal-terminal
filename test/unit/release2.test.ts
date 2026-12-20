@@ -7,7 +7,7 @@ import { Bridge, IdentityBridge } from "../../server/ghostly/bridge.ts";
 import { DaemonConnection } from "../../server/ghostly/client.ts";
 import { ManagedDaemon } from "../../server/ghostly/daemon.ts";
 import { Metrics, renderNote, summarise } from "../../server/metrics.ts";
-import { openDb, Settings } from "../../server/state.ts";
+import { openDb, SCHEMA_VERSION, Settings } from "../../server/state.ts";
 import { FAKE_BIN, tempHome, until } from "./helpers.ts";
 
 /** Release 2 (Send Feedback), server side: T1–T5. */
@@ -114,7 +114,7 @@ describe("T5 migration", () => {
       old.close();
 
       const db = openDb(file);
-      expect(db.pragma("user_version", { simple: true })).toBe(5);
+      expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
       const metrics = new Metrics(db);
       metrics.log({ channel: "tidal", identity: "a", kind: "in", exchange: "c1", at: 3000, ms: 5 });
       const rows = metrics.events(0, 10_000);
