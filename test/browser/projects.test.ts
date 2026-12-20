@@ -186,6 +186,18 @@ describe("project header (0.4.0 P2 T11)", () => {
     await until(() => chats.list().length === 0, 3000, "deleted");
     expect(wired).toContain("remove p1");
     await page.screenshot({ path: `${OUT}/p3-sidebar.png`, fullPage: true });
+    // Touch reorder (Android hand test): Move up / Move down in the row menu, no long-press browser menu.
+    const second = pstore.create("Second", { body: "x" });
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector('[data-testid="project-Second"]');
+    expect(await page.$eval('[data-testid="project-Tidal Terminal"]', (e) => e.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })))).toBe(false);
+    expect(chats.order()).toEqual(["Second", "Tidal Terminal"]);
+    await menu(row, "Move up");
+    await until(() => chats.order()[0] === "Tidal Terminal", 3000, "moved up");
+    await page.waitForFunction(() => document.querySelector('.proj')?.getAttribute("data-testid") === "project-Tidal Terminal");
+    await menu(row, "Move down");
+    await until(() => chats.order()[0] === "Second", 3000, "moved down");
+    pstore.remove(second.path, "test cleanup");
     await page.close();
   }, 60_000);
 

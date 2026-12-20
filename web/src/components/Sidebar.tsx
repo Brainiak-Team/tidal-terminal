@@ -56,6 +56,15 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
     setDragging(null);
     void run(() => api.setSidebarOrder(next));
   };
+  // Touch has no reliable HTML5 drag (Android long-press opens the browser menu): Move up / Move down in the ⋯ menu.
+  const move = (p: string, by: -1 | 1) => {
+    const i = order.indexOf(p);
+    const j = i + by;
+    if (i < 0 || j < 0 || j >= order.length) return;
+    const next = [...order];
+    [next[i], next[j]] = [next[j], next[i]];
+    void run(() => api.setSidebarOrder(next));
+  };
 
   const chatRow = (c: SidebarChat) => (
     <div key={c.id} className={`c pc${current === `pc:${c.id}` ? " on" : ""}${c.frozen ? " frozen" : ""}`} data-testid={`chat-${c.name}`}>
@@ -73,7 +82,8 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
     const r = rollup(p);
     const open = !folded[p];
     return (
-      <div key={p} className={`proj${update ? " upd" : ""}`} draggable={!update && !isArchived} onDragStart={() => setDragging(p)}
+      <div key={p} className={`proj${update ? " upd" : ""}`} draggable={!update && !isArchived} onDragStart={(e) => { e.dataTransfer?.setData("text/plain", p); setDragging(p); }} onDragEnd={() => setDragging(null)}
+        onContextMenu={(e) => e.preventDefault()}
         onDragOver={(e) => { if (!update && dragging) e.preventDefault(); }} onDrop={() => drop(p)} data-testid={`project-${p}`}>
         <div className="c prow">
           <button className="nm" onClick={() => fold(p)} aria-expanded={open}>
@@ -84,7 +94,10 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
           <Menu items={isArchived
             ? [["Unarchive", () => void run(() => api.projectAction(p, "unarchive"))], ["Delete…", () => void askDelete(p)]]
             : [["New chat…", () => setDialog({ kind: "new-chat", project: p })], ["Rename…", () => setDialog({ kind: "rename-project", project: p })],
-               ...(update ? [] : [["Archive", () => void run(() => api.projectAction(p, "archive"))] as [string, () => void]]), ["Delete…", () => void askDelete(p)]]} />
+               ...(update ? [] : [
+                 ...(order.indexOf(p) > 0 ? [["Move up", () => move(p, -1)] as [string, () => void]] : []),
+                 ...(order.indexOf(p) >= 0 && order.indexOf(p) < order.length - 1 ? [["Move down", () => move(p, 1)] as [string, () => void]] : []),
+                 ["Archive", () => void run(() => api.projectAction(p, "archive"))] as [string, () => void]]), ["Delete…", () => void askDelete(p)]]} />
         </div>
         {open && <div className="kids">
           {chatsOf(p).map(chatRow)}
