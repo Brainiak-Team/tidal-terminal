@@ -8,6 +8,9 @@ import { migrateP1 } from "./migrate.ts";
 import { nanoSection } from "./nanometrics.ts";
 import { ProjectStore } from "./projects.ts";
 import { ObsidianWatcher } from "./watcher.ts";
+import { Mirrors } from "./mirrors.ts";
+import { SwitchStore } from "./switches.ts";
+import { SyncDriver } from "./sync.ts";
 import { RelayServer } from "./relay.ts";
 import { SessionStatus } from "./nanoclaw.ts";
 import { RelayStatus } from "./standing.ts";
@@ -41,6 +44,9 @@ if (config.sessions.dir) {
 
 // 0.4.0 P1: the projects folder, its Obsidian watcher (D6) and the Tidal Terminal pointer record (D2, D17).
 let watcher: ObsidianWatcher | null = null;
+let sync: SyncDriver | null = null;
+let switches: SwitchStore | null = null;
+let mirrors: Mirrors | null = null;
 if (config.projects.dir) {
   const store = new ProjectStore(config.projects.dir);
   store.init();
@@ -48,6 +54,16 @@ if (config.projects.dir) {
   if (migrated === "created") console.info("projects: Tidal Terminal pointer record created");
   watcher = new ObsidianWatcher(store);
   watcher.start();
+  // 0.4.0 P2: header switches (D9) and agent mirrors (D1–D8), driven by turn ends and outside commits (D3, D15).
+  switches = new SwitchStore(db, () => store.list());
+  if (config.mirrors.dir) {
+    const w = watcher;
+    mirrors = new Mirrors(config.mirrors.dir, db, store, switches);
+    sync = new SyncDriver(mirrors, switches, status, () => config.standing.agents.map((a) => a.id), { hold: (fn) => w.hold(fn) });
+    sync.onError = (err) => console.warn("mirrors:", err instanceof Error ? err.message : err);
+    watcher.onCommit = () => void sync!.outsideCommit();
+    sync.start();
+  }
 }
 
 const app = await buildApp({ config, db, bridge, metrics, status, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
@@ -74,6 +90,7 @@ const shutdown = async (signal: string) => {
   clearInterval(weekly);
   await relay?.close();
   if (status instanceof SessionStatus) status.stop();
+  sync?.stop();
   watcher?.stop();
   await app.close();
   await bridge.stop();

@@ -54,6 +54,8 @@ export interface Config {
   };
   /** 0.4.0 P1: `Tidal Projects/`, its own git repo in the vault (PRD D39). Unset = projects off. */
   projects: { dir: string | null };
+  /** 0.4.0 P2 D1–D2: where agents' project mirrors live (one folder per agent, mounted at `/workspace/projects`). Unset = mirrors off. */
+  mirrors: { dir: string | null };
   /** 0.4.0 P1 D8: NanoClaw's sessions folder, read-only. Unset = relay inference only. */
   sessions: {
     dir: string | null;
@@ -73,6 +75,7 @@ export const defaults: Omit<Config, "allowedLogin"> = {
   metrics: { noteDir: "data/notes" },
   relay: { socket: "" },
   projects: { dir: null },
+  mirrors: { dir: null },
   sessions: { dir: null, transcripts: null },
 };
 
@@ -95,9 +98,11 @@ export function resolveConfig(raw: Partial<Config>, base: string): Config {
     metrics: { ...defaults.metrics, ...raw.metrics },
     relay: { ...defaults.relay, ...raw.relay },
     projects: { ...defaults.projects, ...raw.projects },
+    mirrors: { ...defaults.mirrors, ...raw.mirrors },
     sessions: { ...defaults.sessions, ...raw.sessions },
   };
   if (config.projects.dir) config.projects.dir = resolve(base, config.projects.dir);
+  if (config.mirrors.dir) config.mirrors.dir = resolve(base, config.mirrors.dir);
   if (config.sessions.dir) config.sessions.dir = resolve(base, config.sessions.dir);
   if (config.sessions.transcripts) config.sessions.transcripts = resolve(base, config.sessions.transcripts);
   config.dataDir = resolve(base, config.dataDir);
