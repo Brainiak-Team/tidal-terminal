@@ -229,6 +229,22 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
     } finally { s.done(); }
   });
 
+  it("a Direct conflict on an uncommitted outside edit opens on the conflict screen straight away (0.4.0 host fix)", () => {
+    const s = setup();
+    try {
+      s.switches.add("TT", "alleniak");
+      s.switches.set("TT", "alleniak", "direct");
+      s.mirrors.outside("alleniak");
+      writeFileSync(s.m("alleniak", "TT", "plan.md"), "mine\n");
+      // Obsidian saved the file but its batch commit has not run yet.
+      writeFileSync(join(s.store.root, "TT/plan.md"), "theirs\n");
+      s.mirrors.turnEnd("alleniak");
+      const c = s.mirrors.items("alleniak")[0];
+      expect(c).toMatchObject({ kind: "conflict" });
+      expect(s.mirrors.merge(c.id, "TT/plan.md")).toMatchObject({ mine: "mine\n", theirs: "theirs\n" });
+    } finally { s.done(); }
+  });
+
   it("D8: _access.md lists held projects read-only; notes land in .tidal/notes.jsonl and never sync in", () => {
     const s = setup();
     try {

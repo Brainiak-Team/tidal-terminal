@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import type { Bridge } from "./ghostly/bridge.ts";
 import { type ProjectStore } from "./projects.ts";
 import type { Db } from "./state.ts";
-import type { SwitchState, SwitchStore } from "./switches.ts";
+import { SwitchError, type SwitchState, type SwitchStore } from "./switches.ts";
 import type { GuestControl } from "./guests.ts";
 
 /**
@@ -88,8 +88,14 @@ export class ChatStore extends EventEmitter {
 
   /** P2 D11: a chat is frozen while its owner is Off or out of the project. Readable, no new messages. */
   frozen(chat: ProjectChat): boolean {
-    const state = this.switches.state(chat.project, chat.owner);
-    return state === null || state === "off";
+    // A project whose folder vanished outside the app must not break the sidebar: its chats read as frozen.
+    try {
+      const state = this.switches.state(chat.project, chat.owner);
+      return state === null || state === "off";
+    } catch (err) {
+      if (err instanceof SwitchError) return true;
+      throw err;
+    }
   }
 
   /** 5.2: only agents switched on for the project may own a chat (PRD D28, D29). */

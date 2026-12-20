@@ -326,7 +326,8 @@ export class Mirrors {
       if (repoNow !== base || repoHead !== base) {
         const owner = ownerOf(path, projects)!.name;
         const list = conflicts.get(owner) ?? [];
-        list.push({ path, base, proposed: this.mirrorBlob(agent, path), theirs: repoNow });
+        // The working version must exist as a git object, or merge() cannot show it until the next Obsidian commit.
+        list.push({ path, base, proposed: this.mirrorBlob(agent, path), theirs: repoNow && this.keepWorking(path) });
         conflicts.set(owner, list);
         continue;
       }

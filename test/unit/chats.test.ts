@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ChatError, ChatStore, kickoffText, type ChatControl } from "../../server/chats.ts";
 import { ProjectStore } from "../../server/projects.ts";
@@ -92,6 +92,16 @@ describe("project chats (0.4.0 P3 B1–B2)", () => {
       await s.chats.remove(c.id, "Roadmap");
       expect(s.calls.slice(-2)).toEqual(["unwire regalis a1", "remove w1 a1"]);
       expect(s.chats.list()).toEqual([]);
+    } finally { s.done(); }
+  });
+
+  it("a chat whose project folder vanished outside the app reads as frozen instead of throwing (0.4.0 host fix)", async () => {
+    const s = setup();
+    try {
+      s.switches.add("Other", "regalis");
+      const c = await s.chats.create("Other", "regalis", "Orphan");
+      rmSync(join(s.projects.root, "Other"), { recursive: true, force: true });
+      expect(s.chats.frozen(s.chats.get(c.id))).toBe(true);
     } finally { s.done(); }
   });
 
