@@ -194,6 +194,33 @@ export class ProjectStore {
     return out.split("\0").filter(Boolean).map((l) => l.slice(3));
   }
 
+  /** Commits only these paths (changes and deletions). Returns whether a commit was made. */
+  commitPaths(paths: string[], message: string, author: Author): boolean {
+    this.git(["add", "-A", "--", ...paths]);
+    return this.commitStaged(message, author);
+  }
+
+  /** Every file in HEAD with its blob id (empty before the first commit). */
+  headBlobs(): Map<string, string> {
+    const out = new Map<string, string>();
+    if (!this.head()) return out;
+    for (const entry of this.git(["ls-tree", "-r", "-z", "HEAD"]).split("\0")) {
+      const m = /^\d+ blob ([0-9a-f]+)\t(.*)$/s.exec(entry);
+      if (m) out.set(m[2], m[1]);
+    }
+    return out;
+  }
+
+  /** A blob's bytes. */
+  blob(id: string): Buffer {
+    return execFileSync("git", ["-C", this.root, "cat-file", "blob", id], { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 });
+  }
+
+  /** Runs git with input on stdin. */
+  gitInput(args: string[], input: string | Buffer): string {
+    return execFileSync("git", ["-C", this.root, "-c", "core.quotepath=off", ...args], { input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+  }
+
   head(): string | null {
     try { return this.git(["rev-parse", "HEAD"]).trim(); } catch { return null; }
   }

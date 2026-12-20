@@ -35,6 +35,19 @@ const migrations: string[] = [
      PRIMARY KEY (project, agent)
    );
    CREATE TABLE switch_marks (agent TEXT NOT NULL, project TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (agent, project));`,
+  // 0.4.0 P2 D2: what the server last wrote to each mirror (git blob ids; hash null = not in the repo). `pending` holds
+  // the agent version waiting in the queue ("" = a pending delete). Queue items are routed here for P5 (D7, D6).
+  `CREATE TABLE mirror_files (agent TEXT NOT NULL, path TEXT NOT NULL, hash TEXT, pending TEXT, PRIMARY KEY (agent, path));
+   CREATE TABLE queue_items (
+     id INTEGER PRIMARY KEY,
+     agent TEXT NOT NULL,
+     project TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     reason TEXT NOT NULL,
+     files TEXT NOT NULL,
+     status TEXT NOT NULL,
+     at INTEGER NOT NULL
+   );`,
 ];
 
 export type Db = Database.Database;
