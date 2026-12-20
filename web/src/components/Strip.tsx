@@ -1,6 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { AgentView } from "../lib/api.ts";
-import { LIGHT_LABEL } from "../lib/glyphs.ts";
+import { statusLabel } from "../lib/glyphs.ts";
 import { moveItem } from "../lib/gesture.ts";
 import { Glyph } from "./Glyph.tsx";
 
@@ -66,14 +66,14 @@ export function Strip({ agents, current, onSelect, onReorder, variant = "strip" 
           <button
             ref={(el) => { items.current[i] = el; }}
             className={`ag${a.id === current ? " on" : ""}${drag?.active && drag.from === i ? " drag" : ""}`}
-            title={`${a.id}: ${LIGHT_LABEL[a.light]}`}
+            title={`${a.id}: ${statusLabel(a)}`}
             aria-current={a.id === current ? "page" : undefined}
             data-agent={a.id}
             onPointerDown={(e) => down(e, i)} onPointerMove={move} onPointerUp={up} onPointerCancel={() => setDrag(null)}
             onKeyDown={(e) => key(e, i)}
             onClick={() => { if (dragged.current) { dragged.current = false; return; } onSelect(a.id); }}
           >
-            <Glyph code={a.glyph} light={a.light} />
+            <Glyph code={a.glyph} light={a.light} state={a.state} unread={a.unread} />
             <small>{a.id}</small>
           </button>
         </div>

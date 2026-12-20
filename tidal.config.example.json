@@ -20,11 +20,19 @@
       {
         "id": "alleniak",
         "glyph": "al",
-        "chat": "<chat id>"
+        "chat": "<chat id>",
+        "group": "<NanoClaw agent group id>"
       }
     ]
   },
   "metrics": {
     "noteDir": "data/notes"
+  },
+  "projects": {
+    "dir": "<vault>/Tidal Projects"
+  },
+  "sessions": {
+    "dir": "<NanoClaw data>/v2-sessions",
+    "transcripts": "<NanoClaw data>/<.claude mounts root>"
   }
 }

@@ -231,3 +231,56 @@ button:disabled:hover{background:var(--raise)}
 .tog{appearance:none;-webkit-appearance:none;width:40px;height:24px;border-radius:999px;background:var(--raise);position:relative;flex:none;margin:0;cursor:pointer}
 .tog::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:var(--muted);transition:left .15s}
 .tog:checked{background:var(--signal)}.tog:checked::after{left:19px;background:var(--ground)}
+
+/* ---- 0.4.0 P2 B6: project header switches (mockups 1–3) ---- */
+.projects-panel{width:min(94vw,760px);max-height:86vh;overflow:auto}
+.project-header{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px;position:relative}
+.ph-title{display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.ph-pick{display:flex;flex-wrap:wrap;gap:6px}
+.ph-switches{display:flex;flex-wrap:wrap;gap:8px}
+.ph-switch{border:1px solid var(--line);border-radius:var(--rr);padding:8px;display:flex;flex-direction:column;gap:6px;min-width:150px}
+.ph-agent{font-family:var(--mono,monospace)}
+.ph-setup{color:var(--ink-2);font-size:13px;max-width:200px}
+.ph-error{color:var(--danger,#c44);font-size:13px}
+.ph-confirm{border:1px solid var(--line);border-radius:var(--rr);padding:12px;display:flex;flex-direction:column;gap:8px;background:var(--ground)}
+.ph-confirm p{margin:0;font-size:13px}
+.ph-actions{display:flex;gap:8px;justify-content:flex-end}
+
+/* 0.4.0 P3 sidebar: project rows, chats, menus, dialogs */
+.side .top.sub{display:flex;justify-content:space-between;align-items:center;padding:14px 4px 4px 8px}
+.tree .proj .c{padding-right:4px}
+.tree .c .nm{background:none;color:inherit;font:inherit;text-align:left;flex:1;padding:0}
+.tree .c .nm small{font:10px var(--mono);color:var(--muted);margin-left:auto}
+.tree .pc-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tree .kids{padding-left:14px;display:flex;flex-direction:column;gap:2px}
+.tree .caret{width:12px;color:var(--muted)}
+.tree .dot{width:7px;height:7px;border-radius:50%;background:var(--signal);flex:none}
+.tree .wait{font-style:normal;color:var(--muted);font-size:11px}
+.tree .frozen{opacity:.6}
+.tree .gear,.tree .menu>.ib{width:24px;height:24px;background:none;color:var(--muted);font-size:13px}
+.tree .menu{position:relative}
+.tree .menu-list{position:absolute;right:0;top:26px;z-index:20;display:flex;flex-direction:column;background:var(--frame);border:1px solid var(--line);border-radius:10px;padding:4px;box-shadow:var(--soft);min-width:130px}
+.tree .menu-list button{background:none;text-align:left;padding:6px 10px;border-radius:6px;color:var(--ink)}
+.tree .menu-list button:hover{background:var(--raise)}
+.tree details.arch summary{font-size:11.5px;padding:4px 8px;cursor:pointer}
+.projects-panel label{display:flex;flex-direction:column;gap:4px;margin:10px 0;font-size:12.5px}
+.projects-panel input,.projects-panel select{padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--raise);color:var(--ink)}
+.frozen-note{padding:14px 20px;font-size:12.5px;text-align:center}
+.drawer .side{background:none;box-shadow:none}
+
+/* 0.4.0 P4 guests: notes under messages, tag suggestions */
+.guest-notes{display:flex;flex-direction:column;gap:4px;margin:2px 0 8px 44px;font-size:12px}
+.guest{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.guest button{padding:3px 10px;border-radius:8px;font-size:11.5px;background:var(--raise);color:var(--ink)}
+.guest button.primary{background:var(--signal);color:var(--frame)}
+.tag-suggest{display:flex;gap:6px;padding:0 0 6px;flex-wrap:wrap}
+.tag-suggest button{padding:3px 10px;border-radius:12px;background:var(--raise);color:var(--ink);font:12px var(--mono)}
+
+/* 0.4.0 P5 approvals */
+.approvals{position:fixed;z-index:56;left:50%;top:50%;transform:translate(-50%,-50%);width:min(96vw,760px);max-height:88vh;overflow:auto;background:var(--frame);border-radius:var(--rr);box-shadow:var(--soft);padding:16px;display:flex;flex-direction:column;gap:12px;border:1px solid var(--line)}
+.ap-top,.ap-head,.ap-actions{display:flex;align-items:center;gap:8px}.ap-top .label{flex:1}.ap-head .link{margin-left:auto}
+.ap-item{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:6px}.ap-item.conflict{border-color:#c77}
+.ap-item ul{list-style:none;padding:4px 0;margin:0;font-family:var(--mono,monospace);font-size:12px}.ap-meta{font-size:12px;color:var(--ink-2)}
+.ap-actions input{flex:1}.badge{display:inline-block;margin-left:4px;min-width:16px;padding:0 4px;border-radius:8px;background:var(--line);font-size:11px;text-align:center}.badge.warn{background:#c77;color:#fff}
+.cv-cols{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.cv-col pre{margin:0;max-height:220px;overflow:auto;font-size:12px;white-space:pre-wrap;border:1px solid var(--line);border-radius:6px;padding:6px}
+.conflict-view textarea{width:100%;font-family:var(--mono,monospace);font-size:12px}

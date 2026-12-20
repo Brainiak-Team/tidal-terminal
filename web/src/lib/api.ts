@@ -1,8 +1,19 @@
 import type { StreamMessage } from "../../../server/app.ts";
 import type { IdentityStatus, Message, MessageFile, Reaction } from "../../../server/ghostly/bridge.ts";
 import type { AgentView } from "../../../server/standing.ts";
+import type { HeaderProject } from "../../../server/switch-api.ts";
+import type { SwitchState } from "../../../server/switches.ts";
+import type { ProjectChat } from "../../../server/chats.ts";
+import type { GuestCall } from "../../../server/guests.ts";
 
-export type { AgentView, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
+/** 0.4.0 P4: a chat's guest calls and who a tag may name. */
+export interface GuestView { calls: GuestCall[]; eligible: string[] }
+
+/** 0.4.0 P3: the sidebar's state from the server. */
+export interface SidebarChat extends ProjectChat { frozen: boolean; lastMessageAt: number }
+export interface SidebarData { order: string[]; archivedProjects: string[]; chats: SidebarChat[]; seen: Record<string, number> }
+
+export type { AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
 /** A message as the chat shows it: from history, or `local`, a send history does not hold yet (D1). */
 export type ChatMessage = Message & { local?: boolean };
 
@@ -13,11 +24,24 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const swPath = (project: string, agent: string) => `/api/projects/${encodeURIComponent(project)}/switches/${encodeURIComponent(agent)}`;
 const chatPath = (identity: string, chat: string) => `/api/identities/${encodeURIComponent(identity)}/chats/${encodeURIComponent(chat)}`;
 
+export interface ApprovalFile { path: string; base: string | null; proposed: string | null; theirs?: string | null }
+export interface ApprovalItem { id: number; agent: string; project: string; kind: "approval" | "conflict"; reason: string; files: ApprovalFile[]; status: string; at: number; note: string | null }
+export interface MergeView { base: string; mine: string; theirs: string; merged: string; clean: boolean }
+type Items = { items: ApprovalItem[] };
+
 export const api = {
+  approvals: () => call<Items>("/api/approvals"),
+  approvalFile: (id: number, path: string) => call<MergeView>(`/api/approvals/${id}/file?path=${encodeURIComponent(path)}`),
+  approve: (id: number, paths?: string[], reason?: string) => call<Items>(`/api/approvals/${id}/approve`, json("POST", { paths, reason })),
+  reject: (id: number, reason?: string) => call<Items>(`/api/approvals/${id}/reject`, json("POST", { reason })),
+  approveAll: (agent: string, project?: string) => call<Items>("/api/approvals/approve-all", json("POST", { agent, project })),
+  resolve: (id: number, path: string, content: string) => call<Items>(`/api/approvals/${id}/resolve`, json("POST", { path, content })),
   agents: () => call<{ identity: string | null; agents: AgentView[] }>("/api/agents"),
   setOrder: (order: string[]) => call<{ order: string[] }>("/api/strip", json("PUT", { order })),
+  seen: (agent: string) => call<{ ok: true }>(`/api/agents/${encodeURIComponent(agent)}/seen`, { method: "POST" }),
   history: (identity: string, chat: string) => call<{ messages: Message[] }>(`${chatPath(identity, chat)}/history?limit=200`),
   send: (identity: string, chat: string, text: string) => call<{ chat: string; messageId: string; delivery: string | null }>(`${chatPath(identity, chat)}/send`, json("POST", { text })),
   /** Sends a failed message of mine again under the same id (D6). */
@@ -28,6 +52,35 @@ export const api = {
     call<unknown>(`${chatPath(identity, chat)}/files?name=${encodeURIComponent(name)}${voice ? "&voice=1" : ""}`, {
       method: "POST", headers: { "content-type": file.type || "application/octet-stream" }, body: file,
     }),
+  // 0.4.0 P2 B6: project header switches.
+  projects: () => call<{ projects: HeaderProject[]; agents: string[] }>("/api/projects"),
+  /** "+" (D12). A 409 means the agent is still setting up: `choice` says whether a restart can be forced now (D13). */
+  addAgent: async (project: string, agent: string): Promise<{ projects?: HeaderProject[]; choice?: "restart" | "waiting" }> => {
+    const res = await fetch(`/api/projects/${encodeURIComponent(project)}/switches`, json("POST", { agent }));
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 409) return { choice: body.choice };
+    if (!res.ok) throw new Error(body.error ?? res.statusText);
+    return body;
+  },
+  setSwitch: (project: string, agent: string, state: SwitchState) => call<{ projects: HeaderProject[] }>(`${swPath(project, agent)}`, json("PUT", { state })),
+  revert: (project: string, agent: string) => call<{ projects: HeaderProject[] }>(`${swPath(project, agent)}/revert`, json("POST", {})),
+  removeAgent: (project: string, agent: string) => call<{ projects: HeaderProject[] }>(swPath(project, agent), { method: "DELETE" }),
+  impact: (project: string, agent: string) => call<{ chats: string[]; children: string[] }>(`${swPath(project, agent)}/impact`),
+  sidebar: () => call<SidebarData>("/api/sidebar"),
+  chatSeen: (id: string, at: number) => call<SidebarData>(`/api/chats/${encodeURIComponent(id)}/seen`, json("POST", { at })),
+  guests: (chat: string) => call<GuestView>(`/api/chats/${encodeURIComponent(chat)}/guests`),
+  guestAction: (id: number, action: "approve" | "decline" | "context") => call<GuestView>(`/api/guests/${id}/${action}`, json("POST", {})),
+  setSidebarOrder: (order: string[]) => call<SidebarData>("/api/sidebar/order", json("PUT", { order })),
+  newChat: (project: string, owner: string, name: string) => call<SidebarData>("/api/chats", json("POST", { project, owner, name })),
+  chatAction: (id: string, action: "archive" | "unarchive") => call<SidebarData>(`/api/chats/${encodeURIComponent(id)}/${action}`, json("POST", {})),
+  renameChat: (id: string, name: string) => call<SidebarData>(`/api/chats/${encodeURIComponent(id)}`, json("PUT", { name })),
+  deleteChat: (id: string, confirm: string) => call<SidebarData>(`/api/chats/${encodeURIComponent(id)}`, json("DELETE", { confirm })),
+  newProject: (name: string, parent: string | null) => call<{ projects: HeaderProject[] }>("/api/projects", json("POST", { name, parent })),
+  projectAction: (project: string, action: "archive" | "unarchive") => call<SidebarData>(`/api/projects/${encodeURIComponent(project)}/${action}`, json("POST", {})),
+  renameProject: (project: string, name: string) => call<SidebarData>(`/api/projects/${encodeURIComponent(project)}/name`, json("PUT", { name })),
+  deleteImpact: (project: string) => call<{ updates: string[]; chats: string[] }>(`/api/projects/${encodeURIComponent(project)}/delete-impact`),
+  deleteProject: (project: string, confirm: string) => call<SidebarData>(`/api/projects/${encodeURIComponent(project)}`, json("DELETE", { confirm })),
+  restartNow: (agent: string) => call<{ projects: HeaderProject[] }>(`/api/agents/${encodeURIComponent(agent)}/restart-now`, json("POST", {})),
 };
 
 export function fileUrl(identity: string, file: MessageFile): string {

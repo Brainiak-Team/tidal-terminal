@@ -10,7 +10,7 @@ import { SendSwitcher } from "./SendSwitcher.tsx";
  * corner send-switcher (D48); on a laptop Enter sends and a hold-to-record button takes voice notes, sent by
  * dragging up from it (or Enter) and discarded by dragging down (or Escape).
  */
-export function Composer({ identity, chat, label, touch, returnSends, sending, onSend, onAgents, onChat }: {
+export function Composer({ identity, chat, label, touch, returnSends, sending, onSend, onAgents, onChat, tags }: {
   identity: string; chat: string; label: string; touch: boolean;
   /** D8: on touch, Return sends only with this on. */
   returnSends: boolean;
@@ -19,6 +19,8 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
   /** Hands the text to the chat as a pending send (D1); the chat posts it. */
   onSend: (text: string) => void;
   onAgents: () => void; onChat: () => void;
+  /** 0.4.0 P4 5.2: agents a tag may name here (switched on for the project). */
+  tags?: string[];
 }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -30,6 +32,9 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
     try { await api.upload(identity, chat, note, name, true); } finally { setBusy(null); }
   });
   const recording = voice.voice.mode !== "off";
+  const typing = /(^|\s)@([\w-]*)$/.exec(text);
+  const suggest = typing && tags ? tags.filter((t) => t.toLowerCase().startsWith(typing[2].toLowerCase())) : [];
+  const pick = (t: string) => { setText(text.replace(/@[\w-]*$/, `@${t} `)); input.current?.focus(); };
 
   // D1: the box clears at once; the chat shows the message as pending and follows its delivery.
   const sendText = () => {
@@ -73,6 +78,11 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
   return (
     <div className={`composer${touch ? " touch" : ""}`}>
       {status && <div className={`cstatus${voice.error || error ? " err" : ""}`} role="status">{status}</div>}
+      {suggest.length > 0 && (
+        <div className="tag-suggest" data-testid="tag-suggest">
+          {suggest.map((t) => <button key={t} onClick={() => pick(t)}>@{t}</button>)}
+        </div>
+      )}
       <div className="compose">
         <button className="ib attach" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>

@@ -21,6 +21,8 @@ export interface AgentConfig {
   chat: string;
   /** The agent's own identity when Tidal runs its daemon (after cutover); its daemon down means the light is down. */
   identity?: string;
+  /** 0.4.0 P1 D13: the agent's NanoClaw agent group id; its sessions sit under `<sessions.dir>/<group>/`. */
+  group?: string;
 }
 
 export interface Config {
@@ -50,6 +52,24 @@ export interface Config {
     /** Where the weekly note is written (D55). Part A: a test folder, never the vault. */
     noteDir: string;
   };
+  /** 0.4.0 P1: `Tidal Projects/`, its own git repo in the vault (PRD D39). Unset = projects off. */
+  projects: { dir: string | null };
+  /** 0.4.0 P2 D1–D2: where agents' project mirrors live (one folder per agent, mounted at `/workspace/extra/projects`). Unset = mirrors off. */
+  mirrors: {
+    dir: string | null;
+    /** P2 D5: the host's lock service (immutable flag). Null = chmod locks, which the agent can undo: tests and dev only. */
+    lockSocket: string | null;
+  };
+  /** 0.4.0 P3 D1: NanoClaw wiring for project chats. Argument lists with {group} {identity} {chat} {name}; confirmed on the host (host brief §5 step 1). Null = project chats cannot be created. */
+  chats: { bin: string; wire: string[] | null; unwire: string[] | null; clear: string[] | null };
+  /** 0.4.0 P4 5.5: messages sent with Provide context. */
+  guests: { contextLength: number };
+  /** 0.4.0 P1 D8: NanoClaw's sessions folder, read-only. Unset = relay inference only. */
+  sessions: {
+    dir: string | null;
+    /** 0.4.0 P1 D16: where agent groups' Claude transcripts sit (the `.claude` mounts), read-only. Unset = no tokens. */
+    transcripts: string | null;
+  };
 }
 
 export const defaults: Omit<Config, "allowedLogin"> = {
@@ -62,6 +82,11 @@ export const defaults: Omit<Config, "allowedLogin"> = {
   dev: false,
   metrics: { noteDir: "data/notes" },
   relay: { socket: "" },
+  projects: { dir: null },
+  mirrors: { dir: null, lockSocket: "/run/tidal-mirror-lock.sock" },
+  chats: { bin: "ncl", wire: null, unwire: null, clear: null },
+  guests: { contextLength: 20 },
+  sessions: { dir: null, transcripts: null },
 };
 
 /** Reads the config file (`TIDAL_CONFIG`, else `tidal.config.json`) over the defaults. Relative paths resolve from the file. */
@@ -82,7 +107,17 @@ export function resolveConfig(raw: Partial<Config>, base: string): Config {
     standing: { ...defaults.standing, ...raw.standing },
     metrics: { ...defaults.metrics, ...raw.metrics },
     relay: { ...defaults.relay, ...raw.relay },
+    projects: { ...defaults.projects, ...raw.projects },
+    mirrors: { ...defaults.mirrors, ...raw.mirrors },
+    chats: { ...defaults.chats, ...raw.chats },
+    guests: { ...defaults.guests, ...raw.guests },
+    sessions: { ...defaults.sessions, ...raw.sessions },
   };
+  if (config.projects.dir) config.projects.dir = resolve(base, config.projects.dir);
+  if (config.mirrors.dir) config.mirrors.dir = resolve(base, config.mirrors.dir);
+  if (config.mirrors.lockSocket) config.mirrors.lockSocket = resolve(base, config.mirrors.lockSocket);
+  if (config.sessions.dir) config.sessions.dir = resolve(base, config.sessions.dir);
+  if (config.sessions.transcripts) config.sessions.transcripts = resolve(base, config.sessions.transcripts);
   config.dataDir = resolve(base, config.dataDir);
   config.relay.socket = config.relay.socket ? resolve(base, config.relay.socket) : resolve(config.dataDir, "relay.sock");
   config.ghostly.home = resolve(base, config.ghostly.home);
@@ -101,6 +136,7 @@ export function resolveConfig(raw: Partial<Config>, base: string): Config {
     if (!/^[a-z0-9-]{1,40}$/.test(agent.id)) throw new Error(`config: agent id "${agent.id}" must be lowercase letters, digits, dashes`);
     if (agents.has(agent.id)) throw new Error(`config: agent "${agent.id}" appears twice`);
     if (!agent.chat) throw new Error(`config: agent "${agent.id}" needs its standing chat`);
+    if (agent.group !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(agent.group)) throw new Error(`config: agent "${agent.id}" group "${agent.group}" must be a NanoClaw agent group id`);
     if (agent.identity && !ids.has(agent.identity)) throw new Error(`config: agent "${agent.id}" names identity "${agent.identity}", which is not one of ghostly.identities`);
     agents.add(agent.id);
   }

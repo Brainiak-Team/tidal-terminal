@@ -54,7 +54,7 @@ const card = { kind: "buttons" as const, id: "ask-1", buttons: [{ id: "a", label
 
 const receive = (chat: string, text: string, extra: object = {}) => raw.call<{ messageId: string }>("test.receive", { chat, text, ...extra });
 const history = async (chat: string) => (await app.inject({ url: `/api/identities/work/chats/${chat}/history`, headers: H })).json().messages as Message[];
-const working = (agent: string, on: boolean) => app.inject({ method: "POST", url: "/api/dev/working", headers: H, payload: { agent, working: on } });
+const working = (agent: string, on: boolean, flag = "working") => app.inject({ method: "POST", url: "/api/dev/working", headers: H, payload: { agent, working: on, flag } });
 
 beforeAll(async () => {
   mkdirSync(OUT, { recursive: true });
@@ -121,7 +121,7 @@ async function open(d: Device): Promise<Page> {
   return page;
 }
 const shot = (page: Page, name: string) => page.screenshot({ path: `${OUT}/${name}.png` as `${string}.png` });
-const lights = (page: Page) => page.$$eval(".strip .ag, .grid .ag", (els) => els.map((e) => [e.getAttribute("data-agent"), e.querySelector(".light")?.getAttribute("data-light")]));
+const lights = (page: Page) => page.$$eval(".strip .ag, .grid .ag", (els) => els.map((e) => [e.getAttribute("data-agent"), e.querySelector(".light")?.getAttribute("data-light") ?? "idle"]));
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Phone: open the drawer and choose an agent. */
 async function choose(page: Page, agent: string) {
@@ -515,12 +515,61 @@ describe("T15 (D11) floating composer", () => {
   }
 });
 
+describe("0.4.0 P1 D9 strip signals", () => {
+  const unread = (p: Page, id: string) => p.$(`.strip .ag[data-agent="${id}"] [data-testid=unread]`).then((e) => !!e);
+  it("T8: the unread dot sets on an unseen message and clears on opening the chat", async () => {
+    const page = await open({ width: 1440, height: 900 });
+    await page.click('.strip .ag[data-agent="alleniak"]');
+    await receive("c6", "Unseen transmission.");
+    await until(() => unread(page, "paludosus"), 5000, "unread dot");
+    expect(await unread(page, "alleniak")).toBe(false);
+    await page.click('.strip .ag[data-agent="paludosus"]');
+    await until(async () => !(await unread(page, "paludosus")), 5000, "dot cleared");
+    // A message into the open, visible chat is seen at once.
+    await receive("c6", "Seen at once.");
+    await pause(600);
+    expect(await unread(page, "paludosus")).toBe(false);
+    await page.click('.strip .ag[data-agent="alleniak"]');
+  });
+
+  it("T9: blockage light; sleeping unlit; down pulses on and off on one clock, never a size change", async () => {
+    const page = await open({ width: 1440, height: 900 });
+    await working("lignorum", true, "blocked");
+    await until(async () => Object.fromEntries(await lights(page)).lignorum === "blockage", 5000, "blockage");
+    await working("lignorum", true, "asleep");
+    await page.waitForSelector('.strip .ag[data-agent="lignorum"] .glyph[data-state=sleeping]');
+    await working("lignorum", false, "asleep");
+    await working("lignorum", false, "blocked");
+    await working("picta", true, "down");
+    await working("crispatus", true, "down");
+    await page.waitForSelector('.strip .ag[data-agent="crispatus"] .glyph[data-state=down]');
+    await page.waitForSelector('.strip .ag[data-agent="picta"] .glyph[data-state=down]');
+    const sample = () => page.$$eval('.strip .glyph[data-state=down]', (els) => els.map((e) => {
+      const svg = e.querySelector("svg")!;
+      const r = e.getBoundingClientRect();
+      return { opacity: getComputedStyle(svg).opacity, w: r.width, h: r.height };
+    }));
+    const seen = new Set<string>();
+    for (let i = 0; i < 12; i++) {
+      const s = await sample();
+      expect(new Set(s.map((x) => x.opacity)).size).toBe(1); // one clock: both glyphs in the same phase
+      expect(s.every((x) => x.w === s[0].w && x.h === s[0].h)).toBe(true);
+      seen.add(s[0].opacity);
+      await pause(150);
+    }
+    expect(seen.size).toBe(2); // on and off
+    await shot(page, "p1-d9-signals");
+    await working("picta", false, "down");
+    await working("crispatus", false, "down");
+  });
+});
+
 // Last: it stops the daemon.
 describe("T15 down lights", () => {
   it("all agents show down when the work identity is away", async () => {
     const page = await open({ width: 1440, height: 900 });
     await bridge.get("work").stop();
-    await until(async () => (await lights(page)).every(([, l]) => l === "down"), 8000, "down");
+    await until(async () => (await page.$$eval(".strip .glyph", (g) => g.map((e) => e.getAttribute("data-state")))).every((x) => x === "down"), 8000, "down");
     await shot(page, "t15-laptop-down");
   });
 });

@@ -1,9 +1,15 @@
 /**
- * Placeholder blob glyphs (D68: identity only, one blob per agent, some soft, some angular) and the four status light
- * shapes (D21). Ported from the mockups' tt.js. Shape tells the state; colour never alone (D50).
+ * Placeholder blob glyphs (D68: identity only, one blob per agent, some soft, some angular) and the status light
+ * shapes (D21, amended by 0.4.0 P1 D9). Ported from the mockups' tt.js. Shape tells the state; colour never alone (D50).
  */
-export type Light = "idle" | "working" | "waiting" | "down";
-export const LIGHTS: readonly Light[] = ["idle", "working", "waiting", "down"];
+export type Light = "idle" | "working" | "waiting" | "blockage";
+/** Idle shows no light (P1 D9); the three lights shown. */
+export const LIGHTS: readonly Light[] = ["working", "waiting", "blockage"];
+/** P1 D9 glyph: lit awake, unlit sleeping, its light on and off when down. */
+export type GlyphState = "awake" | "sleeping" | "down";
+/** One shared clock for everything that pulses on the strip (P1 D9): animation phase anchored to the page's time origin. */
+export const PULSE_EPOCH_MS = 4800;
+export const pulseDelay = () => `${-(performance.now() % PULSE_EPOCH_MS)}ms`;
 
 type Term = [k: number, amp: number, phase: number];
 /** [lobe terms, points, soft, haze] — the same table as the wireframes. */
@@ -49,12 +55,22 @@ export function glyphShape(code: string): GlyphShape {
   return s;
 }
 
-/** Light shapes in a 12×12 box: idle the one hollow form; working a solid blob; waiting a diamond; down a cut square. */
+/** Light shapes in a 12×12 box: working a solid blob; waiting a diamond; blockage a triangle with a cut mark. */
 export const LIGHT_SHAPES = {
   idle: blobPath(6, 6, 4.4, [[2, 0.05, 0.6]], 24, true),
   working: blobPath(6, 6, 4.9, [[2, 0.06, 0.6], [3, 0.04, 0]], 24, true),
   waiting: "M6 .4 Q7 .4 11 5 Q11.8 6 11 7 Q7 11.6 6 11.6 Q5 11.6 1 7 Q.2 6 1 5 Q5 .4 6 .4 Z",
-  down: "M3.8 3.8 L8.2 8.2 M8.2 3.8 L3.8 8.2",
+  blockage: "M6 .6 Q6.9 .6 7.4 1.5 L11.5 9.6 Q12 10.8 10.7 11.1 L1.3 11.1 Q0 10.8 .5 9.6 L4.6 1.5 Q5.1 .6 6 .6 Z",
+  blockageMark: "M6 4.2 L6 7.2 M6 9.1 L6 9.15",
 };
 
-export const LIGHT_LABEL: Record<Light, string> = { idle: "idle", working: "working", waiting: "waiting on you", down: "down" };
+export const LIGHT_LABEL: Record<Light, string> = { idle: "idle", working: "working", waiting: "waiting on you", blockage: "blockage" };
+
+/** The words for an agent's signals: its glyph state when not awake, then its light. */
+export function statusLabel(a: { light: Light; state: GlyphState; unread?: boolean }): string {
+  const parts: string[] = [];
+  if (a.state !== "awake") parts.push(a.state);
+  if (a.light !== "idle" || !parts.length) parts.push(LIGHT_LABEL[a.light]);
+  if (a.unread) parts.push("unread");
+  return parts.join(" · ");
+}

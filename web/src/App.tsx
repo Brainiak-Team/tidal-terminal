@@ -3,11 +3,13 @@ import { Circuitry } from "./components/Circuitry.tsx";
 import { ChatView } from "./components/ChatView.tsx";
 import { Drawer } from "./components/Drawer.tsx";
 import { Glyph } from "./components/Glyph.tsx";
+import { Sidebar } from "./components/Sidebar.tsx";
+import { Approvals } from "./components/Approvals.tsx";
 import { SettingsPanel } from "./components/Settings.tsx";
 import { Strip } from "./components/Strip.tsx";
-import { api, openStream, type AgentView, type ChatMessage, type Message } from "./lib/api.ts";
+import { api, openStream, type AgentView, type ChatMessage, type HeaderProject, type Message, type SidebarData, type ApprovalItem } from "./lib/api.ts";
 import { newPending, prune, withPending, type PendingSend } from "./lib/delivery.ts";
-import { LIGHT_LABEL } from "./lib/glyphs.ts";
+import { statusLabel } from "./lib/glyphs.ts";
 import { useDeviceSettings, useLayout } from "./lib/settings.ts";
 
 const LAST = "tidal.agent";
@@ -31,14 +33,33 @@ export function App() {
   const [drawer, setDrawer] = useState(false);
   const [side, setSide] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 0.4.0 P2 B6: project headers (null = projects off on this server).
+  const [projects, setProjects] = useState<{ projects: HeaderProject[]; agents: string[] } | null>(null);
+  // 0.4.0 P3: the sidebar's chats, order and archive (null = no project chats on this server).
+  const [sidebar, setSidebar] = useState<SidebarData | null>(null);
+  const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const loadProjects = useCallback(() => {
+    api.projects().then(setProjects, () => setProjects(null));
+    api.approvals().then((r) => setApprovals(r.items), () => setApprovals([]));
+    api.sidebar().then(setSidebar, () => setSidebar(null));
+  }, []);
+  useEffect(loadProjects, [loadProjects]);
 
   useEffect(() => openStream((m) => {
     if (m.type === "agents") { setIdentity(m.identity); setAgents(m.agents); }
+    if (m.type === "projects") loadProjects();
     if (m.type === "chat") setChats((c) => ({ ...c, [`${m.identity}/${m.chat}`]: m.messages }));
-  }, setLive), []);
+  }, setLive), [loadProjects]);
 
   // First time: the first agent in his strip; after that, the last standing chat (§7).
-  const agent = agents.find((a) => a.id === current) ?? agents[0] ?? null;
+  // A project chat ("pc:<id>") shows with its owner's card and the project chat's id (P3 D1).
+  const projectChat = current?.startsWith("pc:") ? sidebar?.chats.find((c) => c.id === current.slice(3)) ?? null : null;
+  const owner = projectChat ? agents.find((a) => a.id === projectChat.owner) : undefined;
+  const agent = projectChat && owner ? { ...owner, chat: projectChat.id, unread: false } : agents.find((a) => a.id === current) ?? agents[0] ?? null;
+  useEffect(() => {
+    if (projectChat && (sidebar?.seen[projectChat.id] ?? 0) < projectChat.lastMessageAt) api.chatSeen(projectChat.id, projectChat.lastMessageAt).then(setSidebar, () => {});
+  }, [projectChat?.id, projectChat?.lastMessageAt]);
   const key = identity && agent ? `${identity}/${agent.chat}` : null;
 
   useEffect(() => {
@@ -50,7 +71,18 @@ export function App() {
       (e: Error) => { if (!gone) setError(e.message); },
     ).finally(() => { if (!gone) setLoading(false); });
     return () => { gone = true; };
-  }, [identity, agent?.chat, live, agent?.light === "down"]);
+  }, [identity, agent?.chat, live, agent?.state === "down"]);
+
+  // P1 D9 unread: the open standing chat, while the page is visible, is seen; so is anything arriving in it.
+  const [visible, setVisible] = useState(() => document.visibilityState === "visible");
+  useEffect(() => {
+    const on = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, []);
+  useEffect(() => {
+    if (!projectChat && agent?.unread && visible && live) api.seen(agent.id).catch(() => { /* next change retries */ });
+  }, [agent?.id, agent?.unread, visible, live]);
 
   // History now holding a pending send replaces it; the daemon's delivery governs from there (D1).
   useEffect(() => {
@@ -125,31 +157,26 @@ export function App() {
   const closeDrawer = useCallback(() => setDrawer(false), []);
   const compact = layout === "compact";
   const settingsButton = <button className="link" onClick={() => setSettingsOpen(true)}>Settings</button>;
+  const conflicts = approvals.filter((i) => i.kind === "conflict").length;
+  const approvalsButton = <button className="link" data-testid="approvals-open" onClick={() => setApprovalsOpen(true)}>Approvals{approvals.length > 0 && <span className={`badge${conflicts ? " warn" : ""}`} data-testid="approvals-badge">{approvals.length}</span>}</button>;
+  const foot = <>{settingsButton}{approvalsButton}<span className="mono muted">{live ? "live" : "reconnecting"}</span></>;
+  const sideProps = {
+    agents, current: projectChat ? current : agent?.id ?? null, onSelect: select, projects: projects?.projects ?? [], allAgents: projects?.agents ?? [],
+    data: sidebar, onData: setSidebar, onProjects: (p: HeaderProject[]) => setProjects((x) => (x ? { ...x, projects: p } : x)), onError: setError, foot, approvals,
+  };
 
   return (
     <div className={`app ${layout}${side || compact ? "" : " noside"}`}>
       {!compact && <Circuitry watch={`${agent?.id}/${side}/${agents.length}`} />}
       {!compact && <Strip agents={agents} current={agent?.id ?? null} onSelect={select} onReorder={reorder} />}
-      {!compact && side && (
-        <aside className="side">
-          <div className="top"><span className="label">Standing chats</span></div>
-          <div className="tree">
-            {agents.map((a) => (
-              <button key={a.id} className={`c${a.id === agent?.id ? " on" : ""}`} onClick={() => select(a.id)}>
-                <span className="nm"><Glyph code={a.glyph} light={a.light} size="sm" /># {a.id}</span>
-                <span>{LIGHT_LABEL[a.light]}</span>
-              </button>
-            ))}
-          </div>
-          <div className="foot">{settingsButton}<span className="mono muted">{live ? "live" : "reconnecting"}</span></div>
-        </aside>
-      )}
+      {!compact && side && <Sidebar {...sideProps} />}
       {agent && identity ? (
         <ChatView
           agent={agent} identity={identity} messages={shown} loading={loading}
           compact={compact} touch={touch} sideOpen={side} returnSends={settings.returnSends} onSend={send} onRetry={(m) => void retry(m)}
           onMenu={() => setDrawer(true)} onToggleSide={() => setSide((s) => !s)}
           onAgents={() => setDrawer(true)} onChat={closeDrawer} onPress={press}
+          project={projectChat ? { id: projectChat.id, name: projectChat.name, project: projectChat.project, frozen: projectChat.frozen, archived: projectChat.archived } : undefined}
         />
       ) : (
         <section className="chat"><div className="empty label">{live ? "no standing chats configured" : "connecting"}</div></section>
@@ -161,10 +188,11 @@ export function App() {
             <button className="ib" onClick={closeDrawer} aria-label="Close" data-testid="drawer-close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg></button>
           </div>
           <Strip agents={agents} current={agent?.id ?? null} onSelect={select} variant="grid" />
-          <div className="foot">{settingsButton}<span className="mono muted">{live ? "live" : "reconnecting"}</span></div>
+          {projects ? <Sidebar {...sideProps} standing={false} /> : <div className="foot">{foot}</div>}
         </Drawer>
       )}
       {(error || !live) && <div className={`toast${error ? " err" : ""}`} role="status" onClick={() => setError(null)}>{error ?? "reconnecting"}</div>}
+      {approvalsOpen && <><div className="scrim top" onClick={() => setApprovalsOpen(false)} /><Approvals items={approvals} onItems={setApprovals} onClose={() => setApprovalsOpen(false)} onError={setError} /></>}
       {settingsOpen && <><div className="scrim top" onClick={() => setSettingsOpen(false)} /><SettingsPanel settings={settings} touch={touch} onChange={setSettings} onClose={() => setSettingsOpen(false)} /></>}
     </div>
   );
