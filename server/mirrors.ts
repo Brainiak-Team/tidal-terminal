@@ -150,6 +150,9 @@ export class Mirrors {
       this.clearProject(agent, path, projects);
       result.cleared.push(path.name);
     }
+    // P5 D5: held files repeat their note every turn until Mainiak resolves them.
+    const heldPaths = this.items(agent).filter((i) => i.status === "open" && i.kind === "conflict").flatMap((i) => i.files.map((f) => f.path));
+    if (heldPaths.length) this.note(agent, `Held: ${heldPaths.join(", ")} changed in the project while you edited. Your version is kept here and the project keeps its own until Mainiak resolves the conflict.`);
     this.lockAll(agent);
     return result;
   }
@@ -239,6 +242,11 @@ export class Mirrors {
     if (this.store.commitPaths([path], `Resolve conflict: ${path}`, MAINIAK_AUTHOR)) this.onCommit?.(item.agent, [path]);
     // The mirror takes the result at the next copy-out: record the agent's version as the synced one.
     this.setRecord(item.agent, path, this.mirrorBlob(item.agent, path), null);
+    // The resolution supersedes the agent's open approval items for this file.
+    for (const other of this.items(item.agent).filter((i) => i.id !== id && i.status === "open" && i.kind === "approval" && i.files.some((f) => f.path === path))) {
+      const rest = other.files.filter((f) => f.path !== path);
+      this.db.prepare("UPDATE queue_items SET files = ?, status = ? WHERE id = ?").run(JSON.stringify(rest.length ? rest : other.files), rest.length ? "open" : "approved", other.id);
+    }
     const left = item.files.filter((f) => f.path !== path);
     this.db.prepare("UPDATE queue_items SET files = ?, status = ? WHERE id = ?").run(JSON.stringify(left.length ? left : item.files), left.length ? "open" : "approved", id);
   }
