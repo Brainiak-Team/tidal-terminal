@@ -5,10 +5,6 @@ import { statusLabel } from "../lib/glyphs.ts";
 import { Glyph } from "./Glyph.tsx";
 import { ProjectHeader } from "./ProjectHeader.tsx";
 
-const SEEN = "tidal.chatSeen";
-type Seen = Record<string, number>;
-export const loadSeen = (): Seen => { try { return JSON.parse(localStorage.getItem(SEEN) ?? "{}") as Seen; } catch { return {}; } };
-export const markSeen = (id: string, at: number) => { const s = loadSeen(); s[id] = Math.max(s[id] ?? 0, at); localStorage.setItem(SEEN, JSON.stringify(s)); };
 
 type Dialog =
   | { kind: "new-chat"; project: string }
@@ -33,7 +29,8 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
-  const seen = loadSeen();
+  // P3 6B: seen is kept on the server, the same on every device.
+  const seen = data?.seen ?? {};
   const run = async (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => {
     try { const r = await fn(); if ("order" in r) onData(r); else onProjects(r.projects); return true; } catch (e) { onError((e as Error).message); return false; }
   };

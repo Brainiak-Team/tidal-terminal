@@ -3,7 +3,7 @@ import { Circuitry } from "./components/Circuitry.tsx";
 import { ChatView } from "./components/ChatView.tsx";
 import { Drawer } from "./components/Drawer.tsx";
 import { Glyph } from "./components/Glyph.tsx";
-import { markSeen, Sidebar } from "./components/Sidebar.tsx";
+import { Sidebar } from "./components/Sidebar.tsx";
 import { SettingsPanel } from "./components/Settings.tsx";
 import { Strip } from "./components/Strip.tsx";
 import { api, openStream, type AgentView, type ChatMessage, type HeaderProject, type Message, type SidebarData } from "./lib/api.ts";
@@ -53,7 +53,9 @@ export function App() {
   const projectChat = current?.startsWith("pc:") ? sidebar?.chats.find((c) => c.id === current.slice(3)) ?? null : null;
   const owner = projectChat ? agents.find((a) => a.id === projectChat.owner) : undefined;
   const agent = projectChat && owner ? { ...owner, chat: projectChat.id, unread: false } : agents.find((a) => a.id === current) ?? agents[0] ?? null;
-  useEffect(() => { if (projectChat) markSeen(projectChat.id, projectChat.lastMessageAt); }, [projectChat?.id, projectChat?.lastMessageAt]);
+  useEffect(() => {
+    if (projectChat && (sidebar?.seen[projectChat.id] ?? 0) < projectChat.lastMessageAt) api.chatSeen(projectChat.id, projectChat.lastMessageAt).then(setSidebar, () => {});
+  }, [projectChat?.id, projectChat?.lastMessageAt]);
   const key = identity && agent ? `${identity}/${agent.chat}` : null;
 
   useEffect(() => {
@@ -168,7 +170,7 @@ export function App() {
           compact={compact} touch={touch} sideOpen={side} returnSends={settings.returnSends} onSend={send} onRetry={(m) => void retry(m)}
           onMenu={() => setDrawer(true)} onToggleSide={() => setSide((s) => !s)}
           onAgents={() => setDrawer(true)} onChat={closeDrawer} onPress={press}
-          project={projectChat ? { name: projectChat.name, project: projectChat.project, frozen: projectChat.frozen, archived: projectChat.archived } : undefined}
+          project={projectChat ? { id: projectChat.id, name: projectChat.name, project: projectChat.project, frozen: projectChat.frozen, archived: projectChat.archived } : undefined}
         />
       ) : (
         <section className="chat"><div className="empty label">{live ? "no standing chats configured" : "connecting"}</div></section>

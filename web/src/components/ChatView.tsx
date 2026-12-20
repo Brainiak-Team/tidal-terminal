@@ -1,5 +1,5 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
-import type { AgentView, ChatMessage, Message } from "../lib/api.ts";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { api, type AgentView, type ChatMessage, type GuestView, type Message } from "../lib/api.ts";
 import { latestPulse, seenBy } from "../lib/delivery.ts";
 import { statusLabel } from "../lib/glyphs.ts";
 import { Composer } from "./Composer.tsx";
@@ -14,7 +14,7 @@ import { SendPulse } from "./SendPulse.tsx";
 export function ChatView({ agent, identity, messages, loading, compact, touch, sideOpen, returnSends, onMenu, onToggleSide, onAgents, onChat, onPress, onSend, onRetry, project }: {
   agent: AgentView; identity: string; messages: ChatMessage[]; loading: boolean; compact: boolean; touch: boolean; sideOpen: boolean;
   /** 0.4.0 P3: a project chat. Frozen (owner Off or out, D11) and archived chats (D2) are readable, with no composer. */
-  project?: { name: string; project: string; frozen: boolean; archived: boolean };
+  project?: { id: string; name: string; project: string; frozen: boolean; archived: boolean };
   returnSends: boolean;
   onMenu: () => void; onToggleSide: () => void; onAgents: () => void; onChat: () => void; onPress: (m: Message, button: string) => Promise<void>;
   onSend: (text: string) => void; onRetry: (m: ChatMessage) => void;
@@ -59,6 +59,14 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
   useLayoutEffect(() => { stick.current = true; }, [agent.id]);
 
   const label = `# ${agent.id}`;
+  // 0.4.0 P4: guest calls for this project chat; refreshed as its messages change (tags, copy-backs and notes are messages).
+  const [guests, setGuests] = useState<GuestView | null>(null);
+  const guestAct = (id: number, action: "approve" | "decline" | "context") => { api.guestAction(id, action).then(setGuests, () => {}); };
+  useEffect(() => {
+    if (!project) { setGuests(null); return; }
+    const t = setTimeout(() => { api.guests(project.id).then(setGuests, () => setGuests(null)); }, messages.length ? 400 : 0);
+    return () => clearTimeout(t);
+  }, [project?.id, messages.length, messages.at(-1)?.id]);
   return (
     <section ref={section} className="chat" aria-label={project ? `Project chat ${project.name}` : `Standing chat with ${agent.id}`}>
       <header className="bar">
@@ -79,12 +87,41 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
         {loading && !messages.length && <div className="empty label">loading</div>}
         {!loading && !messages.length && <div className="empty label">no messages yet</div>}
         {messages.map((m) => (
-          <MessageView key={m.id} message={m} identity={identity} agent={agent.id} glyph={agent.glyph} isSeen={isSeen} chosen={chosen.get(m.id) ?? null} onPress={onPress} onRetry={onRetry} />
+          <div key={m.id} className="msg-wrap">
+            <MessageView message={m} identity={identity} agent={agent.id} glyph={agent.glyph} isSeen={isSeen} chosen={chosen.get(m.id) ?? null} onPress={onPress} onRetry={onRetry} />
+            {guests && <GuestNotes view={guests} message={m.id} onAct={guestAct} />}
+          </div>
         ))}
       </div>
       {project && (project.archived || project.frozen)
         ? <div className="frozen-note muted" data-testid="chat-frozen">{project.archived ? "Archived: readable, no new messages. Unarchive from the sidebar." : `Frozen: ${agent.id} is Off or out of ${project.project}. Readable until switched back on.`}</div>
-        : <Composer key={`${agent.id}/${agent.chat}`} identity={identity} chat={agent.chat} label={label} touch={touch} returnSends={returnSends} sending={pulse === "sending"} onSend={onSend} onAgents={onAgents} onChat={onChat} />}
+        : <Composer key={`${agent.id}/${agent.chat}`} identity={identity} chat={agent.chat} label={label} touch={touch} returnSends={returnSends} sending={pulse === "sending"} onSend={onSend} onAgents={onAgents} onChat={onChat} tags={guests?.eligible} />}
     </section>
+  );
+}
+
+/** 0.4.0 P4 mockups 1–3: under a tagging message, its calls (pending, queued, asked); under a copy-back, Provide context. */
+function GuestNotes({ view, message, onAct }: { view: GuestView; message: string; onAct: (id: number, action: "approve" | "decline" | "context") => void }) {
+  const here = view.calls.filter((c) => c.message === message && !c.linked && (c.state === "pending" || c.state === "queued" || c.state === "sent"));
+  const replies = view.calls.filter((c) => c.replyMessage === message);
+  if (!here.length && !replies.length) return null;
+  return (
+    <div className="guest-notes">
+      {here.map((c) => c.state === "pending"
+        ? <div key={c.id} className="guest pending" data-testid="guest-pending">
+            <span>@{c.guest} · pending your approval</span>
+            <button className="primary" onClick={() => onAct(c.id, "approve")}>Approve</button>
+            <button onClick={() => onAct(c.id, "decline")}>Decline</button>
+          </div>
+        : <div key={c.id} className="guest muted" data-testid={c.state === "queued" ? "guest-queued" : "guest-asked"}>
+            ↳ {c.guest} · {c.state === "queued" ? `queued behind "${c.queuedBehind}"` : "asked, one reply coming"}
+          </div>)}
+      {replies.map((c) => (
+        <div key={c.id} className="guest reply" data-testid="guest-reply">
+          <span className="muted">{c.guest} · guest, one reply{c.linked ? " · with context" : ""}</span>
+          {!c.linked && !view.calls.some((x) => x.linked === c.id) && <button onClick={() => onAct(c.id, "context")} data-testid="guest-context">Provide context</button>}
+        </div>
+      ))}
+    </div>
   );
 }

@@ -4,10 +4,14 @@ import type { AgentView } from "../../../server/standing.ts";
 import type { HeaderProject } from "../../../server/switch-api.ts";
 import type { SwitchState } from "../../../server/switches.ts";
 import type { ProjectChat } from "../../../server/chats.ts";
+import type { GuestCall } from "../../../server/guests.ts";
+
+/** 0.4.0 P4: a chat's guest calls and who a tag may name. */
+export interface GuestView { calls: GuestCall[]; eligible: string[] }
 
 /** 0.4.0 P3: the sidebar's state from the server. */
 export interface SidebarChat extends ProjectChat { frozen: boolean; lastMessageAt: number }
-export interface SidebarData { order: string[]; archivedProjects: string[]; chats: SidebarChat[] }
+export interface SidebarData { order: string[]; archivedProjects: string[]; chats: SidebarChat[]; seen: Record<string, number> }
 
 export type { AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
 /** A message as the chat shows it: from history, or `local`, a send history does not hold yet (D1). */
@@ -52,6 +56,9 @@ export const api = {
   removeAgent: (project: string, agent: string) => call<{ projects: HeaderProject[] }>(swPath(project, agent), { method: "DELETE" }),
   impact: (project: string, agent: string) => call<{ chats: string[]; children: string[] }>(`${swPath(project, agent)}/impact`),
   sidebar: () => call<SidebarData>("/api/sidebar"),
+  chatSeen: (id: string, at: number) => call<SidebarData>(`/api/chats/${encodeURIComponent(id)}/seen`, json("POST", { at })),
+  guests: (chat: string) => call<GuestView>(`/api/chats/${encodeURIComponent(chat)}/guests`),
+  guestAction: (id: number, action: "approve" | "decline" | "context") => call<GuestView>(`/api/guests/${id}/${action}`, json("POST", {})),
   setSidebarOrder: (order: string[]) => call<SidebarData>("/api/sidebar/order", json("PUT", { order })),
   newChat: (project: string, owner: string, name: string) => call<SidebarData>("/api/chats", json("POST", { project, owner, name })),
   chatAction: (id: string, action: "archive" | "unarchive") => call<SidebarData>(`/api/chats/${encodeURIComponent(id)}/${action}`, json("POST", {})),
