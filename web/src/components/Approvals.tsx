@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { api, type ApprovalItem, type MergeView } from "../lib/api.ts";
 
 /** 0.4.0 P5: the global Approvals tab (D2): grouped by agent, project filter, conflicts first (D4). */
-export function Approvals({ items, onItems, onClose, onError }: { items: ApprovalItem[]; onItems: (i: ApprovalItem[]) => void; onClose: () => void; onError: (e: string) => void }) {
-  const [project, setProject] = useState("");
+export function Approvals({ items, project: initial = "", onItems, onClose, onError }: { items: ApprovalItem[]; project?: string; onItems: (i: ApprovalItem[]) => void; onClose: () => void; onError: (e: string) => void }) {
+  const [project, setProject] = useState(initial);
   const [conflict, setConflict] = useState<{ item: ApprovalItem; path: string } | null>(null);
   const run = async (fn: () => Promise<{ items: ApprovalItem[] }>) => { try { onItems((await fn()).items); return true; } catch (e) { onError((e as Error).message); return false; } };
   const shown = items.filter((i) => !project || i.project === project);

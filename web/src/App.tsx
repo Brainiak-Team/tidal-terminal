@@ -38,7 +38,7 @@ export function App() {
   // 0.4.0 P3: the sidebar's chats, order and archive (null = no project chats on this server).
   const [sidebar, setSidebar] = useState<SidebarData | null>(null);
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
-  const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const [approvalsOpen, setApprovalsOpen] = useState<string | null>(null); // the project filter; "" = all projects
   const loadProjects = useCallback(() => {
     api.projects().then(setProjects, () => setProjects(null));
     api.approvals().then((r) => setApprovals(r.items), () => setApprovals([]));
@@ -158,11 +158,11 @@ export function App() {
   const compact = layout === "compact";
   const settingsButton = <button className="link" onClick={() => setSettingsOpen(true)}>Settings</button>;
   const conflicts = approvals.filter((i) => i.kind === "conflict").length;
-  const approvalsButton = <button className="link" data-testid="approvals-open" onClick={() => setApprovalsOpen(true)}>Approvals{approvals.length > 0 && <span className={`badge${conflicts ? " warn" : ""}`} data-testid="approvals-badge">{approvals.length}</span>}</button>;
+  const approvalsButton = <button className="link" data-testid="approvals-open" onClick={() => setApprovalsOpen("")}>Approvals{approvals.length > 0 && <span className={`badge${conflicts ? " warn" : ""}`} data-testid="approvals-badge">{approvals.length}</span>}</button>;
   const foot = <>{settingsButton}{approvalsButton}<span className="mono muted">{live ? "live" : "reconnecting"}</span></>;
   const sideProps = {
     agents, current: projectChat ? current : agent?.id ?? null, onSelect: select, projects: projects?.projects ?? [], allAgents: projects?.agents ?? [],
-    data: sidebar, onData: setSidebar, onProjects: (p: HeaderProject[]) => setProjects((x) => (x ? { ...x, projects: p } : x)), onError: setError, foot, approvals,
+    data: sidebar, onData: setSidebar, onProjects: (p: HeaderProject[]) => setProjects((x) => (x ? { ...x, projects: p } : x)), onError: setError, foot, approvals, onApprovals: (p: string) => setApprovalsOpen(p),
   };
 
   return (
@@ -192,7 +192,7 @@ export function App() {
         </Drawer>
       )}
       {(error || !live) && <div className={`toast${error ? " err" : ""}`} role="status" onClick={() => setError(null)}>{error ?? "reconnecting"}</div>}
-      {approvalsOpen && <><div className="scrim top" onClick={() => setApprovalsOpen(false)} /><Approvals items={approvals} onItems={setApprovals} onClose={() => setApprovalsOpen(false)} onError={setError} /></>}
+      {approvalsOpen !== null && <><div className="scrim top" onClick={() => setApprovalsOpen(null)} /><Approvals key={approvalsOpen} items={approvals} project={approvalsOpen} onItems={setApprovals} onClose={() => setApprovalsOpen(null)} onError={setError} /></>}
       {settingsOpen && <><div className="scrim top" onClick={() => setSettingsOpen(false)} /><SettingsPanel settings={settings} touch={touch} onChange={setSettings} onClose={() => setSettingsOpen(false)} /></>}
     </div>
   );

@@ -20,10 +20,10 @@ type Dialog =
  * it, its chats by latest message, then its updates with theirs. Unread dots and the waiting mark roll up on a folded
  * row (D7). ⚙ opens the project's switch header (P2 D25 = A); the footer panel is retired.
  */
-export function Sidebar({ agents, current, onSelect, projects, allAgents, data, onData, onProjects, onError, foot, standing = true, approvals = [] }: {
+export function Sidebar({ agents, current, onSelect, projects, allAgents, data, onData, onProjects, onError, foot, standing = true, approvals = [], onApprovals }: {
   agents: AgentView[]; current: string | null; onSelect: (id: string) => void;
   projects: HeaderProject[]; allAgents: string[]; data: SidebarData | null; onData: (d: SidebarData) => void;
-  onProjects: (p: HeaderProject[]) => void; onError: (m: string) => void; foot: ReactNode; standing?: boolean; approvals?: ApprovalItem[];
+  onProjects: (p: HeaderProject[]) => void; onError: (m: string) => void; foot: ReactNode; standing?: boolean; approvals?: ApprovalItem[]; onApprovals?: (project: string) => void;
 }) {
   const [folded, setFolded] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem("tidal.folded") ?? "{}"); } catch { return {}; } });
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -117,7 +117,7 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
         </>}
       </div>
       <div className="foot">{foot}</div>
-      {dialog && <SidebarDialog dialog={dialog} projects={projects} allAgents={allAgents} onClose={() => setDialog(null)} run={run} onProjects={onProjects} approvals={approvals} />}
+      {dialog && <SidebarDialog dialog={dialog} projects={projects} allAgents={allAgents} onClose={() => setDialog(null)} run={run} onProjects={onProjects} approvals={approvals} onApprovals={onApprovals && ((p: string) => { setDialog(null); onApprovals(p); })} />}
     </aside>
   );
 }
@@ -135,9 +135,9 @@ function Menu({ items }: { items: Array<[string, () => void]> }) {
 }
 
 /** D2, D4, D8 dialogs: new chat (named here), new project, renames, typed deletes, and the switch header (D25 = A). */
-function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, onProjects, approvals }: {
+function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, onProjects, approvals, onApprovals }: {
   dialog: Dialog; projects: HeaderProject[]; allAgents: string[]; onClose: () => void;
-  run: (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => Promise<boolean>; onProjects: (p: HeaderProject[]) => void; approvals: ApprovalItem[];
+  run: (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => Promise<boolean>; onProjects: (p: HeaderProject[]) => void; approvals: ApprovalItem[]; onApprovals?: (project: string) => void;
 }) {
   const header = "project" in d ? projects.find((p) => p.name === d.project) : undefined;
   const owners = header?.switches.filter((s) => s.state !== "off").map((s) => s.agent) ?? [];
@@ -149,7 +149,7 @@ function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, onProject
   let action: [string, () => void, boolean] | null = null;
   switch (d.kind) {
     case "switches":
-      body = header ? <ProjectHeader project={header} parentName={header.parent} agents={allAgents} onProjects={onProjects} approvals={approvals} /> : <p className="muted">No such project.</p>;
+      body = header ? <ProjectHeader project={header} parentName={header.parent} agents={allAgents} onProjects={onProjects} approvals={approvals} onApprovals={onApprovals} /> : <p className="muted">No such project.</p>;
       break;
     case "new-chat":
       body = owners.length
