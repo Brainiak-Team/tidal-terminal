@@ -224,7 +224,7 @@ export class ChatStore extends EventEmitter {
     const renamed = this.projects.rename(p.path, to);
     this.switches.renameProject(project, renamed.name);
     this.db.transaction(() => {
-      for (const t of ["project_chats", "sidebar_order", "archived_projects"]) {
+      for (const t of ["project_chats", "sidebar_order", "archived_projects", "guest_channels", "guest_calls"]) {
         this.db.prepare(`UPDATE ${t} SET project = ? WHERE project = ?`).run(renamed.name, project);
       }
     })();

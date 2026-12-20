@@ -63,6 +63,18 @@ const migrations: string[] = [
    );
    CREATE TABLE sidebar_order (project TEXT PRIMARY KEY, pos INTEGER NOT NULL);
    CREATE TABLE archived_projects (project TEXT PRIMARY KEY, switches TEXT NOT NULL, at INTEGER NOT NULL);`,
+  // 10 · 0.4.0 P4: guest channels, guest calls, and how far each watched chat has been read. P3 6B: seen per chat.
+  `CREATE TABLE guest_channels (
+     project TEXT NOT NULL, agent TEXT NOT NULL, chat TEXT NOT NULL, agent_chat TEXT NOT NULL,
+     last_activity INTEGER NOT NULL, cleared INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project, agent)
+   );
+   CREATE TABLE guest_calls (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, chat TEXT NOT NULL, project TEXT NOT NULL, message TEXT NOT NULL, guest TEXT NOT NULL,
+     by_owner INTEGER NOT NULL, state TEXT NOT NULL, text TEXT NOT NULL, reply TEXT, reply_message TEXT, linked INTEGER,
+     queued_behind TEXT, created_at INTEGER NOT NULL
+   );
+   CREATE TABLE guest_seen (chat TEXT PRIMARY KEY, last INTEGER NOT NULL);
+   CREATE TABLE chat_seen (chat TEXT PRIMARY KEY, at INTEGER NOT NULL);`,
 ];
 
 export type Db = Database.Database;
