@@ -186,6 +186,18 @@ describe("project header (0.4.0 P2 T11)", () => {
     await until(() => chats.list().length === 0, 3000, "deleted");
     expect(wired).toContain("remove p1");
     await page.screenshot({ path: `${OUT}/p3-sidebar.png`, fullPage: true });
+    // Touch reorder (Android hand test): Move up / Move down in the row menu, no long-press browser menu.
+    const second = pstore.create("Second", { body: "x" });
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector('[data-testid="project-Second"]');
+    expect(await page.$eval('[data-testid="project-Tidal Terminal"]', (e) => e.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })))).toBe(false);
+    expect(chats.order()).toEqual(["Second", "Tidal Terminal"]);
+    await menu(row, "Move up");
+    await until(() => chats.order()[0] === "Tidal Terminal", 3000, "moved up");
+    await page.waitForFunction(() => document.querySelector('.proj')?.getAttribute("data-testid") === "project-Tidal Terminal");
+    await menu(row, "Move down");
+    await until(() => chats.order()[0] === "Second", 3000, "moved down");
+    pstore.remove(second.path, "test cleanup");
     await page.close();
   }, 60_000);
 
@@ -247,6 +259,16 @@ describe("project header (0.4.0 P2 T11)", () => {
     await page.click('[data-testid="gear-Tidal Terminal"]');
     await page.waitForSelector('[data-testid="ph-approvals"]');
     expect(await page.$eval('[data-testid="ph-approvals"]', (e) => [e.textContent, e.classList.contains("warn")])).toEqual(["3", true]);
+    // P5 hand test 2: the header badge opens the Approvals tab filtered to the project.
+    await page.click('[data-testid="ph-approvals"]');
+    await page.waitForSelector('[data-testid="ap-filter"]');
+    expect(await page.$eval('[data-testid="ap-filter"]', (e) => (e as HTMLSelectElement).value)).toBe("Tidal Terminal");
+    expect(await page.$('[data-testid="ph-approvals"]')).toBeNull();
+    // Tablet landscape hand test: in the wide grid the panel stays a fixed overlay inside the viewport.
+    const box = await page.$eval(".approvals", (e) => { const r = e.getBoundingClientRect(); return { pos: getComputedStyle(e).position, left: r.left, top: r.top }; });
+    expect(box.pos).toBe("fixed");
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.top).toBeGreaterThanOrEqual(0);
     await page.$eval('[data-testid="approvals-open"]', (e) => (e as HTMLElement).click());
     await page.waitForSelector('[data-testid="ap-agent-crispatus"]');
     const order = await page.$$eval('[data-testid^="ap-item-"] .ap-meta', (els) => els.map((e) => e.textContent ?? ""));

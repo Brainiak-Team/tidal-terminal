@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import type { Bridge } from "./ghostly/bridge.ts";
 import { type ProjectStore } from "./projects.ts";
 import type { Db } from "./state.ts";
-import type { SwitchState, SwitchStore } from "./switches.ts";
+import { SwitchError, type SwitchState, type SwitchStore } from "./switches.ts";
 import type { GuestControl } from "./guests.ts";
 
 /**
@@ -88,8 +88,14 @@ export class ChatStore extends EventEmitter {
 
   /** P2 D11: a chat is frozen while its owner is Off or out of the project. Readable, no new messages. */
   frozen(chat: ProjectChat): boolean {
-    const state = this.switches.state(chat.project, chat.owner);
-    return state === null || state === "off";
+    // A project whose folder vanished outside the app must not break the sidebar: its chats read as frozen.
+    try {
+      const state = this.switches.state(chat.project, chat.owner);
+      return state === null || state === "off";
+    } catch (err) {
+      if (err instanceof SwitchError) return true;
+      throw err;
+    }
   }
 
   /** 5.2: only agents switched on for the project may own a chat (PRD D28, D29). */
@@ -102,15 +108,20 @@ export class ChatStore extends EventEmitter {
     const me = header.find((s) => s.agent === owner);
     if (!me || me.state === "off") throw new ChatError(`${owner} is not switched on for ${project}`);
     const { chat, agentChat } = await this.control.open(owner, clean);
+    // Any failure after open undoes the whole create, or each retry leaves a chat and a wiring behind (P3 test 2).
+    let wired = false;
     try {
       await this.control.wire(owner, agentChat, `${project} · ${clean}`);
+      wired = true;
+      this.db.prepare("INSERT INTO project_chats (id, project, owner, name, agent_chat, archived, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)")
+        .run(chat, project, owner, clean, agentChat, this.now());
+      await this.control.send(chat, kickoffText(clean, project, me.state, header.filter((s) => s.agent !== owner)));
     } catch (err) {
+      this.db.prepare("DELETE FROM project_chats WHERE id = ?").run(chat);
+      if (wired) await this.control.unwire(owner, agentChat).catch(() => {});
       await this.control.remove(owner, chat, agentChat).catch(() => {});
       throw err;
     }
-    this.db.prepare("INSERT INTO project_chats (id, project, owner, name, agent_chat, archived, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)")
-      .run(chat, project, owner, clean, agentChat, this.now());
-    await this.control.send(chat, kickoffText(clean, project, me.state, header.filter((s) => s.agent !== owner)));
     this.changed();
     return this.get(chat);
   }

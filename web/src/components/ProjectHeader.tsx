@@ -13,7 +13,7 @@ type Confirm =
  * Off and removal confirm first, naming the chats that freeze (D11, D14). In an update, inherited agents show
  * "from parent" or "set here" with "Revert to parent permission"; Off is not offered for them (D10).
  */
-export function ProjectHeader({ project, parentName, agents, onProjects, approvals = [] }: { project: HeaderProject; parentName: string | null; agents: string[]; onProjects: (p: HeaderProject[]) => void; approvals?: ApprovalItem[] }) {
+export function ProjectHeader({ project, parentName, agents, onProjects, approvals = [], onApprovals }: { project: HeaderProject; parentName: string | null; agents: string[]; onProjects: (p: HeaderProject[]) => void; approvals?: ApprovalItem[]; onApprovals?: (project: string) => void }) {
   const [adding, setAdding] = useState(false);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,7 +42,7 @@ export function ProjectHeader({ project, parentName, agents, onProjects, approva
     <div className="project-header" data-testid={`project-header-${name}`}>
       <div className="ph-title">
         <span>{parentName ? <>{parentName} <span className="muted">›</span> {name}</> : name}</span>
-        {mine.length > 0 && <span className={`badge${mine.some((i) => i.kind === "conflict") ? " warn" : ""}`} title="Waiting for approval" data-testid="ph-approvals">{mine.length}</span>}
+        {mine.length > 0 && <button type="button" className={`badge${mine.some((i) => i.kind === "conflict") ? " warn" : ""}`} title="Waiting for approval: open the Approvals tab for this project" aria-label={`${mine.length} waiting for approval in ${name}`} onClick={() => onApprovals?.(name)} data-testid="ph-approvals">{mine.length}</button>}
         <button className="ib add" aria-label={`Add an agent to ${name}`} onClick={() => setAdding((a) => !a)} data-testid="ph-add">+</button>
       </div>
       {adding && (

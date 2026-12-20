@@ -2,14 +2,14 @@ import { useEffect, useState } from "react";
 import { api, type ApprovalItem, type MergeView } from "../lib/api.ts";
 
 /** 0.4.0 P5: the global Approvals tab (D2): grouped by agent, project filter, conflicts first (D4). */
-export function Approvals({ items, onItems, onClose, onError }: { items: ApprovalItem[]; onItems: (i: ApprovalItem[]) => void; onClose: () => void; onError: (e: string) => void }) {
-  const [project, setProject] = useState("");
+export function Approvals({ items, project: initial = "", onItems, onClose, onError }: { items: ApprovalItem[]; project?: string; onItems: (i: ApprovalItem[]) => void; onClose: () => void; onError: (e: string) => void }) {
+  const [project, setProject] = useState(initial);
   const [conflict, setConflict] = useState<{ item: ApprovalItem; path: string } | null>(null);
   const run = async (fn: () => Promise<{ items: ApprovalItem[] }>) => { try { onItems((await fn()).items); return true; } catch (e) { onError((e as Error).message); return false; } };
   const shown = items.filter((i) => !project || i.project === project);
   const agents = [...new Set(shown.map((i) => i.agent))];
   const projects = [...new Set(items.map((i) => i.project))];
-  if (conflict) return <ConflictView {...conflict} onBack={() => setConflict(null)} run={run} />;
+  if (conflict) return <ConflictView {...conflict} onBack={() => setConflict(null)} run={run} onError={onError} />;
   return (
     <div className="approvals" role="dialog" aria-label="Approvals" data-testid="approvals">
       <div className="ap-top">
@@ -73,14 +73,16 @@ function Item({ item, run, onConflict }: { item: ApprovalItem; run: (fn: () => P
 }
 
 /** B4: three columns, "Use this", an editable Result, saved and committed under Mainiak's name. */
-function ConflictView({ item, path, onBack, run }: { item: ApprovalItem; path: string; onBack: () => void; run: (fn: () => Promise<{ items: ApprovalItem[] }>) => Promise<boolean> }) {
+function ConflictView({ item, path, onBack, run, onError }: { item: ApprovalItem; path: string; onBack: () => void; run: (fn: () => Promise<{ items: ApprovalItem[] }>) => Promise<boolean>; onError: (e: string) => void }) {
+  const [failed, setFailed] = useState<string | null>(null);
   const [view, setView] = useState<MergeView | null>(null);
   const [result, setResult] = useState("");
-  useEffect(() => { api.approvalFile(item.id, path).then((v) => { setView(v); setResult(v.merged); }, () => {}); }, [item.id, path]);
+  useEffect(() => { api.approvalFile(item.id, path).then((v) => { setView(v); setResult(v.merged); }, (e) => { const m = `Could not load this conflict: ${(e as Error).message}`; setFailed(m); onError(m); }); }, [item.id, path]);
   const cols: Array<[string, keyof MergeView]> = [[item.agent, "mine"], ["Last synced", "base"], ["Project now", "theirs"]];
   return (
     <div className="approvals conflict-view" role="dialog" aria-label={`Conflict ${path}`} data-testid="conflict-view">
       <div className="ap-top"><span className="label">Conflict · {path}</span><button className="link" onClick={onBack}>Back</button></div>
+      {failed && !view && <p className="muted" data-testid="cv-error">{failed}</p>}
       {view && (
         <>
           <div className="cv-cols">

@@ -20,10 +20,10 @@ type Dialog =
  * it, its chats by latest message, then its updates with theirs. Unread dots and the waiting mark roll up on a folded
  * row (D7). ⚙ opens the project's switch header (P2 D25 = A); the footer panel is retired.
  */
-export function Sidebar({ agents, current, onSelect, projects, allAgents, data, onData, onProjects, onError, foot, standing = true, approvals = [] }: {
+export function Sidebar({ agents, current, onSelect, projects, allAgents, data, onData, onProjects, onError, foot, standing = true, approvals = [], onApprovals }: {
   agents: AgentView[]; current: string | null; onSelect: (id: string) => void;
   projects: HeaderProject[]; allAgents: string[]; data: SidebarData | null; onData: (d: SidebarData) => void;
-  onProjects: (p: HeaderProject[]) => void; onError: (m: string) => void; foot: ReactNode; standing?: boolean; approvals?: ApprovalItem[];
+  onProjects: (p: HeaderProject[]) => void; onError: (m: string) => void; foot: ReactNode; standing?: boolean; approvals?: ApprovalItem[]; onApprovals?: (project: string) => void;
 }) {
   const [folded, setFolded] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem("tidal.folded") ?? "{}"); } catch { return {}; } });
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -56,6 +56,15 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
     setDragging(null);
     void run(() => api.setSidebarOrder(next));
   };
+  // Touch has no reliable HTML5 drag (Android long-press opens the browser menu): Move up / Move down in the ⋯ menu.
+  const move = (p: string, by: -1 | 1) => {
+    const i = order.indexOf(p);
+    const j = i + by;
+    if (i < 0 || j < 0 || j >= order.length) return;
+    const next = [...order];
+    [next[i], next[j]] = [next[j], next[i]];
+    void run(() => api.setSidebarOrder(next));
+  };
 
   const chatRow = (c: SidebarChat) => (
     <div key={c.id} className={`c pc${current === `pc:${c.id}` ? " on" : ""}${c.frozen ? " frozen" : ""}`} data-testid={`chat-${c.name}`}>
@@ -73,7 +82,8 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
     const r = rollup(p);
     const open = !folded[p];
     return (
-      <div key={p} className={`proj${update ? " upd" : ""}`} draggable={!update && !isArchived} onDragStart={() => setDragging(p)}
+      <div key={p} className={`proj${update ? " upd" : ""}`} draggable={!update && !isArchived} onDragStart={(e) => { e.dataTransfer?.setData("text/plain", p); setDragging(p); }} onDragEnd={() => setDragging(null)}
+        onContextMenu={(e) => e.preventDefault()}
         onDragOver={(e) => { if (!update && dragging) e.preventDefault(); }} onDrop={() => drop(p)} data-testid={`project-${p}`}>
         <div className="c prow">
           <button className="nm" onClick={() => fold(p)} aria-expanded={open}>
@@ -84,7 +94,10 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
           <Menu items={isArchived
             ? [["Unarchive", () => void run(() => api.projectAction(p, "unarchive"))], ["Delete…", () => void askDelete(p)]]
             : [["New chat…", () => setDialog({ kind: "new-chat", project: p })], ["Rename…", () => setDialog({ kind: "rename-project", project: p })],
-               ...(update ? [] : [["Archive", () => void run(() => api.projectAction(p, "archive"))] as [string, () => void]]), ["Delete…", () => void askDelete(p)]]} />
+               ...(update ? [] : [
+                 ...(order.indexOf(p) > 0 ? [["Move up", () => move(p, -1)] as [string, () => void]] : []),
+                 ...(order.indexOf(p) >= 0 && order.indexOf(p) < order.length - 1 ? [["Move down", () => move(p, 1)] as [string, () => void]] : []),
+                 ["Archive", () => void run(() => api.projectAction(p, "archive"))] as [string, () => void]]), ["Delete…", () => void askDelete(p)]]} />
         </div>
         {open && <div className="kids">
           {chatsOf(p).map(chatRow)}
@@ -117,7 +130,7 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
         </>}
       </div>
       <div className="foot">{foot}</div>
-      {dialog && <SidebarDialog dialog={dialog} projects={projects} allAgents={allAgents} onClose={() => setDialog(null)} run={run} onProjects={onProjects} approvals={approvals} />}
+      {dialog && <SidebarDialog dialog={dialog} projects={projects} allAgents={allAgents} onClose={() => setDialog(null)} run={run} onProjects={onProjects} approvals={approvals} onApprovals={onApprovals && ((p: string) => { setDialog(null); onApprovals(p); })} />}
     </aside>
   );
 }
@@ -135,21 +148,27 @@ function Menu({ items }: { items: Array<[string, () => void]> }) {
 }
 
 /** D2, D4, D8 dialogs: new chat (named here), new project, renames, typed deletes, and the switch header (D25 = A). */
-function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, onProjects, approvals }: {
+function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, onProjects, approvals, onApprovals }: {
   dialog: Dialog; projects: HeaderProject[]; allAgents: string[]; onClose: () => void;
-  run: (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => Promise<boolean>; onProjects: (p: HeaderProject[]) => void; approvals: ApprovalItem[];
+  run: (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => Promise<boolean>; onProjects: (p: HeaderProject[]) => void; approvals: ApprovalItem[]; onApprovals?: (project: string) => void;
 }) {
   const header = "project" in d ? projects.find((p) => p.name === d.project) : undefined;
   const owners = header?.switches.filter((s) => s.state !== "off").map((s) => s.agent) ?? [];
   const [text, setText] = useState(d.kind === "rename-project" ? d.project : d.kind === "rename-chat" ? d.chat.name : "");
   const [owner, setOwner] = useState(owners[0] ?? "");
   const [parent, setParent] = useState("");
-  const go = async (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => { if (await run(fn)) onClose(); };
+  // One request at a time: opening and wiring a chat can take seconds, and a second press made a second chat.
+  const [busy, setBusy] = useState(false);
+  const go = async (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => {
+    if (busy) return;
+    setBusy(true);
+    try { if (await run(fn)) onClose(); } finally { setBusy(false); }
+  };
   let body: ReactNode;
   let action: [string, () => void, boolean] | null = null;
   switch (d.kind) {
     case "switches":
-      body = header ? <ProjectHeader project={header} parentName={header.parent} agents={allAgents} onProjects={onProjects} approvals={approvals} /> : <p className="muted">No such project.</p>;
+      body = header ? <ProjectHeader project={header} parentName={header.parent} agents={allAgents} onProjects={onProjects} approvals={approvals} onApprovals={onApprovals} /> : <p className="muted">No such project.</p>;
       break;
     case "new-chat":
       body = owners.length
@@ -190,7 +209,7 @@ function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, onProject
       {body}
       <div className="ph-actions">
         <button onClick={onClose} data-testid="dialog-close">{action ? "Cancel" : "Done"}</button>
-        {action && <button className={action[0] === "Delete" ? "danger" : "primary"} disabled={action[2]} onClick={action[1]} data-testid="dialog-go">{action[0]}</button>}
+        {action && <button className={action[0] === "Delete" ? "danger" : "primary"} disabled={action[2] || busy} onClick={action[1]} data-testid="dialog-go">{busy ? "Working…" : action[0]}</button>}
       </div>
     </div></>,
     document.body,

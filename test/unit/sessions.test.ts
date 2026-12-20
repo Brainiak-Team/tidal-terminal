@@ -49,6 +49,24 @@ describe("NanoClaw session reader (0.4.0 P1 D8, D10, D12)", () => {
     } finally { t.done(); }
   });
 
+  it("D12 tail ends with the reply: a delivery after the last heartbeat turns the light off; a mid-turn send does not", () => {
+    const t = tempHome();
+    try {
+      const s = makeSession(t.home, "s");
+      const r = new SessionReader(t.home);
+      s.inbound("m", { status: "completed" }); s.ack("m", "completed");
+      // Mid-turn acknowledgment, then more model events: still working.
+      s.reply("o1", "m", { at: new Date(NOW - 10_000).toISOString() });
+      s.heartbeat(NOW - 5_000);
+      expect(isWorking(r.snapshot("s", NOW), NOW)).toBe(true);
+      // Final reply delivered after the last heartbeat: idle at once, not 20 s later.
+      s.reply("o2", "m", { at: new Date(NOW - 4_000).toISOString() });
+      expect(r.snapshot("s", NOW).lastDelivered).toBe(NOW - 4_000);
+      expect(isWorking(r.snapshot("s", NOW), NOW)).toBe(false);
+      s.close();
+    } finally { t.done(); }
+  });
+
   it("D9 blockage inputs: retries from the 2nd failure, undelivered since the last good delivery", () => {
     const t = tempHome();
     try {

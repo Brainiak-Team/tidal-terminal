@@ -30,6 +30,8 @@ export interface SessionSnapshot {
   tool: string | null;
   /** Last touch of `.heartbeat` (every model event in a turn), epoch ms. */
   heartbeat: number | null;
+  /** Last successful delivery of any reply, epoch ms. A delivery after the last heartbeat means the turn has ended. */
+  lastDelivered: number | null;
   /** Outbound messages whose delivery failed, newer than the last good delivery. */
   undelivered: number;
 }
@@ -87,7 +89,7 @@ export class SessionReader {
   /** The live state of one session (P1 D12). `now` is epoch ms. */
   snapshot(path: string, now = Date.now()): SessionSnapshot {
     const dir = join(this.root, path);
-    const snap: SessionSnapshot = { path, claimed: 0, due: 0, retrying: 0, tool: null, heartbeat: null, undelivered: 0 };
+    const snap: SessionSnapshot = { path, claimed: 0, due: 0, retrying: 0, tool: null, heartbeat: null, lastDelivered: null, undelivered: 0 };
     try { snap.heartbeat = statSync(join(dir, HEARTBEAT)).mtimeMs; } catch { /* no heartbeat yet */ }
 
     const out = open(join(dir, OUTBOUND));
@@ -118,6 +120,7 @@ export class SessionReader {
         const failed = inb.prepare("SELECT COUNT(*) AS n FROM delivered WHERE status = 'failed' AND (? IS NULL OR delivered_at > ?)")
           .get(lastGood.t, lastGood.t) as { n: number };
         snap.undelivered = failed.n;
+        if (lastGood.t) { const t = Date.parse(lastGood.t); if (!Number.isNaN(t)) snap.lastDelivered = t; }
       }
     } finally { inb.close(); }
     return snap;
@@ -175,7 +178,12 @@ export class SessionReader {
   }
 }
 
-/** P1 D12: working = claimed, or due and unclaimed, or a tool in flight, or a heartbeat within the tail. */
+/**
+ * P1 D12: working = claimed, or due and unclaimed, or a tool in flight, or a heartbeat within the tail.
+ * The tail ends early once a reply is delivered after the last heartbeat: the turn is over, so the light
+ * goes out with the reply instead of ~20 s later. A mid-turn send is followed by more heartbeats and stays lit.
+ */
 export function isWorking(s: SessionSnapshot, now = Date.now(), tailMs = HEARTBEAT_TAIL_MS): boolean {
-  return s.claimed > 0 || s.due > 0 || s.tool !== null || (s.heartbeat !== null && now - s.heartbeat <= tailMs);
+  const tail = s.heartbeat !== null && now - s.heartbeat <= tailMs && (s.lastDelivered === null || s.heartbeat > s.lastDelivered);
+  return s.claimed > 0 || s.due > 0 || s.tool !== null || tail;
 }

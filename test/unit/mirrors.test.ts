@@ -195,6 +195,21 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
     } finally { s.done(); }
   });
 
+  it("a project folder deleted outside the app is cleared from the mirror at the next turn end (host result §3)", () => {
+    const s = setup();
+    try {
+      s.switches.add("TT", "regalis");
+      s.mirrors.outside("regalis");
+      expect(existsSync(s.m("regalis", "TT", "U", "_project.md"))).toBe(true);
+      writeFileSync(s.m("regalis", "mine.md"), "scratch\n");
+      rmSync(join(s.store.root, "TT"), { recursive: true, force: true });
+      s.store.commitAll("Obsidian edits", OBSIDIAN_AUTHOR);
+      s.mirrors.turnEnd("regalis");
+      expect(existsSync(s.m("regalis", "TT"))).toBe(false);
+      expect(readFileSync(s.m("regalis", "mine.md"), "utf8")).toBe("scratch\n");
+    } finally { s.done(); }
+  });
+
   it("T10 (mirror): remove clears the copy after queuing edits; repo untouched; re-add restores a fresh copy", () => {
     const s = setup();
     try {
@@ -226,6 +241,22 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
       expect(r.committed).toEqual([]);
       expect(s.mirrors.items("alleniak")[0]).toMatchObject({ kind: "conflict" });
       expect(readFileSync(s.m("alleniak", "TT", "plan.md"), "utf8")).toBe("mine\n");
+    } finally { s.done(); }
+  });
+
+  it("a Direct conflict on an uncommitted outside edit opens on the conflict screen straight away (0.4.0 host fix)", () => {
+    const s = setup();
+    try {
+      s.switches.add("TT", "alleniak");
+      s.switches.set("TT", "alleniak", "direct");
+      s.mirrors.outside("alleniak");
+      writeFileSync(s.m("alleniak", "TT", "plan.md"), "mine\n");
+      // Obsidian saved the file but its batch commit has not run yet.
+      writeFileSync(join(s.store.root, "TT/plan.md"), "theirs\n");
+      s.mirrors.turnEnd("alleniak");
+      const c = s.mirrors.items("alleniak")[0];
+      expect(c).toMatchObject({ kind: "conflict" });
+      expect(s.mirrors.merge(c.id, "TT/plan.md")).toMatchObject({ mine: "mine\n", theirs: "theirs\n" });
     } finally { s.done(); }
   });
 

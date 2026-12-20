@@ -23,7 +23,8 @@ button:disabled:hover{background:var(--raise)}
 .lv .t.f{stroke-dasharray:6 90;stroke-width:2.2;opacity:1;filter:drop-shadow(0 0 3px var(--signal));animation:run 2.6s linear infinite}
 .lv .hn{fill:var(--signal);filter:drop-shadow(0 0 4px var(--signal))}
 @keyframes run{to{stroke-dashoffset:-96}}
-.app.wide>:not(.circ){position:relative;z-index:1}
+/* Overlays keep position:fixed; as grid items they fell into a new row off the left edge (0.4.0 hand test). */
+.app.wide>:not(.circ,.approvals,.settings,.scrim,.toast){position:relative;z-index:1}
 [data-theme=dark]:not([data-motion=reduce]) .app.wide :is(.side,.chat){background:color-mix(in srgb,var(--frame) 80%,transparent);backdrop-filter:blur(1px)}
 
 /* strip (D22, D23, HTML 13) */
@@ -284,3 +285,4 @@ button:disabled:hover{background:var(--raise)}
 .ap-actions input{flex:1}.badge{display:inline-block;margin-left:4px;min-width:16px;padding:0 4px;border-radius:8px;background:var(--line);font-size:11px;text-align:center}.badge.warn{background:#c77;color:#fff}
 .cv-cols{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.cv-col pre{margin:0;max-height:220px;overflow:auto;font-size:12px;white-space:pre-wrap;border:1px solid var(--line);border-radius:6px;padding:6px}
 .conflict-view textarea{width:100%;font-family:var(--mono,monospace);font-size:12px}
+button.badge{border:0;cursor:pointer;font-family:inherit;line-height:inherit;color:inherit;padding:0 4px}button.badge.warn{color:#fff}

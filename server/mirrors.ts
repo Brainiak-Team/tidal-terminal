@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { chmodLock, type MirrorLock } from "./mirror-lock.ts";
 import type { Author, Project, ProjectStore } from "./projects.ts";
@@ -157,6 +157,7 @@ export class Mirrors {
       this.clearProject(agent, path, projects);
       result.cleared.push(path.name);
     }
+    this.clearVanished(agent, projects);
     // P5 D5: held files repeat their note every turn until Mainiak resolves them.
     const heldPaths = this.items(agent).filter((i) => i.status === "open" && i.kind === "conflict").flatMap((i) => i.files.map((f) => f.path));
     if (heldPaths.length) this.note(agent, `Held: ${heldPaths.join(", ")} changed in the project while you edited. Your version is kept here and the project keeps its own until Mainiak resolves the conflict.`);
@@ -326,7 +327,8 @@ export class Mirrors {
       if (repoNow !== base || repoHead !== base) {
         const owner = ownerOf(path, projects)!.name;
         const list = conflicts.get(owner) ?? [];
-        list.push({ path, base, proposed: this.mirrorBlob(agent, path), theirs: repoNow });
+        // The working version must exist as a git object, or merge() cannot show it until the next Obsidian commit.
+        list.push({ path, base, proposed: this.mirrorBlob(agent, path), theirs: repoNow && this.keepWorking(path) });
         conflicts.set(owner, list);
         continue;
       }
@@ -458,6 +460,26 @@ export class Mirrors {
   }
 
   /** Projects with recorded files in the mirror. */
+  /**
+   * A project removed outside the app (its folder deleted in Obsidian) never appears in `held()` again, so its copy
+   * would stay in the mirror for good (host result §3). Files the server copied out that no project owns now go,
+   * with any folder left empty.
+   */
+  private clearVanished(agent: string, projects: Project[]): void {
+    const root = this.dir(agent);
+    for (const { path } of this.db.prepare("SELECT path FROM mirror_files WHERE agent = ?").all(agent) as Array<{ path: string }>) {
+      if (ownerOf(path, projects)) continue;
+      this.db.prepare("DELETE FROM mirror_files WHERE agent = ? AND path = ?").run(agent, path);
+      const file = join(root, path);
+      if (!file.startsWith(root + "/")) continue;
+      rmSync(file, { force: true });
+      for (let dir = dirname(file); dir.startsWith(root + "/"); dir = dirname(dir)) {
+        if (!existsSync(dir) || readdirSync(dir).length) break;
+        rmdirSync(dir);
+      }
+    }
+  }
+
   private recordedProjects(agent: string, projects: Project[]): Project[] {
     const out = new Map<string, Project>();
     for (const r of this.db.prepare("SELECT path FROM mirror_files WHERE agent = ?").all(agent) as Array<{ path: string }>) {

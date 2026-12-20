@@ -4,8 +4,7 @@
  *
  * Tidal Terminal appends one JSON line per note to `<mirror>/.tidal/notes.jsonl` (mounted at
  * `/workspace/extra/projects/.tidal/notes.jsonl`). This takes the notes and returns the prompt with a short prefix.
- * No notes, no file, or an unreadable file: the prompt goes through unchanged (fail open). Matches the host copy
- * (NanoClaw ff8d1871).
+ * No notes, no file, or an unreadable file: the prompt goes through unchanged (fail open).
  */
 import { readdirSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -37,7 +36,8 @@ export function takeNotes(file: string = NOTES_PATH): string[] {
 }
 
 export function withProjectNotes(prompt: string, file: string = NOTES_PATH): string {
-  const notes = takeNotes(file);
+  // A repeating note (P5 D5 held files) can pile up while the agent is idle: show each text once.
+  const notes = [...new Set(takeNotes(file).map((n) => n.replace(/\s+/g, " ")))];
   if (!notes.length) return prompt;
-  return `[Projects — ${notes.map((n) => n.replace(/\s+/g, " ")).join(" · ")} (see /workspace/extra/projects/_access.md)]\n\n${prompt}`;
+  return `[Projects — ${notes.join(" · ")} (see /workspace/extra/projects/_access.md)]\n\n${prompt}`;
 }
