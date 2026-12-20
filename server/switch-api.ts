@@ -49,6 +49,12 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
 
   app.get("/api/projects", async () => ({ projects: view(), agents: agents() }));
   if (chats) registerChatRoutes(app, chats, fail);
+  /** D8: a new project or update; it lands at the end of the order with no agents. */
+  app.post<{ Body: { name?: unknown; parent?: unknown } }>("/api/projects", async (req) => run(() => {
+    const parent = typeof req.body?.parent === "string" && req.body.parent ? store.list().find((p) => p.name === req.body.parent && !p.parent) : undefined;
+    if (req.body?.parent && !parent) throw new ProjectError("an update goes under a top-level project");
+    store.create(typeof req.body?.name === "string" ? req.body.name : "", { parent: parent?.path });
+  }));
 
   /** What a confirmation must name before Off or remove (D11, D14): owned chats and, for removal, child projects left. */
   app.get<{ Params: { project: string; agent: string } }>("/api/projects/:project/switches/:agent/impact", async (req) => {

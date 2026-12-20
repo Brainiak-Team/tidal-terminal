@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { createPortal } from "react-dom";
 import { api, type HeaderProject, type SwitchState } from "../lib/api.ts";
 
 const LABEL: Record<SwitchState, string> = { direct: "Direct", approval: "Approval", readonly: "Read-only", off: "Off" };
@@ -110,19 +109,5 @@ export function ProjectHeader({ project, parentName, agents, onProjects }: { pro
         </div>
       )}
     </div>
-  );
-}
-
-/** Interim home for the headers until P3's project screens: a panel listing every project with its header. */
-export function ProjectsPanel({ projects, agents, onProjects, onClose }: { projects: HeaderProject[]; agents: string[]; onProjects: (p: HeaderProject[]) => void; onClose: () => void }) {
-  // On the body: a filtered ancestor would otherwise become the fixed panel's containing block.
-  return createPortal(
-    <><div className="scrim top" onClick={onClose} /><div className="settings projects-panel" role="dialog" aria-label="Projects">
-      <div className="label">Projects</div>
-      {projects.map((p) => <ProjectHeader key={p.path} project={p} parentName={p.parent} agents={agents} onProjects={onProjects} />)}
-      {!projects.length && <div className="muted">No projects.</div>}
-      <button className="done" onClick={onClose}>Done</button>
-    </div></>,
-    document.body,
   );
 }

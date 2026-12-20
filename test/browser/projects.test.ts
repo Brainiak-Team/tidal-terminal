@@ -74,16 +74,13 @@ describe("project header (0.4.0 P2 T11)", () => {
     page.on("pageerror", (e) => console.error("pageerror:", e));
     await page.setViewport({ width: 1280, height: 900 });
     await page.goto(base, { waitUntil: "networkidle0" });
-    await page.click('[data-testid="projects-open"]');
+    // P2 D25 = A: the switch header opens from ⚙ on the sidebar project row.
+    await page.click('[data-testid="gear-Tidal Terminal"]');
     const top = '[data-testid="project-header-Tidal Terminal"]';
     const child = '[data-testid="project-header-0.4.0 Projects"]';
     await page.waitForSelector(top);
     expect(await pressed(page, "ph-alleniak-direct")).toBe("true");
     expect(await pressed(page, "ph-picta-readonly")).toBe("true");
-    // Update: inherited "from parent" / "set here" with revert; no Off for inherited; "added here".
-    expect(await text(page, child)).toMatch(/regalis · set here[\s\S]*Revert to parent permission/);
-    expect(await text(page, child)).toMatch(/crispatus · added here/);
-    expect(await page.$(`${child} [data-testid="ph-alleniak-off"]`)).toBeNull();
     // "+" lignorum (no mount, mid-turn): setting up — waiting for approval.
     await page.click(`${top} [data-testid="ph-add"]`);
     await page.click(`${top} [data-testid="ph-pick-lignorum"]`);
@@ -111,6 +108,13 @@ describe("project header (0.4.0 P2 T11)", () => {
     await until(async () => (await pressed(page, "ph-regalis-off").catch(() => null)) === "true", 3000, "off shown");
     // Revert in the update (regalis back on first, set here returns).
     switches.set("Tidal Terminal", "regalis", "approval");
+    await page.click('[data-testid="project-dialog"] [data-testid="dialog-close"]');
+    await page.click('[data-testid="gear-0.4.0 Projects"]');
+    await page.waitForSelector(child);
+    // Update: inherited "from parent" / "set here" with revert; no Off for inherited; "added here".
+    expect(await text(page, child)).toMatch(/regalis · set here[\s\S]*Revert to parent permission/);
+    expect(await text(page, child)).toMatch(/crispatus · added here/);
+    expect(await page.$(`${child} [data-testid="ph-alleniak-off"]`)).toBeNull();
     await page.waitForSelector(`${child} [data-testid="ph-revert-regalis"]`);
     await page.click(`${child} [data-testid="ph-revert-regalis"]`);
     await until(() => switches.list("0.4.0 Projects").find((s) => s.agent === "regalis")?.source === "from parent", 3000, "reverted");

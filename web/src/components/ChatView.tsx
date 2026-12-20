@@ -11,8 +11,10 @@ import { SendPulse } from "./SendPulse.tsx";
  * A standing chat (D17, D24). Header: the agent card only, glyph, light and state (D2). Messages live from the
  * stream; cards answered here or anywhere show the chosen button (D4).
  */
-export function ChatView({ agent, identity, messages, loading, compact, touch, sideOpen, returnSends, onMenu, onToggleSide, onAgents, onChat, onPress, onSend, onRetry }: {
+export function ChatView({ agent, identity, messages, loading, compact, touch, sideOpen, returnSends, onMenu, onToggleSide, onAgents, onChat, onPress, onSend, onRetry, project }: {
   agent: AgentView; identity: string; messages: ChatMessage[]; loading: boolean; compact: boolean; touch: boolean; sideOpen: boolean;
+  /** 0.4.0 P3: a project chat. Frozen (owner Off or out, D11) and archived chats (D2) are readable, with no composer. */
+  project?: { name: string; project: string; frozen: boolean; archived: boolean };
   returnSends: boolean;
   onMenu: () => void; onToggleSide: () => void; onAgents: () => void; onChat: () => void; onPress: (m: Message, button: string) => Promise<void>;
   onSend: (text: string) => void; onRetry: (m: ChatMessage) => void;
@@ -58,7 +60,7 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
 
   const label = `# ${agent.id}`;
   return (
-    <section ref={section} className="chat" aria-label={`Standing chat with ${agent.id}`}>
+    <section ref={section} className="chat" aria-label={project ? `Project chat ${project.name}` : `Standing chat with ${agent.id}`}>
       <header className="bar">
         {compact
           ? <button className="ib" onClick={onMenu} aria-label="Agents" data-testid="menu"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" /></svg></button>
@@ -67,8 +69,8 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
             </button>}
         <Glyph code={agent.glyph} light={agent.light} state={agent.state} />
         <div className="ttl">
-          <b>{label}</b>
-          <small>standing chat · {statusLabel(agent)}</small>
+          <b>{project ? project.name : label}</b>
+          <small>{project ? `${project.project} · ${agent.id} · ${project.archived ? "archived" : project.frozen ? "frozen" : statusLabel(agent)}` : `standing chat · ${statusLabel(agent)}`}</small>
         </div>
       </header>
       <SendPulse pulse={pulse} id={pulseId} />
@@ -80,7 +82,9 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
           <MessageView key={m.id} message={m} identity={identity} agent={agent.id} glyph={agent.glyph} isSeen={isSeen} chosen={chosen.get(m.id) ?? null} onPress={onPress} onRetry={onRetry} />
         ))}
       </div>
-      <Composer key={agent.id} identity={identity} chat={agent.chat} label={label} touch={touch} returnSends={returnSends} sending={pulse === "sending"} onSend={onSend} onAgents={onAgents} onChat={onChat} />
+      {project && (project.archived || project.frozen)
+        ? <div className="frozen-note muted" data-testid="chat-frozen">{project.archived ? "Archived: readable, no new messages. Unarchive from the sidebar." : `Frozen: ${agent.id} is Off or out of ${project.project}. Readable until switched back on.`}</div>
+        : <Composer key={`${agent.id}/${agent.chat}`} identity={identity} chat={agent.chat} label={label} touch={touch} returnSends={returnSends} sending={pulse === "sending"} onSend={onSend} onAgents={onAgents} onChat={onChat} />}
     </section>
   );
 }

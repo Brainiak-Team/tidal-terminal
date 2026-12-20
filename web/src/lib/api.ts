@@ -3,6 +3,11 @@ import type { IdentityStatus, Message, MessageFile, Reaction } from "../../../se
 import type { AgentView } from "../../../server/standing.ts";
 import type { HeaderProject } from "../../../server/switch-api.ts";
 import type { SwitchState } from "../../../server/switches.ts";
+import type { ProjectChat } from "../../../server/chats.ts";
+
+/** 0.4.0 P3: the sidebar's state from the server. */
+export interface SidebarChat extends ProjectChat { frozen: boolean; lastMessageAt: number }
+export interface SidebarData { order: string[]; archivedProjects: string[]; chats: SidebarChat[] }
 
 export type { AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
 /** A message as the chat shows it: from history, or `local`, a send history does not hold yet (D1). */
@@ -46,6 +51,17 @@ export const api = {
   revert: (project: string, agent: string) => call<{ projects: HeaderProject[] }>(`${swPath(project, agent)}/revert`, json("POST", {})),
   removeAgent: (project: string, agent: string) => call<{ projects: HeaderProject[] }>(swPath(project, agent), { method: "DELETE" }),
   impact: (project: string, agent: string) => call<{ chats: string[]; children: string[] }>(`${swPath(project, agent)}/impact`),
+  sidebar: () => call<SidebarData>("/api/sidebar"),
+  setSidebarOrder: (order: string[]) => call<SidebarData>("/api/sidebar/order", json("PUT", { order })),
+  newChat: (project: string, owner: string, name: string) => call<SidebarData>("/api/chats", json("POST", { project, owner, name })),
+  chatAction: (id: string, action: "archive" | "unarchive") => call<SidebarData>(`/api/chats/${encodeURIComponent(id)}/${action}`, json("POST", {})),
+  renameChat: (id: string, name: string) => call<SidebarData>(`/api/chats/${encodeURIComponent(id)}`, json("PUT", { name })),
+  deleteChat: (id: string, confirm: string) => call<SidebarData>(`/api/chats/${encodeURIComponent(id)}`, json("DELETE", { confirm })),
+  newProject: (name: string, parent: string | null) => call<{ projects: HeaderProject[] }>("/api/projects", json("POST", { name, parent })),
+  projectAction: (project: string, action: "archive" | "unarchive") => call<SidebarData>(`/api/projects/${encodeURIComponent(project)}/${action}`, json("POST", {})),
+  renameProject: (project: string, name: string) => call<SidebarData>(`/api/projects/${encodeURIComponent(project)}/name`, json("PUT", { name })),
+  deleteImpact: (project: string) => call<{ updates: string[]; chats: string[] }>(`/api/projects/${encodeURIComponent(project)}/delete-impact`),
+  deleteProject: (project: string, confirm: string) => call<SidebarData>(`/api/projects/${encodeURIComponent(project)}`, json("DELETE", { confirm })),
   restartNow: (agent: string) => call<{ projects: HeaderProject[] }>(`/api/agents/${encodeURIComponent(agent)}/restart-now`, json("POST", {})),
 };
 

@@ -3,10 +3,10 @@ import { Circuitry } from "./components/Circuitry.tsx";
 import { ChatView } from "./components/ChatView.tsx";
 import { Drawer } from "./components/Drawer.tsx";
 import { Glyph } from "./components/Glyph.tsx";
-import { ProjectsPanel } from "./components/ProjectHeader.tsx";
+import { markSeen, Sidebar } from "./components/Sidebar.tsx";
 import { SettingsPanel } from "./components/Settings.tsx";
 import { Strip } from "./components/Strip.tsx";
-import { api, openStream, type AgentView, type ChatMessage, type HeaderProject, type Message } from "./lib/api.ts";
+import { api, openStream, type AgentView, type ChatMessage, type HeaderProject, type Message, type SidebarData } from "./lib/api.ts";
 import { newPending, prune, withPending, type PendingSend } from "./lib/delivery.ts";
 import { statusLabel } from "./lib/glyphs.ts";
 import { useDeviceSettings, useLayout } from "./lib/settings.ts";
@@ -34,8 +34,12 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   // 0.4.0 P2 B6: project headers (null = projects off on this server).
   const [projects, setProjects] = useState<{ projects: HeaderProject[]; agents: string[] } | null>(null);
-  const [projectsOpen, setProjectsOpen] = useState(false);
-  const loadProjects = useCallback(() => { api.projects().then(setProjects, () => setProjects(null)); }, []);
+  // 0.4.0 P3: the sidebar's chats, order and archive (null = no project chats on this server).
+  const [sidebar, setSidebar] = useState<SidebarData | null>(null);
+  const loadProjects = useCallback(() => {
+    api.projects().then(setProjects, () => setProjects(null));
+    api.sidebar().then(setSidebar, () => setSidebar(null));
+  }, []);
   useEffect(loadProjects, [loadProjects]);
 
   useEffect(() => openStream((m) => {
@@ -45,7 +49,11 @@ export function App() {
   }, setLive), [loadProjects]);
 
   // First time: the first agent in his strip; after that, the last standing chat (§7).
-  const agent = agents.find((a) => a.id === current) ?? agents[0] ?? null;
+  // A project chat ("pc:<id>") shows with its owner's card and the project chat's id (P3 D1).
+  const projectChat = current?.startsWith("pc:") ? sidebar?.chats.find((c) => c.id === current.slice(3)) ?? null : null;
+  const owner = projectChat ? agents.find((a) => a.id === projectChat.owner) : undefined;
+  const agent = projectChat && owner ? { ...owner, chat: projectChat.id, unread: false } : agents.find((a) => a.id === current) ?? agents[0] ?? null;
+  useEffect(() => { if (projectChat) markSeen(projectChat.id, projectChat.lastMessageAt); }, [projectChat?.id, projectChat?.lastMessageAt]);
   const key = identity && agent ? `${identity}/${agent.chat}` : null;
 
   useEffect(() => {
@@ -67,7 +75,7 @@ export function App() {
     return () => document.removeEventListener("visibilitychange", on);
   }, []);
   useEffect(() => {
-    if (agent?.unread && visible && live) api.seen(agent.id).catch(() => { /* next change retries */ });
+    if (!projectChat && agent?.unread && visible && live) api.seen(agent.id).catch(() => { /* next change retries */ });
   }, [agent?.id, agent?.unread, visible, live]);
 
   // History now holding a pending send replaces it; the daemon's delivery governs from there (D1).
@@ -142,32 +150,25 @@ export function App() {
 
   const closeDrawer = useCallback(() => setDrawer(false), []);
   const compact = layout === "compact";
-  const settingsButton = <>{projects && <button className="link" onClick={() => setProjectsOpen(true)} data-testid="projects-open">Projects</button>}<button className="link" onClick={() => setSettingsOpen(true)}>Settings</button></>;
+  const settingsButton = <button className="link" onClick={() => setSettingsOpen(true)}>Settings</button>;
+  const foot = <>{settingsButton}<span className="mono muted">{live ? "live" : "reconnecting"}</span></>;
+  const sideProps = {
+    agents, current: projectChat ? current : agent?.id ?? null, onSelect: select, projects: projects?.projects ?? [], allAgents: projects?.agents ?? [],
+    data: sidebar, onData: setSidebar, onProjects: (p: HeaderProject[]) => setProjects((x) => (x ? { ...x, projects: p } : x)), onError: setError, foot,
+  };
 
   return (
     <div className={`app ${layout}${side || compact ? "" : " noside"}`}>
       {!compact && <Circuitry watch={`${agent?.id}/${side}/${agents.length}`} />}
       {!compact && <Strip agents={agents} current={agent?.id ?? null} onSelect={select} onReorder={reorder} />}
-      {!compact && side && (
-        <aside className="side">
-          <div className="top"><span className="label">Standing chats</span></div>
-          <div className="tree">
-            {agents.map((a) => (
-              <button key={a.id} className={`c${a.id === agent?.id ? " on" : ""}`} onClick={() => select(a.id)}>
-                <span className="nm"><Glyph code={a.glyph} light={a.light} state={a.state} unread={a.unread} size="sm" /># {a.id}</span>
-                <span>{statusLabel(a)}</span>
-              </button>
-            ))}
-          </div>
-          <div className="foot">{settingsButton}<span className="mono muted">{live ? "live" : "reconnecting"}</span></div>
-        </aside>
-      )}
+      {!compact && side && <Sidebar {...sideProps} />}
       {agent && identity ? (
         <ChatView
           agent={agent} identity={identity} messages={shown} loading={loading}
           compact={compact} touch={touch} sideOpen={side} returnSends={settings.returnSends} onSend={send} onRetry={(m) => void retry(m)}
           onMenu={() => setDrawer(true)} onToggleSide={() => setSide((s) => !s)}
           onAgents={() => setDrawer(true)} onChat={closeDrawer} onPress={press}
+          project={projectChat ? { name: projectChat.name, project: projectChat.project, frozen: projectChat.frozen, archived: projectChat.archived } : undefined}
         />
       ) : (
         <section className="chat"><div className="empty label">{live ? "no standing chats configured" : "connecting"}</div></section>
@@ -179,11 +180,10 @@ export function App() {
             <button className="ib" onClick={closeDrawer} aria-label="Close" data-testid="drawer-close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg></button>
           </div>
           <Strip agents={agents} current={agent?.id ?? null} onSelect={select} variant="grid" />
-          <div className="foot">{settingsButton}<span className="mono muted">{live ? "live" : "reconnecting"}</span></div>
+          {projects ? <Sidebar {...sideProps} standing={false} /> : <div className="foot">{foot}</div>}
         </Drawer>
       )}
       {(error || !live) && <div className={`toast${error ? " err" : ""}`} role="status" onClick={() => setError(null)}>{error ?? "reconnecting"}</div>}
-      {projectsOpen && projects && <><ProjectsPanel projects={projects.projects} agents={projects.agents} onProjects={(p) => setProjects((x) => (x ? { ...x, projects: p } : x))} onClose={() => setProjectsOpen(false)} /></>}
       {settingsOpen && <><div className="scrim top" onClick={() => setSettingsOpen(false)} /><SettingsPanel settings={settings} touch={touch} onChange={setSettings} onClose={() => setSettingsOpen(false)} /></>}
     </div>
   );

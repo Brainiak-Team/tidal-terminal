@@ -1,0 +1,201 @@
+import { useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { api, type AgentView, type HeaderProject, type SidebarChat, type SidebarData } from "../lib/api.ts";
+import { statusLabel } from "../lib/glyphs.ts";
+import { Glyph } from "./Glyph.tsx";
+import { ProjectHeader } from "./ProjectHeader.tsx";
+
+const SEEN = "tidal.chatSeen";
+type Seen = Record<string, number>;
+export const loadSeen = (): Seen => { try { return JSON.parse(localStorage.getItem(SEEN) ?? "{}") as Seen; } catch { return {}; } };
+export const markSeen = (id: string, at: number) => { const s = loadSeen(); s[id] = Math.max(s[id] ?? 0, at); localStorage.setItem(SEEN, JSON.stringify(s)); };
+
+type Dialog =
+  | { kind: "new-chat"; project: string }
+  | { kind: "new-project" }
+  | { kind: "rename-project"; project: string }
+  | { kind: "delete-project"; project: string; updates: string[]; chats: string[] }
+  | { kind: "rename-chat"; chat: SidebarChat }
+  | { kind: "delete-chat"; chat: SidebarChat }
+  | { kind: "switches"; project: string };
+
+/**
+ * 0.4.0 P3 sidebar (mockup 1): standing chats, then projects in Mainiak's drag order (D3). A project row folds; inside
+ * it, its chats by latest message, then its updates with theirs. Unread dots and the waiting mark roll up on a folded
+ * row (D7). ⚙ opens the project's switch header (P2 D25 = A); the footer panel is retired.
+ */
+export function Sidebar({ agents, current, onSelect, projects, allAgents, data, onData, onProjects, onError, foot, standing = true }: {
+  agents: AgentView[]; current: string | null; onSelect: (id: string) => void;
+  projects: HeaderProject[]; allAgents: string[]; data: SidebarData | null; onData: (d: SidebarData) => void;
+  onProjects: (p: HeaderProject[]) => void; onError: (m: string) => void; foot: ReactNode; standing?: boolean;
+}) {
+  const [folded, setFolded] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem("tidal.folded") ?? "{}"); } catch { return {}; } });
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const seen = loadSeen();
+  const run = async (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => {
+    try { const r = await fn(); if ("order" in r) onData(r); else onProjects(r.projects); return true; } catch (e) { onError((e as Error).message); return false; }
+  };
+  const fold = (p: string) => setFolded((f) => { const n = { ...f, [p]: !f[p] }; localStorage.setItem("tidal.folded", JSON.stringify(n)); return n; });
+  const agentOf = (id: string) => agents.find((a) => a.id === id);
+
+  const chatsOf = (p: string, archived = false) => (data?.chats ?? []).filter((c) => c.project === p && c.archived === archived).sort((a, b) => b.lastMessageAt - a.lastMessageAt);
+  const unread = (c: SidebarChat) => c.id !== current?.slice(3) && c.lastMessageAt > (seen[c.id] ?? c.createdAt);
+  const waiting = (c: SidebarChat) => agentOf(c.owner)?.light === "waiting";
+  const updatesOf = (p: string) => projects.filter((x) => x.parent === p);
+  const family = (p: string) => [p, ...updatesOf(p).map((u) => u.name)];
+  const rollup = (p: string) => {
+    const all = family(p).flatMap((n) => chatsOf(n));
+    return { unread: all.some(unread), waiting: all.some(waiting) };
+  };
+  const archived = new Set(data?.archivedProjects ?? []);
+  const order = (data?.order ?? projects.filter((p) => !p.parent).map((p) => p.name)).filter((n) => !archived.has(n));
+
+  const drop = (target: string) => {
+    if (!dragging || dragging === target) return;
+    const next = order.filter((n) => n !== dragging);
+    next.splice(next.indexOf(target), 0, dragging);
+    setDragging(null);
+    void run(() => api.setSidebarOrder(next));
+  };
+
+  const chatRow = (c: SidebarChat) => (
+    <div key={c.id} className={`c pc${current === `pc:${c.id}` ? " on" : ""}${c.frozen ? " frozen" : ""}`} data-testid={`chat-${c.name}`}>
+      <button className="nm" onClick={() => onSelect(`pc:${c.id}`)}>
+        {unread(c) && <i className="dot" aria-label="unread" />}{waiting(c) && <i className="wait" aria-label="waiting">…</i>}
+        <span className="pc-name">{c.name}</span><small>{c.owner}{c.frozen ? " · frozen" : ""}</small>
+      </button>
+      <Menu items={c.archived
+        ? [["Unarchive", () => void run(() => api.chatAction(c.id, "unarchive"))], ["Delete…", () => setDialog({ kind: "delete-chat", chat: c })]]
+        : [["Rename…", () => setDialog({ kind: "rename-chat", chat: c })], ["Archive", () => void run(() => api.chatAction(c.id, "archive"))], ["Delete…", () => setDialog({ kind: "delete-chat", chat: c })]]} />
+    </div>
+  );
+
+  const projectRow = (p: string, update = false, isArchived = false) => {
+    const r = rollup(p);
+    const open = !folded[p];
+    return (
+      <div key={p} className={`proj${update ? " upd" : ""}`} draggable={!update && !isArchived} onDragStart={() => setDragging(p)}
+        onDragOver={(e) => { if (!update && dragging) e.preventDefault(); }} onDrop={() => drop(p)} data-testid={`project-${p}`}>
+        <div className="c prow">
+          <button className="nm" onClick={() => fold(p)} aria-expanded={open}>
+            <span className="caret">{open ? "▾" : "▸"}</span><span className="pc-name">{p}</span>
+            {!open && r.unread && <i className="dot" aria-label="unread" />}{!open && r.waiting && <i className="wait" aria-label="waiting">…</i>}
+          </button>
+          {!isArchived && <button className="ib gear" title="Agents and access" aria-label={`Switches for ${p}`} onClick={() => setDialog({ kind: "switches", project: p })} data-testid={`gear-${p}`}>⚙</button>}
+          <Menu items={isArchived
+            ? [["Unarchive", () => void run(() => api.projectAction(p, "unarchive"))], ["Delete…", () => void askDelete(p)]]
+            : [["New chat…", () => setDialog({ kind: "new-chat", project: p })], ["Rename…", () => setDialog({ kind: "rename-project", project: p })],
+               ...(update ? [] : [["Archive", () => void run(() => api.projectAction(p, "archive"))] as [string, () => void]]), ["Delete…", () => void askDelete(p)]]} />
+        </div>
+        {open && <div className="kids">
+          {chatsOf(p).map(chatRow)}
+          {!update && updatesOf(p).map((u) => projectRow(u.name, true, isArchived))}
+          {chatsOf(p, true).length > 0 && <details className="arch"><summary className="muted">Archived chats ({chatsOf(p, true).length})</summary>{chatsOf(p, true).map(chatRow)}</details>}
+        </div>}
+      </div>
+    );
+  };
+
+  const askDelete = async (p: string) => {
+    try { setDialog({ kind: "delete-project", project: p, ...(await api.deleteImpact(p)) }); } catch (e) { onError((e as Error).message); }
+  };
+
+  return (
+    <aside className="side">
+      {standing && <div className="top"><span className="label">Standing chats</span></div>}
+      <div className="tree">
+        {standing && agents.map((a) => (
+          <button key={a.id} className={`c${a.id === current ? " on" : ""}`} onClick={() => onSelect(a.id)}>
+            <span className="nm"><Glyph code={a.glyph} light={a.light} state={a.state} unread={a.unread} size="sm" /># {a.id}</span>
+            <span>{statusLabel(a)}</span>
+          </button>
+        ))}
+        <div className="top sub"><span className="label">Projects</span><button className="ib" aria-label="New project" title="New project" onClick={() => setDialog({ kind: "new-project" })} data-testid="new-project">+</button></div>
+        {order.map((p) => projectRow(p))}
+        {archived.size > 0 && <>
+          <button className="link muted" onClick={() => setShowArchived((s) => !s)}>Archived projects ({archived.size})</button>
+          {showArchived && [...archived].map((p) => projectRow(p, false, true))}
+        </>}
+      </div>
+      <div className="foot">{foot}</div>
+      {dialog && <SidebarDialog dialog={dialog} projects={projects} allAgents={allAgents} onClose={() => setDialog(null)} run={run} onProjects={onProjects} />}
+    </aside>
+  );
+}
+
+function Menu({ items }: { items: Array<[string, () => void]> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="menu">
+      <button className="ib" aria-label="More" onClick={() => setOpen((o) => !o)}>⋯</button>
+      {open && <span className="menu-list" onMouseLeave={() => setOpen(false)}>
+        {items.map(([label, fn]) => <button key={label} onClick={() => { setOpen(false); fn(); }}>{label}</button>)}
+      </span>}
+    </span>
+  );
+}
+
+/** D2, D4, D8 dialogs: new chat (named here), new project, renames, typed deletes, and the switch header (D25 = A). */
+function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, onProjects }: {
+  dialog: Dialog; projects: HeaderProject[]; allAgents: string[]; onClose: () => void;
+  run: (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => Promise<boolean>; onProjects: (p: HeaderProject[]) => void;
+}) {
+  const header = "project" in d ? projects.find((p) => p.name === d.project) : undefined;
+  const owners = header?.switches.filter((s) => s.state !== "off").map((s) => s.agent) ?? [];
+  const [text, setText] = useState(d.kind === "rename-project" ? d.project : d.kind === "rename-chat" ? d.chat.name : "");
+  const [owner, setOwner] = useState(owners[0] ?? "");
+  const [parent, setParent] = useState("");
+  const go = async (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => { if (await run(fn)) onClose(); };
+  let body: ReactNode;
+  let action: [string, () => void, boolean] | null = null;
+  switch (d.kind) {
+    case "switches":
+      body = header ? <ProjectHeader project={header} parentName={header.parent} agents={allAgents} onProjects={onProjects} /> : <p className="muted">No such project.</p>;
+      break;
+    case "new-chat":
+      body = owners.length
+        ? <><label>Chat name<input autoFocus value={text} maxLength={80} onChange={(e) => setText(e.target.value)} data-testid="chat-name" /></label>
+            <label>Agent<select value={owner} onChange={(e) => setOwner(e.target.value)}>{owners.map((a) => <option key={a}>{a}</option>)}</select></label>
+            <p className="muted">The agent gets a short note: the chat, the project, its access and who else is on.</p></>
+        : <p className="muted">No agent is switched on for {d.project}. Use ⚙ to add one first.</p>;
+      if (owners.length) action = ["Create", () => void go(() => api.newChat(d.project, owner, text)), !text.trim()];
+      break;
+    case "new-project":
+      body = <><label>Name<input autoFocus value={text} onChange={(e) => setText(e.target.value)} data-testid="project-name" /></label>
+        <label>Inside<select value={parent} onChange={(e) => setParent(e.target.value)}><option value="">Top level (a project)</option>{projects.filter((p) => !p.parent).map((p) => <option key={p.name} value={p.name}>{p.name} (an update)</option>)}</select></label>
+        <p className="muted">It starts with no agents and goes at the end of the list.</p></>;
+      action = ["Create", () => void go(() => api.newProject(text, parent || null)), !text.trim()];
+      break;
+    case "rename-project":
+      body = <label>New name for {d.project}<input autoFocus value={text} onChange={(e) => setText(e.target.value)} /></label>;
+      action = ["Rename", () => void go(() => api.renameProject(d.project, text)), !text.trim() || text === d.project];
+      break;
+    case "rename-chat":
+      body = <label>New name<input autoFocus value={text} maxLength={80} onChange={(e) => setText(e.target.value)} /></label>;
+      action = ["Rename", () => void go(() => api.renameChat(d.chat.id, text)), !text.trim()];
+      break;
+    case "delete-project":
+      body = <><strong>Delete {d.project}?</strong>
+        <p>The folder leaves the repo in one commit{d.updates.length ? `, with its updates: ${d.updates.join(", ")}` : ""}.{d.chats.length ? ` Chats deleted for good: ${d.chats.map((c) => `"${c}"`).join(", ")}.` : ""} Git history keeps the files.</p>
+        <label>Type {d.project} to confirm<input autoFocus value={text} onChange={(e) => setText(e.target.value)} data-testid="confirm-text" /></label></>;
+      action = ["Delete", () => void go(() => api.deleteProject(d.project, text)), text !== d.project];
+      break;
+    case "delete-chat":
+      body = <><strong>Delete "{d.chat.name}"?</strong><p>The chat and its history are gone for good, on both sides.</p>
+        <label>Type {d.chat.name} to confirm<input autoFocus value={text} onChange={(e) => setText(e.target.value)} data-testid="confirm-text" /></label></>;
+      action = ["Delete", () => void go(() => api.deleteChat(d.chat.id, text)), text !== d.chat.name];
+      break;
+  }
+  return createPortal(
+    <><div className="scrim top" onClick={onClose} /><div className="settings projects-panel" role="dialog" aria-label="Project dialog" data-testid="project-dialog" data-kind={d.kind}>
+      {body}
+      <div className="ph-actions">
+        <button onClick={onClose} data-testid="dialog-close">{action ? "Cancel" : "Done"}</button>
+        {action && <button className={action[0] === "Delete" ? "danger" : "primary"} disabled={action[2]} onClick={action[1]} data-testid="dialog-go">{action[0]}</button>}
+      </div>
+    </div></>,
+    document.body,
+  );
+}
