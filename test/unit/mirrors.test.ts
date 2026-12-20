@@ -191,4 +191,25 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
       expect(readFileSync(s.m("alleniak", "TT", "plan.md"), "utf8")).toBe("mine\n");
     } finally { s.done(); }
   });
+
+  it("D8: _access.md lists held projects read-only; notes land in .tidal/notes.jsonl and never sync in", () => {
+    const s = setup();
+    try {
+      s.switches.add("TT", "regalis");
+      s.switches.set("TT", "regalis", "readonly");
+      s.mirrors.outside("regalis");
+      const access = s.m("regalis", "_access.md");
+      expect(readFileSync(access, "utf8")).toMatch(/\| TT \| Read-only \|[\s\S]*\| TT\/U \| Read-only \|/);
+      expect(statSync(access).mode & 0o222).toBe(0);
+      s.switches.clearTightened("regalis", "TT");
+      force(s.m("regalis", "TT", "plan.md"), "x\n");
+      s.mirrors.turnEnd("regalis");
+      const lines = readFileSync(s.m("regalis", ".tidal", "notes.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      expect(lines.at(-1).text).toMatch(/Read-only/);
+      expect(s.mirrors.turnEnd("regalis").committed).toEqual([]);
+      s.switches.set("TT", "regalis", "off");
+      s.mirrors.turnEnd("regalis");
+      expect(readFileSync(access, "utf8")).toContain("No projects are shared with you.");
+    } finally { s.done(); }
+  });
 });

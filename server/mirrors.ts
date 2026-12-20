@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import type { Author, Project, ProjectStore } from "./projects.ts";
 import type { Db } from "./state.ts";
@@ -23,6 +23,8 @@ import type { SwitchState, SwitchStore } from "./switches.ts";
 /** Files the server keeps at the mirror root; never synced in. */
 export const ACCESS_FILE = "_access.md";
 export const SERVER_DIR = ".tidal";
+export const NOTES_FILE = "notes.jsonl";
+const STATE_TEXT = { direct: "Direct", approval: "Approval", readonly: "Read-only", off: "Off" } as const;
 
 export type QueueKind = "approval" | "conflict";
 export type QueueReason = "approval" | "tightened" | "outside";
@@ -118,7 +120,7 @@ export class Mirrors {
         direct.push(...files.map((f) => f.path));
       } else {
         for (const f of files) { this.restore(agent, f.path); result.reset.push(f.path); }
-        this.onNote?.(agent, `${name} is ${state === "off" ? "Off" : "Read-only"} for you: edits to ${files.map((f) => f.path).join(", ")} were not kept.`);
+        this.note(agent, `${name} is ${state === "off" ? "Off" : "Read-only"} for you: edits to ${files.map((f) => f.path).join(", ")} were not kept.`);
       }
     }
     for (const name of tightened) this.switches.clearTightened(agent, name);
@@ -270,7 +272,7 @@ export class Mirrors {
       const files = JSON.parse(r.files) as QueueFile[];
       for (const f of files) this.restore(agent, f.path);
       this.db.prepare("UPDATE queue_items SET status = 'restored' WHERE id = ?").run(r.id);
-      this.onNote?.(agent, `Rejected: your changes to ${files.map((f) => f.path).join(", ")} were not accepted; the files are back to the project's version.`);
+      this.note(agent, `Rejected: your changes to ${files.map((f) => f.path).join(", ")} were not accepted; the files are back to the project's version.`);
     }
     const wanted = new Set<string>();
     for (const [path, blob] of head) {
@@ -392,8 +394,43 @@ export class Mirrors {
       const children = projects.filter((c) => c.parent === p.name).map((c) => join(root, c.path));
       lockTree(dir, new Set(children));
     }
+    this.writeAccess(agent);
+  }
+
+  /** D8: `_access.md` at the mirror root lists the agent's projects and states; read-only, rewritten at every sync. */
+  writeAccess(agent: string): void {
+    const root = this.dir(agent);
+    mkdirSync(root, { recursive: true });
+    const projects = this.store.list();
+    const rows = [...this.switches.forAgent(agent)].filter(([, st]) => st !== "off").map(([name, st]) => {
+      const p = projects.find((x) => x.name === name);
+      return p ? `| ${p.path} | ${STATE_TEXT[st]} |` : null;
+    }).filter((r): r is string => r !== null);
+    const text = [
+      "# Project access",
+      "",
+      "Written by Tidal Terminal. Do not edit (this file is read-only).",
+      "",
+      rows.length ? "| Folder | Access |\n| --- | --- |\n" + rows.join("\n") : "No projects are shared with you.",
+      "",
+      "Direct: your edits are committed at the end of your turn. Approval: your edits wait for review. Read-only: edits are not kept.",
+      "",
+    ].join("\n");
     const access = join(root, ACCESS_FILE);
-    if (existsSync(access)) chmodSync(access, 0o444);
+    if (existsSync(access)) chmodSync(access, 0o644);
+    writeFileSync(access, text);
+    chmodSync(access, 0o444);
+  }
+
+  /**
+   * D8 notes channel: one JSON line per note in `.tidal/notes.jsonl` in the mirror. The agent-runner add-on reads and
+   * truncates it at the next prompt and prefixes the notes; the folder is outside every project, so it never syncs in.
+   */
+  note(agent: string, text: string): void {
+    const dir = join(this.dir(agent), SERVER_DIR);
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, NOTES_FILE), JSON.stringify({ at: this.now(), text }) + "\n");
+    this.onNote?.(agent, text);
   }
 
   private record(agent: string, path: string): { hash: string | null; pending: string | null } | undefined {
