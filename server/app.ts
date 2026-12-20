@@ -12,6 +12,7 @@ import type { GhostlyEvent } from "./ghostly/client.ts";
 import { CHANNEL, type Metrics } from "./metrics.ts";
 import { Settings, type Db } from "./state.ts";
 import { FakeStatus, Standing, type AgentView, type StatusSource } from "./standing.ts";
+import { registerSwitchRoutes, type SwitchDeps } from "./switch-api.ts";
 
 export const VERSION = "0.3.1";
 export { CHANNEL };
@@ -28,6 +29,8 @@ export interface AppDeps {
   status?: StatusSource;
   /** How long a message.sent waits for the page to claim it before it counts as sent elsewhere (0.3.1 Q2). */
   otherGraceMs?: number;
+  /** 0.4.0 P2: project header switches. Absent = projects off. */
+  switches?: SwitchDeps;
 }
 
 /** Largest upload from the composer (D7): files and voice notes. */
@@ -39,7 +42,8 @@ const INLINE = /^(image\/(png|jpeg|gif|webp)|audio\/[a-z0-9.+-]+)$/;
 export type StreamMessage =
   | { type: "status"; identities: IdentityStatus[] }
   | { type: "chat"; identity: string; chat: string; messages: Message[] }
-  | { type: "agents"; identity: string | null; agents: AgentView[] };
+  | { type: "agents"; identity: string | null; agents: AgentView[] }
+  | { type: "projects" };
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { config, db, bridge, metrics } = deps;
@@ -270,6 +274,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     reply.header("content-length", size);
     return reply.send(createReadStream(path));
   });
+
+  if (deps.switches) {
+    let queued: NodeJS.Timeout | null = null;
+    // A flip can move several projects at once; one nudge, then the page refetches.
+    const changed = () => { if (!queued) queued = setTimeout(() => { queued = null; broadcast({ type: "projects" }); }, 50); };
+    registerSwitchRoutes(app, deps.switches, status, () => config.standing.agents.map((a) => a.id), changed);
+  }
 
   if (config.dev && status instanceof FakeStatus) {
     app.post<{ Body: { agent?: unknown; working?: unknown; flag?: unknown } }>("/api/dev/working", async (req) => {

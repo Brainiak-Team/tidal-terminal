@@ -3,9 +3,10 @@ import { Circuitry } from "./components/Circuitry.tsx";
 import { ChatView } from "./components/ChatView.tsx";
 import { Drawer } from "./components/Drawer.tsx";
 import { Glyph } from "./components/Glyph.tsx";
+import { ProjectsPanel } from "./components/ProjectHeader.tsx";
 import { SettingsPanel } from "./components/Settings.tsx";
 import { Strip } from "./components/Strip.tsx";
-import { api, openStream, type AgentView, type ChatMessage, type Message } from "./lib/api.ts";
+import { api, openStream, type AgentView, type ChatMessage, type HeaderProject, type Message } from "./lib/api.ts";
 import { newPending, prune, withPending, type PendingSend } from "./lib/delivery.ts";
 import { statusLabel } from "./lib/glyphs.ts";
 import { useDeviceSettings, useLayout } from "./lib/settings.ts";
@@ -31,11 +32,17 @@ export function App() {
   const [drawer, setDrawer] = useState(false);
   const [side, setSide] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 0.4.0 P2 B6: project headers (null = projects off on this server).
+  const [projects, setProjects] = useState<{ projects: HeaderProject[]; agents: string[] } | null>(null);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const loadProjects = useCallback(() => { api.projects().then(setProjects, () => setProjects(null)); }, []);
+  useEffect(loadProjects, [loadProjects]);
 
   useEffect(() => openStream((m) => {
     if (m.type === "agents") { setIdentity(m.identity); setAgents(m.agents); }
+    if (m.type === "projects") loadProjects();
     if (m.type === "chat") setChats((c) => ({ ...c, [`${m.identity}/${m.chat}`]: m.messages }));
-  }, setLive), []);
+  }, setLive), [loadProjects]);
 
   // First time: the first agent in his strip; after that, the last standing chat (§7).
   const agent = agents.find((a) => a.id === current) ?? agents[0] ?? null;
@@ -135,7 +142,7 @@ export function App() {
 
   const closeDrawer = useCallback(() => setDrawer(false), []);
   const compact = layout === "compact";
-  const settingsButton = <button className="link" onClick={() => setSettingsOpen(true)}>Settings</button>;
+  const settingsButton = <>{projects && <button className="link" onClick={() => setProjectsOpen(true)} data-testid="projects-open">Projects</button>}<button className="link" onClick={() => setSettingsOpen(true)}>Settings</button></>;
 
   return (
     <div className={`app ${layout}${side || compact ? "" : " noside"}`}>
@@ -176,6 +183,7 @@ export function App() {
         </Drawer>
       )}
       {(error || !live) && <div className={`toast${error ? " err" : ""}`} role="status" onClick={() => setError(null)}>{error ?? "reconnecting"}</div>}
+      {projectsOpen && projects && <><ProjectsPanel projects={projects.projects} agents={projects.agents} onProjects={(p) => setProjects((x) => (x ? { ...x, projects: p } : x))} onClose={() => setProjectsOpen(false)} /></>}
       {settingsOpen && <><div className="scrim top" onClick={() => setSettingsOpen(false)} /><SettingsPanel settings={settings} touch={touch} onChange={setSettings} onClose={() => setSettingsOpen(false)} /></>}
     </div>
   );

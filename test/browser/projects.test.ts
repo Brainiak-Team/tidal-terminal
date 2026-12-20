@@ -1,0 +1,120 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { Server } from "node:http";
+import puppeteer, { type Browser, type Page } from "puppeteer-core";
+import type { FastifyInstance } from "fastify";
+import { buildApp } from "../../server/app.ts";
+import { resolveConfig } from "../../server/config.ts";
+import { Bridge, IdentityBridge } from "../../server/ghostly/bridge.ts";
+import { ManagedDaemon } from "../../server/ghostly/daemon.ts";
+import { Metrics } from "../../server/metrics.ts";
+import { ProjectStore } from "../../server/projects.ts";
+import { MountSetup } from "../../server/setup.ts";
+import { FakeStatus } from "../../server/standing.ts";
+import { openDb, Settings } from "../../server/state.ts";
+import { SwitchStore } from "../../server/switches.ts";
+import { serveProxy } from "../live/serve-proxy.ts";
+import { FAKE_BIN, tempHome, until } from "../unit/helpers.ts";
+
+/** T11 (0.4.0 P2): the project header in the built app — states, setting up, confirmations, update rows. Screenshots: test-output/p2. */
+const LOGIN = "mainiak@example.com";
+const WEB = resolve(import.meta.dirname, "../../web/dist");
+const OUT = resolve(import.meta.dirname, "../../test-output/p2");
+const AGENTS = ["alleniak", "regalis", "picta", "lignorum", "crispatus"];
+let t: ReturnType<typeof tempHome>, app: FastifyInstance, bridge: Bridge, proxy: Server, browser: Browser, base: string;
+let switches: SwitchStore;
+const status = new FakeStatus();
+const mounted = new Set(["alleniak", "regalis", "picta", "crispatus"]);
+
+beforeAll(async () => {
+  mkdirSync(OUT, { recursive: true });
+  t = tempHome("work");
+  const config = resolveConfig({
+    allowedLogin: LOGIN, dev: true,
+    ghostly: { bin: FAKE_BIN, home: t.home, identities: [{ id: "work", profile: "work" }] },
+    standing: { identity: "work", agents: AGENTS.map((id, i) => ({ id, glyph: id.slice(0, 2), chat: `c${i + 1}` })) },
+  }, t.home);
+  writeFileSync(join(t.home, "profiles", "work", "fake-state.json"), JSON.stringify({ seq: 0, journal: [], chats: AGENTS.map((id, i) => ({ id: `c${i + 1}`, name: id, live: true, lastMessageAt: null, pairing: null })), messages: [] }));
+  const db = openDb(":memory:");
+  const store = new ProjectStore(join(t.home, "Tidal Projects"));
+  store.init();
+  store.create("Tidal Terminal", { body: "x" });
+  store.create("0.4.0 Projects", { parent: "Tidal Terminal" });
+  switches = new SwitchStore(db, () => store.list());
+  const setup = new MountSetup(db, { has: async (a) => mounted.has(a), request: async () => {}, restart: async () => {} }, status, (a) => `/m/${a}`);
+  for (const a of ["alleniak", "regalis", "picta"]) { switches.add("Tidal Terminal", a); await setup.ensure(a); }
+  switches.set("Tidal Terminal", "alleniak", "direct");
+  switches.set("Tidal Terminal", "picta", "readonly");
+  switches.set("0.4.0 Projects", "regalis", "direct");
+  switches.add("0.4.0 Projects", "crispatus");
+  await setup.ensure("crispatus");
+  status.set("lignorum", true);
+  bridge = new Bridge();
+  const daemon = new ManagedDaemon({ bin: FAKE_BIN, home: t.home, profile: "work", backoffMs: 100 });
+  bridge.add(new IdentityBridge("work", daemon, new Settings(db)));
+  app = await buildApp({ config, db, bridge, metrics: new Metrics(db), status, webDir: WEB, switches: { store, switches, setup, ownedChats: (p, a) => (p === "Tidal Terminal" && a === "regalis" ? ["Sidebar copy", "Release notes"] : []) } });
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  await bridge.start();
+  await until(() => bridge.status()[0].connected, 10_000, "connected");
+  const p = await serveProxy((app.server.address() as { port: number }).port, LOGIN);
+  proxy = p.server;
+  base = `http://127.0.0.1:${p.port}`;
+  browser = await puppeteer.launch({ executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium", headless: true, args: ["--no-sandbox"] });
+}, 60_000);
+
+afterAll(async () => { await browser?.close(); proxy?.close(); await bridge?.stop(); await app?.close(); t?.done(); });
+
+const text = (page: Page, sel: string) => page.$eval(sel, (e) => (e as HTMLElement).innerText);
+const pressed = (page: Page, id: string) => page.$eval(`[data-testid="${id}"]`, (e) => e.getAttribute("aria-checked"));
+
+describe("project header (0.4.0 P2 T11)", () => {
+  it("renders states and update sources, adds with setting up, confirms Off naming chats, reverts", async () => {
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => console.error("pageerror:", e));
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto(base, { waitUntil: "networkidle0" });
+    await page.click('[data-testid="projects-open"]');
+    const top = '[data-testid="project-header-Tidal Terminal"]';
+    const child = '[data-testid="project-header-0.4.0 Projects"]';
+    await page.waitForSelector(top);
+    expect(await pressed(page, "ph-alleniak-direct")).toBe("true");
+    expect(await pressed(page, "ph-picta-readonly")).toBe("true");
+    // Update: inherited "from parent" / "set here" with revert; no Off for inherited; "added here".
+    expect(await text(page, child)).toMatch(/regalis · set here[\s\S]*Revert to parent permission/);
+    expect(await text(page, child)).toMatch(/crispatus · added here/);
+    expect(await page.$(`${child} [data-testid="ph-alleniak-off"]`)).toBeNull();
+    // "+" lignorum (no mount, mid-turn): setting up — waiting for approval.
+    await page.click(`${top} [data-testid="ph-add"]`);
+    await page.click(`${top} [data-testid="ph-pick-lignorum"]`);
+    await page.waitForSelector(`${top} [data-testid="ph-setup-lignorum"]`);
+    expect(await text(page, `${top} [data-testid="ph-setup-lignorum"]`)).toMatch(/setting up — waiting for approval/);
+    // Approved; pressed again while it works: restart choice.
+    mounted.add("lignorum");
+    await page.click(`${top} [data-testid="ph-add"]`);
+    await page.click(`${top} [data-testid="ph-pick-lignorum"]`);
+    await page.waitForSelector('[data-testid="ph-restart-now"]');
+    await page.screenshot({ path: `${OUT}/t11-restart-choice.png` });
+    await page.click('[data-testid="ph-restart-now"]');
+    await until(async () => (await page.$(`${top} [data-testid="ph-lignorum-approval"]`)) !== null, 5000, "lignorum ready");
+    // Off confirmation names owned chats (mockup 3); cancel keeps the state.
+    await page.click(`${top} [data-testid="ph-regalis-off"]`);
+    await page.waitForSelector('[data-testid="ph-confirm"]');
+    expect(await text(page, '[data-testid="ph-confirm"]')).toMatch(/Switch regalis Off for Tidal Terminal\?[\s\S]*"Sidebar copy", "Release notes"[\s\S]*freeze/);
+    await page.screenshot({ path: `${OUT}/t11-off-confirm.png` });
+    await page.click('[data-testid="ph-cancel"]');
+    expect(switches.state("Tidal Terminal", "regalis")).toBe("approval");
+    await page.click(`${top} [data-testid="ph-regalis-off"]`);
+    await page.waitForSelector('[data-testid="ph-confirm-go"]');
+    await page.click('[data-testid="ph-confirm-go"]');
+    await until(() => switches.state("Tidal Terminal", "regalis") === "off", 3000, "off");
+    await until(async () => (await pressed(page, "ph-regalis-off").catch(() => null)) === "true", 3000, "off shown");
+    // Revert in the update (regalis back on first, set here returns).
+    switches.set("Tidal Terminal", "regalis", "approval");
+    await page.waitForSelector(`${child} [data-testid="ph-revert-regalis"]`);
+    await page.click(`${child} [data-testid="ph-revert-regalis"]`);
+    await until(() => switches.list("0.4.0 Projects").find((s) => s.agent === "regalis")?.source === "from parent", 3000, "reverted");
+    await page.screenshot({ path: `${OUT}/t11-header.png`, fullPage: true });
+    await page.close();
+  }, 60_000);
+});

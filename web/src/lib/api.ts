@@ -1,8 +1,10 @@
 import type { StreamMessage } from "../../../server/app.ts";
 import type { IdentityStatus, Message, MessageFile, Reaction } from "../../../server/ghostly/bridge.ts";
 import type { AgentView } from "../../../server/standing.ts";
+import type { HeaderProject } from "../../../server/switch-api.ts";
+import type { SwitchState } from "../../../server/switches.ts";
 
-export type { AgentView, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
+export type { AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
 /** A message as the chat shows it: from history, or `local`, a send history does not hold yet (D1). */
 export type ChatMessage = Message & { local?: boolean };
 
@@ -13,6 +15,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const swPath = (project: string, agent: string) => `/api/projects/${encodeURIComponent(project)}/switches/${encodeURIComponent(agent)}`;
 const chatPath = (identity: string, chat: string) => `/api/identities/${encodeURIComponent(identity)}/chats/${encodeURIComponent(chat)}`;
 
 export const api = {
@@ -29,6 +32,21 @@ export const api = {
     call<unknown>(`${chatPath(identity, chat)}/files?name=${encodeURIComponent(name)}${voice ? "&voice=1" : ""}`, {
       method: "POST", headers: { "content-type": file.type || "application/octet-stream" }, body: file,
     }),
+  // 0.4.0 P2 B6: project header switches.
+  projects: () => call<{ projects: HeaderProject[]; agents: string[] }>("/api/projects"),
+  /** "+" (D12). A 409 means the agent is still setting up: `choice` says whether a restart can be forced now (D13). */
+  addAgent: async (project: string, agent: string): Promise<{ projects?: HeaderProject[]; choice?: "restart" | "waiting" }> => {
+    const res = await fetch(`/api/projects/${encodeURIComponent(project)}/switches`, json("POST", { agent }));
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 409) return { choice: body.choice };
+    if (!res.ok) throw new Error(body.error ?? res.statusText);
+    return body;
+  },
+  setSwitch: (project: string, agent: string, state: SwitchState) => call<{ projects: HeaderProject[] }>(`${swPath(project, agent)}`, json("PUT", { state })),
+  revert: (project: string, agent: string) => call<{ projects: HeaderProject[] }>(`${swPath(project, agent)}/revert`, json("POST", {})),
+  removeAgent: (project: string, agent: string) => call<{ projects: HeaderProject[] }>(swPath(project, agent), { method: "DELETE" }),
+  impact: (project: string, agent: string) => call<{ chats: string[]; children: string[] }>(`${swPath(project, agent)}/impact`),
+  restartNow: (agent: string) => call<{ projects: HeaderProject[] }>(`/api/agents/${encodeURIComponent(agent)}/restart-now`, json("POST", {})),
 };
 
 export function fileUrl(identity: string, file: MessageFile): string {

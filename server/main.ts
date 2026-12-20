@@ -47,11 +47,13 @@ if (config.sessions.dir) {
 let watcher: ObsidianWatcher | null = null;
 let sync: SyncDriver | null = null;
 let switches: SwitchStore | null = null;
+let projectStore: ProjectStore | null = null;
 let mirrors: Mirrors | null = null;
 let setup: MountSetup | null = null;
 let setupPoll: NodeJS.Timeout | null = null;
 if (config.projects.dir) {
   const store = new ProjectStore(config.projects.dir);
+  projectStore = store;
   store.init();
   const migrated = migrateP1(store, settings);
   if (migrated === "created") console.info("projects: Tidal Terminal pointer record created");
@@ -75,7 +77,7 @@ if (config.projects.dir) {
   }
 }
 
-const app = await buildApp({ config, db, bridge, metrics, status, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
+const app = await buildApp({ config, db, bridge, metrics, status, switches: switches && projectStore ? { store: projectStore, switches, setup: setup ?? undefined } : undefined, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
 
 // Weekly note (D55): checked hourly, written once a week.
 const WEEK = 7 * 24 * 3600 * 1000;
