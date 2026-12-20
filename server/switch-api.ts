@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { ChatError, type ChatStore } from "./chats.ts";
+import { GuestError, type GuestStore } from "./guests.ts";
 import { ProjectError, type ProjectStore } from "./projects.ts";
 import type { MountSetup, MountState } from "./setup.ts";
 import type { StatusSource } from "./standing.ts";
@@ -14,6 +15,8 @@ export interface SwitchDeps {
   ownedChats?: (project: string, agent: string) => string[];
   /** 0.4.0 P3: project chats, order and project actions. Absent = sidebar shows projects only. */
   chats?: ChatStore;
+  /** 0.4.0 P4: guest channels and tag calls. */
+  guests?: GuestStore;
 }
 
 export interface HeaderSwitch extends Switch { mount: MountState; working: boolean }
@@ -30,6 +33,13 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
   const chats = deps.chats;
   const owned = deps.ownedChats ?? (chats ? (p: string, a: string) => chats.owned(p, a) : () => []);
   chats?.on("change", changed);
+  const guests = deps.guests;
+  if (guests) {
+    guests.on("change", changed);
+    const resync = () => void guests.sync().catch((err) => guests.emit("error", err));
+    switches.on("change", resync);
+    chats?.on("change", resync);
+  }
   switches.on("change", changed);
   setup?.on("change", changed);
 
@@ -40,7 +50,7 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
     switches: switches.list(p.name).map((s) => ({ ...s, mount: setup?.state(s.agent) ?? "ready", working: status.working(s.agent) })),
   }));
   const fail = (err: unknown) => {
-    if (err instanceof SwitchError || err instanceof ChatError || err instanceof ProjectError) return Object.assign(new Error(err.message), { statusCode: 400 });
+    if (err instanceof SwitchError || err instanceof ChatError || err instanceof ProjectError || err instanceof GuestError) return Object.assign(new Error(err.message), { statusCode: 400 });
     return err;
   };
   const run = async <T>(fn: () => T | Promise<T>) => {
@@ -49,6 +59,7 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
 
   app.get("/api/projects", async () => ({ projects: view(), agents: agents() }));
   if (chats) registerChatRoutes(app, chats, fail);
+  if (chats && guests) registerGuestRoutes(app, chats, guests, fail);
   /** D8: a new project or update; it lands at the end of the order with no agents. */
   app.post<{ Body: { name?: unknown; parent?: unknown } }>("/api/projects", async (req) => run(() => {
     const parent = typeof req.body?.parent === "string" && req.body.parent ? store.list().find((p) => p.name === req.body.parent && !p.parent) : undefined;
@@ -104,6 +115,7 @@ function registerChatRoutes(app: FastifyInstance, chats: ChatStore, fail: (err: 
       order: chats.order(),
       archivedProjects: chats.archivedProjects(),
       chats: chats.list().map((c) => ({ ...c, frozen: chats.frozen(c), lastMessageAt: last.get(c.id) ?? c.createdAt })),
+      seen: Object.fromEntries(chats.seen()),
     };
   };
   const act = async (fn: () => unknown) => {
@@ -112,6 +124,7 @@ function registerChatRoutes(app: FastifyInstance, chats: ChatStore, fail: (err: 
   };
 
   app.get("/api/sidebar", async () => sidebar());
+  app.post<{ Params: { id: string }; Body: { at?: unknown } }>("/api/chats/:id/seen", async (req) => act(() => chats.markSeen(req.params.id, req.body?.at)));
   app.put<{ Body: { order?: unknown } }>("/api/sidebar/order", async (req) => act(() => chats.setOrder(req.body?.order)));
   app.post<{ Body: { project?: unknown; owner?: unknown; name?: unknown } }>("/api/chats", async (req) =>
     act(() => chats.create(str(req.body?.project), str(req.body?.owner), str(req.body?.name))));
@@ -127,4 +140,23 @@ function registerChatRoutes(app: FastifyInstance, chats: ChatStore, fail: (err: 
   app.put<{ Params: { project: string }; Body: { name?: unknown } }>("/api/projects/:project/name", async (req) => act(() => chats.renameProject(req.params.project, str(req.body?.name))));
   app.delete<{ Params: { project: string }; Body: { confirm?: unknown } }>("/api/projects/:project", async (req) =>
     act(() => chats.deleteProject(req.params.project, str(req.body?.confirm))));
+}
+
+/** 0.4.0 P4: a chat's guest calls and the tag actions (5.2–5.5). */
+function registerGuestRoutes(app: FastifyInstance, chats: ChatStore, guests: GuestStore, fail: (err: unknown) => unknown): void {
+  const view = (id: string) => ({ calls: guests.calls(id), eligible: guests.eligible(chats.get(id)) });
+  app.get<{ Params: { id: string } }>("/api/chats/:id/guests", async (req) => {
+    try { return view(req.params.id); } catch (err) { throw fail(err); }
+  });
+  for (const action of ["approve", "decline", "context"] as const) {
+    app.post<{ Params: { call: string } }>(`/api/guests/:call/${action}`, async (req) => {
+      const id = Number(req.params.call);
+      try {
+        const call = guests.calls().find((c) => c.id === id);
+        if (!call) throw new GuestError(`no guest call ${req.params.call}`);
+        await (action === "approve" ? guests.approve(id) : action === "decline" ? guests.decline(id) : guests.provideContext(id));
+        return view(call.chat);
+      } catch (err) { throw fail(err); }
+    });
+  }
 }

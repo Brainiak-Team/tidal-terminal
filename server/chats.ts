@@ -4,6 +4,7 @@ import type { Bridge } from "./ghostly/bridge.ts";
 import { type ProjectStore } from "./projects.ts";
 import type { Db } from "./state.ts";
 import type { SwitchState, SwitchStore } from "./switches.ts";
+import type { GuestControl } from "./guests.ts";
 
 /**
  * Project chats (0.4.0 P3 D1–D8). A project chat is its own wired conversation: a new Ghostly chat between Mainiak's
@@ -151,6 +152,17 @@ export class ChatStore extends EventEmitter {
   /** Latest message per chat, for sorting (D3). */
   lastMessages(): Promise<Map<string, number>> { return this.control.lastMessages(); }
 
+  /** P3 6B: when Mainiak last saw each chat, shared by every device. */
+  seen(): Map<string, number> {
+    return new Map((this.db.prepare("SELECT chat, at FROM chat_seen").all() as Array<{ chat: string; at: number }>).map((r) => [r.chat, r.at]));
+  }
+
+  markSeen(id: string, at: unknown): void {
+    this.get(id);
+    if (typeof at !== "number" || !Number.isFinite(at)) throw new ChatError("seen needs a time");
+    this.db.prepare("INSERT INTO chat_seen (chat, at) VALUES (?, ?) ON CONFLICT(chat) DO UPDATE SET at = MAX(at, excluded.at)").run(id, at);
+  }
+
   // ── sidebar order (D3, D8) ──
 
   /** Top-level projects in Mainiak's drag order; new ones land at the end, by creation. */
@@ -287,6 +299,8 @@ export interface WiringCommands {
   /** Arguments with {group} {identity} {chat} {name} filled in. */
   wire: string[] | null;
   unwire: string[] | null;
+  /** 0.4.0 P4 D2: resets one NanoClaw session (the guest channel's); host brief §6 step 2 names it. Null = messages clear, session stays. */
+  clear?: string[] | null;
 }
 
 /**
@@ -294,7 +308,7 @@ export interface WiringCommands {
  * identity), NanoClaw wiring through `ncl`. An owner without a Tidal-run identity cannot own a project chat yet.
  */
 export function ghostlyChats(bridge: Bridge, work: string, agentIdentity: (agent: string) => string | undefined,
-  group: (agent: string) => string | undefined, commands: WiringCommands): ChatControl {
+  group: (agent: string) => string | undefined, commands: WiringCommands): ChatControl & { guests(): GuestControl } {
   const identityOf = (owner: string) => {
     const id = agentIdentity(owner);
     if (!id) throw new ChatError(`${owner} has no Ghostly identity run by Tidal Terminal yet`);
@@ -305,7 +319,7 @@ export function ghostlyChats(bridge: Bridge, work: string, agentIdentity: (agent
     const fill = (a: string) => a.replace(/\{(group|identity|chat|name)\}/g, (_m, k: string) => ({ group: group(owner) ?? owner, identity: identityOf(owner), chat, name } as Record<string, string>)[k]);
     return new Promise<void>((res, rej) => execFile(commands.bin, template.map(fill), { timeout: 30_000 }, (err) => (err ? rej(err) : res())));
   };
-  return {
+  const control: ChatControl = {
     async open(owner, name) {
       const agent = bridge.get(identityOf(owner));
       const { chat, invite } = await bridge.get(work).call<{ chat: string; invite: string }>("invite.create", { label: `${owner} · ${name}` });
@@ -324,4 +338,23 @@ export function ghostlyChats(bridge: Bridge, work: string, agentIdentity: (agent
       return new Map((await bridge.get(work).chats()).filter((c) => c.lastMessageAt !== null).map((c) => [c.id, c.lastMessageAt as number]));
     },
   };
+  return Object.assign(control, {
+    /** 0.4.0 P4: the guest channels ride the same pieces (D1). */
+    guests: (): GuestControl => ({
+      open: control.open, wire: control.wire, unwire: control.unwire,
+      remove: (agent, chat, agentChat) => control.remove(agent, chat, agentChat),
+      async send(chat, text) { return (await bridge.get(work).send(chat, text)).messageId; },
+      async history(chat, limit) { return (await bridge.get(work).history(chat, limit)).map((m) => ({ id: m.id, from: m.from === work ? work : m.from, text: m.text, timestamp: m.timestamp })); },
+      // D2: the session resets by the host's command; the messages go with the chat itself, and a fresh channel replaces it.
+      async clear(agent, chat, agentChat) {
+        if (commands.clear) await run(commands.clear, agent, agentChat, "");
+        await control.unwire(agent, agentChat).catch(() => {});
+        await control.remove(agent, chat, agentChat).catch(() => {});
+        const label = "guest";
+        const fresh = await control.open(agent, label);
+        await control.wire(agent, fresh.agentChat, label);
+        return fresh;
+      },
+    }),
+  });
 }

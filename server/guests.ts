@@ -26,8 +26,8 @@ export interface GuestControl {
   /** Sends as the work identity; answers the message id when known. */
   send(chat: string, text: string): Promise<string | void>;
   history(chat: string, limit: number): Promise<GuestMessage[]>;
-  /** D2: deletes the channel's messages and resets the guest's NanoClaw session for it. */
-  clear(agent: string, chat: string, agentChat: string): Promise<void>;
+  /** D2: deletes the channel's messages and resets the guest's NanoClaw session for it. May answer a fresh channel. */
+  clear(agent: string, chat: string, agentChat: string): Promise<{ chat: string; agentChat: string } | void>;
 }
 
 export interface GuestChannel { project: string; agent: string; chat: string; agentChat: string; lastActivity: number; cleared: boolean }
@@ -154,12 +154,18 @@ export class GuestStore extends EventEmitter {
       for (const c of this.channels()) {
         if (c.cleared || this.now() - c.lastActivity < TWELVE_HOURS) continue;
         if (this.calls().some((x) => x.project === c.project && x.guest === c.agent && (x.state === "sent" || x.state === "queued"))) continue;
-        await this.control.clear(c.agent, c.chat, c.agentChat);
-        this.db.prepare("UPDATE guest_channels SET cleared = 1 WHERE project = ? AND agent = ?").run(c.project, c.agent);
+        const fresh = await this.control.clear(c.agent, c.chat, c.agentChat);
+        this.db.prepare("UPDATE guest_channels SET cleared = 1, chat = ?, agent_chat = ? WHERE project = ? AND agent = ?")
+          .run(fresh ? fresh.chat : c.chat, fresh ? fresh.agentChat : c.agentChat, c.project, c.agent);
         n++;
       }
       return n;
     });
+  }
+
+  /** Agents a tag may name in a chat (5.2 step 1): switched on, not the owner. */
+  eligible(chat: ProjectChat): string[] {
+    return this.switches.list(chat.project).filter((s) => s.state !== "off" && s.agent !== chat.owner).map((s) => s.agent);
   }
 
   // ── messages in (5.2–5.4) ──
