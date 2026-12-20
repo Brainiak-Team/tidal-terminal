@@ -157,7 +157,13 @@ function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, onProject
   const [text, setText] = useState(d.kind === "rename-project" ? d.project : d.kind === "rename-chat" ? d.chat.name : "");
   const [owner, setOwner] = useState(owners[0] ?? "");
   const [parent, setParent] = useState("");
-  const go = async (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => { if (await run(fn)) onClose(); };
+  // One request at a time: opening and wiring a chat can take seconds, and a second press made a second chat.
+  const [busy, setBusy] = useState(false);
+  const go = async (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => {
+    if (busy) return;
+    setBusy(true);
+    try { if (await run(fn)) onClose(); } finally { setBusy(false); }
+  };
   let body: ReactNode;
   let action: [string, () => void, boolean] | null = null;
   switch (d.kind) {
@@ -203,7 +209,7 @@ function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, onProject
       {body}
       <div className="ph-actions">
         <button onClick={onClose} data-testid="dialog-close">{action ? "Cancel" : "Done"}</button>
-        {action && <button className={action[0] === "Delete" ? "danger" : "primary"} disabled={action[2]} onClick={action[1]} data-testid="dialog-go">{action[0]}</button>}
+        {action && <button className={action[0] === "Delete" ? "danger" : "primary"} disabled={action[2] || busy} onClick={action[1]} data-testid="dialog-go">{busy ? "Working…" : action[0]}</button>}
       </div>
     </div></>,
     document.body,

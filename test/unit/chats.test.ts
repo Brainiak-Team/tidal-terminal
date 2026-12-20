@@ -73,6 +73,17 @@ describe("project chats (0.4.0 P3 B1–B2)", () => {
     } finally { s.done(); }
   });
 
+  it("a failed kickoff send undoes the row, the wiring and the chat (P3 test 2: no orphans per retry)", async () => {
+    const s = setup();
+    try {
+      s.switches.add("TT", "regalis");
+      s.control.send = async () => { throw new Error("daemon down"); };
+      await expect(s.chats.create("TT", "regalis", "Plan")).rejects.toThrow(/daemon down/);
+      expect(s.calls.slice(-2)).toEqual(["unwire regalis a1", "remove w1 a1"]);
+      expect(s.chats.list()).toEqual([]);
+    } finally { s.done(); }
+  });
+
   it("T3: archive unwires, unarchive rewires, rename, typed delete (D2); frozen follows the owner's switch", async () => {
     const s = setup();
     try {

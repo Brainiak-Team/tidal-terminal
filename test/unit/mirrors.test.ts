@@ -195,6 +195,21 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
     } finally { s.done(); }
   });
 
+  it("a project folder deleted outside the app is cleared from the mirror at the next turn end (host result §3)", () => {
+    const s = setup();
+    try {
+      s.switches.add("TT", "regalis");
+      s.mirrors.outside("regalis");
+      expect(existsSync(s.m("regalis", "TT", "U", "_project.md"))).toBe(true);
+      writeFileSync(s.m("regalis", "mine.md"), "scratch\n");
+      rmSync(join(s.store.root, "TT"), { recursive: true, force: true });
+      s.store.commitAll("Obsidian edits", OBSIDIAN_AUTHOR);
+      s.mirrors.turnEnd("regalis");
+      expect(existsSync(s.m("regalis", "TT"))).toBe(false);
+      expect(readFileSync(s.m("regalis", "mine.md"), "utf8")).toBe("scratch\n");
+    } finally { s.done(); }
+  });
+
   it("T10 (mirror): remove clears the copy after queuing edits; repo untouched; re-add restores a fresh copy", () => {
     const s = setup();
     try {
