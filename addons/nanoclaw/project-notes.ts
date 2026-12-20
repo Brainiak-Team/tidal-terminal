@@ -4,8 +4,7 @@
  *
  * Tidal Terminal appends one JSON line per note to `<mirror>/.tidal/notes.jsonl` (mounted at
  * `/workspace/extra/projects/.tidal/notes.jsonl`). This takes the notes and returns the prompt with a short prefix.
- * No notes, no file, or an unreadable file: the prompt goes through unchanged (fail open). Matches the host copy
- * (NanoClaw ff8d1871).
+ * No notes, no file, or an unreadable file: the prompt goes through unchanged (fail open).
  */
 import { readdirSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
