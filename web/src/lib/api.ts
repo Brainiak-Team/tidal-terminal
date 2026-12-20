@@ -27,7 +27,18 @@ const json = (method: string, body: unknown): RequestInit => ({ method, headers:
 const swPath = (project: string, agent: string) => `/api/projects/${encodeURIComponent(project)}/switches/${encodeURIComponent(agent)}`;
 const chatPath = (identity: string, chat: string) => `/api/identities/${encodeURIComponent(identity)}/chats/${encodeURIComponent(chat)}`;
 
+export interface ApprovalFile { path: string; base: string | null; proposed: string | null; theirs?: string | null }
+export interface ApprovalItem { id: number; agent: string; project: string; kind: "approval" | "conflict"; reason: string; files: ApprovalFile[]; status: string; at: number; note: string | null }
+export interface MergeView { base: string; mine: string; theirs: string; merged: string; clean: boolean }
+type Items = { items: ApprovalItem[] };
+
 export const api = {
+  approvals: () => call<Items>("/api/approvals"),
+  approvalFile: (id: number, path: string) => call<MergeView>(`/api/approvals/${id}/file?path=${encodeURIComponent(path)}`),
+  approve: (id: number, paths?: string[], reason?: string) => call<Items>(`/api/approvals/${id}/approve`, json("POST", { paths, reason })),
+  reject: (id: number, reason?: string) => call<Items>(`/api/approvals/${id}/reject`, json("POST", { reason })),
+  approveAll: (agent: string, project?: string) => call<Items>("/api/approvals/approve-all", json("POST", { agent, project })),
+  resolve: (id: number, path: string, content: string) => call<Items>(`/api/approvals/${id}/resolve`, json("POST", { path, content })),
   agents: () => call<{ identity: string | null; agents: AgentView[] }>("/api/agents"),
   setOrder: (order: string[]) => call<{ order: string[] }>("/api/strip", json("PUT", { order })),
   seen: (agent: string) => call<{ ok: true }>(`/api/agents/${encodeURIComponent(agent)}/seen`, { method: "POST" }),

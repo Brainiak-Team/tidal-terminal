@@ -275,3 +275,12 @@ button:disabled:hover{background:var(--raise)}
 .guest button.primary{background:var(--signal);color:var(--frame)}
 .tag-suggest{display:flex;gap:6px;padding:0 0 6px;flex-wrap:wrap}
 .tag-suggest button{padding:3px 10px;border-radius:12px;background:var(--raise);color:var(--ink);font:12px var(--mono)}
+
+/* 0.4.0 P5 approvals */
+.approvals{position:fixed;z-index:56;left:50%;top:50%;transform:translate(-50%,-50%);width:min(96vw,760px);max-height:88vh;overflow:auto;background:var(--frame);border-radius:var(--rr);box-shadow:var(--soft);padding:16px;display:flex;flex-direction:column;gap:12px;border:1px solid var(--line)}
+.ap-top,.ap-head,.ap-actions{display:flex;align-items:center;gap:8px}.ap-top .label{flex:1}.ap-head .link{margin-left:auto}
+.ap-item{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:6px}.ap-item.conflict{border-color:#c77}
+.ap-item ul{list-style:none;padding:4px 0;margin:0;font-family:var(--mono,monospace);font-size:12px}.ap-meta{font-size:12px;color:var(--ink-2)}
+.ap-actions input{flex:1}.badge{display:inline-block;margin-left:4px;min-width:16px;padding:0 4px;border-radius:8px;background:var(--line);font-size:11px;text-align:center}.badge.warn{background:#c77;color:#fff}
+.cv-cols{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.cv-col pre{margin:0;max-height:220px;overflow:auto;font-size:12px;white-space:pre-wrap;border:1px solid var(--line);border-radius:6px;padding:6px}
+.conflict-view textarea{width:100%;font-family:var(--mono,monospace);font-size:12px}

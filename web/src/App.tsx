@@ -4,9 +4,10 @@ import { ChatView } from "./components/ChatView.tsx";
 import { Drawer } from "./components/Drawer.tsx";
 import { Glyph } from "./components/Glyph.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
+import { Approvals } from "./components/Approvals.tsx";
 import { SettingsPanel } from "./components/Settings.tsx";
 import { Strip } from "./components/Strip.tsx";
-import { api, openStream, type AgentView, type ChatMessage, type HeaderProject, type Message, type SidebarData } from "./lib/api.ts";
+import { api, openStream, type AgentView, type ChatMessage, type HeaderProject, type Message, type SidebarData, type ApprovalItem } from "./lib/api.ts";
 import { newPending, prune, withPending, type PendingSend } from "./lib/delivery.ts";
 import { statusLabel } from "./lib/glyphs.ts";
 import { useDeviceSettings, useLayout } from "./lib/settings.ts";
@@ -36,8 +37,11 @@ export function App() {
   const [projects, setProjects] = useState<{ projects: HeaderProject[]; agents: string[] } | null>(null);
   // 0.4.0 P3: the sidebar's chats, order and archive (null = no project chats on this server).
   const [sidebar, setSidebar] = useState<SidebarData | null>(null);
+  const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
   const loadProjects = useCallback(() => {
     api.projects().then(setProjects, () => setProjects(null));
+    api.approvals().then((r) => setApprovals(r.items), () => setApprovals([]));
     api.sidebar().then(setSidebar, () => setSidebar(null));
   }, []);
   useEffect(loadProjects, [loadProjects]);
@@ -153,7 +157,9 @@ export function App() {
   const closeDrawer = useCallback(() => setDrawer(false), []);
   const compact = layout === "compact";
   const settingsButton = <button className="link" onClick={() => setSettingsOpen(true)}>Settings</button>;
-  const foot = <>{settingsButton}<span className="mono muted">{live ? "live" : "reconnecting"}</span></>;
+  const conflicts = approvals.filter((i) => i.kind === "conflict").length;
+  const approvalsButton = <button className="link" data-testid="approvals-open" onClick={() => setApprovalsOpen(true)}>Approvals{approvals.length > 0 && <span className={`badge${conflicts ? " warn" : ""}`} data-testid="approvals-badge">{approvals.length}</span>}</button>;
+  const foot = <>{settingsButton}{approvalsButton}<span className="mono muted">{live ? "live" : "reconnecting"}</span></>;
   const sideProps = {
     agents, current: projectChat ? current : agent?.id ?? null, onSelect: select, projects: projects?.projects ?? [], allAgents: projects?.agents ?? [],
     data: sidebar, onData: setSidebar, onProjects: (p: HeaderProject[]) => setProjects((x) => (x ? { ...x, projects: p } : x)), onError: setError, foot,
@@ -186,6 +192,7 @@ export function App() {
         </Drawer>
       )}
       {(error || !live) && <div className={`toast${error ? " err" : ""}`} role="status" onClick={() => setError(null)}>{error ?? "reconnecting"}</div>}
+      {approvalsOpen && <><div className="scrim top" onClick={() => setApprovalsOpen(false)} /><Approvals items={approvals} onItems={setApprovals} onClose={() => setApprovalsOpen(false)} onError={setError} /></>}
       {settingsOpen && <><div className="scrim top" onClick={() => setSettingsOpen(false)} /><SettingsPanel settings={settings} touch={touch} onChange={setSettings} onClose={() => setSettingsOpen(false)} /></>}
     </div>
   );
