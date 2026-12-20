@@ -28,6 +28,7 @@ let t: ReturnType<typeof tempHome>, app: FastifyInstance, bridge: Bridge, proxy:
 let switches: SwitchStore;
 let chats: ChatStore;
 let guests: GuestStore;
+let db: ReturnType<typeof openDb>;
 const guestSent: string[] = [];
 const wired: string[] = [];
 const status = new FakeStatus();
@@ -42,7 +43,7 @@ beforeAll(async () => {
     standing: { identity: "work", agents: AGENTS.map((id, i) => ({ id, glyph: id.slice(0, 2), chat: `c${i + 1}` })) },
   }, t.home);
   writeFileSync(join(t.home, "profiles", "work", "fake-state.json"), JSON.stringify({ seq: 0, journal: [], chats: AGENTS.map((id, i) => ({ id: `c${i + 1}`, name: id, live: true, lastMessageAt: null, pairing: null })), messages: [] }));
-  const db = openDb(":memory:");
+  db = openDb(":memory:");
   const store = new ProjectStore(join(t.home, "Tidal Projects"));
   store.init();
   store.create("Tidal Terminal", { body: "x" });
