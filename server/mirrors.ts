@@ -1,3 +1,6 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
@@ -175,8 +178,12 @@ export class Mirrors {
     const item = this.items().find((i) => i.id === id);
     if (!item || item.status !== "open") throw new Error("That item is not open.");
     if (item.kind === "conflict") throw new Error("Conflicts are resolved on the conflict screen.");
-    const chosen = item.files.filter((f) => !paths || paths.includes(f.path));
-    const rest = item.files.filter((f) => !chosen.includes(f));
+    const picked = item.files.filter((f) => !paths || paths.includes(f.path));
+    const rest = item.files.filter((f) => !picked.includes(f));
+    // P5 D4: a file whose repo version moved since the agent's base becomes a conflict instead of overwriting.
+    const moved = picked.filter((f) => (this.workingBlob(f.path) ?? null) !== f.base);
+    const chosen = picked.filter((f) => !moved.includes(f));
+    if (moved.length) this.queue(item.agent, item.project, "conflict", "outside", moved.map((f) => ({ ...f, theirs: this.keepWorking(f.path) })));
     const ok: string[] = [];
     for (const f of chosen) {
       const dst = join(this.store.root, f.path);
@@ -185,13 +192,39 @@ export class Mirrors {
       ok.push(f.path);
     }
     if (ok.length && this.store.commitPaths(ok, `${item.agent}: ${ok.length === 1 ? ok[0] : `${ok.length} files`}`, agentAuthor(item.agent))) this.onCommit?.(item.agent, ok);
-    for (const f of chosen) this.setRecord(item.agent, f.path, f.proposed, null);
+    for (const f of chosen) {
+      // A later open item on the same file keeps its pending version.
+      const later = this.items(item.agent).filter((i) => i.id > id && i.status === "open").flatMap((i) => i.files).filter((x) => x.path === f.path).at(-1);
+      this.setRecord(item.agent, f.path, f.proposed, later ? later.proposed ?? "" : null);
+    }
     if (rest.length) {
-      this.db.prepare("UPDATE queue_items SET files = ?, status = 'approved' WHERE id = ?").run(JSON.stringify(chosen), id);
+      this.db.prepare("UPDATE queue_items SET files = ?, status = 'approved' WHERE id = ?").run(JSON.stringify(picked), id);
       this.db.prepare("INSERT INTO queue_items (agent, project, kind, reason, files, status, at, note) VALUES (?, ?, ?, ?, ?, 'rejected', ?, ?)")
         .run(item.agent, item.project, item.kind, item.reason, JSON.stringify(rest), this.now(), reason?.trim() || null);
     } else this.db.prepare("UPDATE queue_items SET status = 'approved' WHERE id = ?").run(id);
     return ok;
+  }
+
+  /** The repo working version of a file, written as a git object so it can be shown later (null = absent). */
+  private keepWorking(path: string): string | null {
+    const p = join(this.store.root, path);
+    return existsSync(p) ? this.store.gitInput(["hash-object", "-w", "--stdin"], readFileSync(p)).trim() : null;
+  }
+
+  /** P5 D7: the three versions of a conflict file and git merge-file's three-way suggestion (base = last synced). */
+  merge(id: number, path: string): { base: string; mine: string; theirs: string; merged: string; clean: boolean } {
+    const item = this.items().find((i) => i.id === id && i.kind === "conflict");
+    const file = item?.files.find((f) => f.path === path);
+    if (!item || !file) throw new Error("No such conflict file.");
+    const text = (b: string | null | undefined) => (b ? this.store.blob(b).toString("utf8") : "");
+    const base = text(file.base), mine = text(file.proposed), theirs = text(file.theirs);
+    const tmp = mkdtempSync(join(tmpdir(), "tt-merge-"));
+    try {
+      const p = (n: string, t: string) => { const f = join(tmp, n); writeFileSync(f, t); return f; };
+      const args = ["merge-file", "-p", "-L", item.agent, "-L", "base", "-L", "project", p("mine", mine), p("base", base), p("theirs", theirs)];
+      try { return { base, mine, theirs, merged: execFileSync("git", args, { encoding: "utf8" }), clean: true }; }
+      catch (e) { return { base, mine, theirs, merged: String((e as { stdout?: string }).stdout ?? ""), clean: false }; }
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
   }
 
   /** P5 B4: a conflict file resolved on the conflict screen; the result commits under Mainiak's name (null = delete). */

@@ -118,6 +118,39 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
     } finally { s.done(); }
   });
 
+  it("P5 T1–T4: approve chosen files under the agent's name, the rest rejected with a reason; moved files become conflicts", () => {
+    const s = setup();
+    try {
+      s.switches.add("TT", "regalis");
+      s.mirrors.outside("regalis");
+      writeFileSync(s.m("regalis", "TT", "plan.md"), "v2\n");
+      writeFileSync(s.m("regalis", "TT", "new.md"), "n\n");
+      s.mirrors.turnEnd("regalis");
+      const id = s.mirrors.items("regalis")[0].id;
+      expect(s.mirrors.approve(id, ["TT/new.md"], "not the plan")).toEqual(["TT/new.md"]);
+      expect(s.log()[0]).toBe("regalis|regalis: TT/new.md");
+      expect(s.mirrors.items("regalis").map((i) => i.status)).toEqual(["approved", "rejected"]);
+      s.mirrors.turnEnd("regalis");
+      expect(readFileSync(s.m("regalis", "TT", "plan.md"), "utf8")).toBe("v1\n");
+      expect(s.notes.at(-1)).toMatch(/Reason: not the plan$/);
+      expect(() => s.mirrors.approve(id)).toThrow(/not open/);
+      writeFileSync(s.m("regalis", "TT", "plan.md"), "mine\n");
+      s.mirrors.turnEnd("regalis");
+      writeFileSync(join(s.store.root, "TT", "plan.md"), "theirs\n");
+      const next = s.mirrors.items("regalis").at(-1)!.id;
+      expect(s.mirrors.approve(next)).toEqual([]);
+      const c = s.mirrors.items("regalis").at(-1)!;
+      expect(c).toMatchObject({ kind: "conflict", status: "open" });
+      const m = s.mirrors.merge(c.id, "TT/plan.md");
+      expect(m).toMatchObject({ base: "v1\n", mine: "mine\n", clean: false });
+      expect(m.merged).toMatch(/<<<<<<< regalis/);
+      s.mirrors.resolve(c.id, "TT/plan.md", Buffer.from("result\n"));
+      expect(s.log()[0]).toBe("Mainiak|Resolve conflict: TT/plan.md");
+      s.mirrors.outside("regalis");
+      expect(readFileSync(s.m("regalis", "TT", "plan.md"), "utf8")).toBe("result\n");
+    } finally { s.done(); }
+  });
+
   it("T6: Read-only = files locked (write fails with a permission error); turn-end reset is the backstop", () => {
     const s = setup();
     try {
