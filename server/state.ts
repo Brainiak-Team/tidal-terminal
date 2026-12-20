@@ -75,6 +75,8 @@ const migrations: string[] = [
    );
    CREATE TABLE guest_seen (chat TEXT PRIMARY KEY, last INTEGER NOT NULL);
    CREATE TABLE chat_seen (chat TEXT PRIMARY KEY, at INTEGER NOT NULL);`,
+  // 0.4.0 P5 (6A, assumed under the bypass directive): the P2 queue carries the reject reason.
+  `ALTER TABLE queue_items ADD COLUMN note TEXT;`,
 ];
 
 export type Db = Database.Database;

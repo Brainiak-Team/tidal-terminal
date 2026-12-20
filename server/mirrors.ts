@@ -47,6 +47,7 @@ export interface QueueItem {
   reason: QueueReason;
   files: QueueFile[];
   status: "open" | "rejected" | "restored" | "approved";
+  note: string | null;
   at: number;
 }
 
@@ -62,6 +63,7 @@ export function blobId(data: Buffer): string {
   return createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
 }
 
+export const MAINIAK_AUTHOR = { name: "Mainiak", email: "mainiak@tidal.local" };
 export function agentAuthor(agent: string): Author {
   return { name: agent, email: `${agent}@tidal.local` };
 }
@@ -162,16 +164,57 @@ export class Mirrors {
   /** D5, D6: lock at once when a switch tightens to Read-only or Off; the rest waits for sync. */
   lockNow(agent: string): void { this.lockAll(agent); }
 
-  /** D7: Mainiak rejected an item. Its files return to the repo state at the agent's next sync (or now, if `now`). */
-  reject(id: number): void {
-    this.db.prepare("UPDATE queue_items SET status = 'rejected' WHERE id = ? AND status = 'open'").run(id);
+  /** P5 D3: Mainiak rejected an item, with an optional one-line reason. Its files return to the repo state at the agent's next sync. */
+  reject(id: number, reason?: string): void {
+    const r = this.db.prepare("UPDATE queue_items SET status = 'rejected', note = ? WHERE id = ? AND status = 'open'").run(reason?.trim() || null, id);
+    if (!r.changes) throw new Error("That item is not open.");
+  }
+
+  /** P5 D1: approve the whole turn or chosen files. Approved files commit under the agent's name; the rest are rejected. */
+  approve(id: number, paths?: string[], reason?: string): string[] {
+    const item = this.items().find((i) => i.id === id);
+    if (!item || item.status !== "open") throw new Error("That item is not open.");
+    if (item.kind === "conflict") throw new Error("Conflicts are resolved on the conflict screen.");
+    const chosen = item.files.filter((f) => !paths || paths.includes(f.path));
+    const rest = item.files.filter((f) => !chosen.includes(f));
+    const ok: string[] = [];
+    for (const f of chosen) {
+      const dst = join(this.store.root, f.path);
+      if (f.proposed) { mkdirSync(dirname(dst), { recursive: true }); writeFileSync(dst, this.store.blob(f.proposed)); }
+      else if (existsSync(dst)) unlinkSync(dst);
+      ok.push(f.path);
+    }
+    if (ok.length && this.store.commitPaths(ok, `${item.agent}: ${ok.length === 1 ? ok[0] : `${ok.length} files`}`, agentAuthor(item.agent))) this.onCommit?.(item.agent, ok);
+    for (const f of chosen) this.setRecord(item.agent, f.path, f.proposed, null);
+    if (rest.length) {
+      this.db.prepare("UPDATE queue_items SET files = ?, status = 'approved' WHERE id = ?").run(JSON.stringify(chosen), id);
+      this.db.prepare("INSERT INTO queue_items (agent, project, kind, reason, files, status, at, note) VALUES (?, ?, ?, ?, ?, 'rejected', ?, ?)")
+        .run(item.agent, item.project, item.kind, item.reason, JSON.stringify(rest), this.now(), reason?.trim() || null);
+    } else this.db.prepare("UPDATE queue_items SET status = 'approved' WHERE id = ?").run(id);
+    return ok;
+  }
+
+  /** P5 B4: a conflict file resolved on the conflict screen; the result commits under Mainiak's name (null = delete). */
+  resolve(id: number, path: string, content: Buffer | null): void {
+    const item = this.items().find((i) => i.id === id);
+    if (!item || item.status !== "open" || item.kind !== "conflict") throw new Error("That conflict is not open.");
+    const file = item.files.find((f) => f.path === path);
+    if (!file) throw new Error("No such file in that conflict.");
+    const dst = join(this.store.root, path);
+    if (content) { mkdirSync(dirname(dst), { recursive: true }); writeFileSync(dst, content); }
+    else if (existsSync(dst)) unlinkSync(dst);
+    if (this.store.commitPaths([path], `Resolve conflict: ${path}`, MAINIAK_AUTHOR)) this.onCommit?.(item.agent, [path]);
+    // The mirror takes the result at the next copy-out: record the agent's version as the synced one.
+    this.setRecord(item.agent, path, this.mirrorBlob(item.agent, path), null);
+    const left = item.files.filter((f) => f.path !== path);
+    this.db.prepare("UPDATE queue_items SET files = ?, status = ? WHERE id = ?").run(JSON.stringify(left.length ? left : item.files), left.length ? "open" : "approved", id);
   }
 
   items(agent?: string): QueueItem[] {
     const rows = (agent
       ? this.db.prepare("SELECT * FROM queue_items WHERE agent = ? ORDER BY id").all(agent)
       : this.db.prepare("SELECT * FROM queue_items ORDER BY id").all()) as Array<Record<string, unknown>>;
-    return rows.map((r) => ({ id: r.id as number, agent: r.agent as string, project: r.project as string, kind: r.kind as QueueKind, reason: r.reason as QueueReason, files: JSON.parse(r.files as string) as QueueFile[], status: r.status as QueueItem["status"], at: r.at as number }));
+    return rows.map((r) => ({ id: r.id as number, agent: r.agent as string, project: r.project as string, kind: r.kind as QueueKind, reason: r.reason as QueueReason, files: JSON.parse(r.files as string) as QueueFile[], status: r.status as QueueItem["status"], at: r.at as number, note: (r.note as string | null) ?? null }));
   }
 
   // ── internals ──
@@ -267,12 +310,12 @@ export class Mirrors {
   private copyOut(agent: string, held: Map<string, Held>, result: SyncResult): void {
     const head = this.headBlobs();
     const projects = this.store.list();
-    const restoreRejected = this.db.prepare("SELECT id, files FROM queue_items WHERE agent = ? AND status = 'rejected'").all(agent) as Array<{ id: number; files: string }>;
+    const restoreRejected = this.db.prepare("SELECT id, files, note FROM queue_items WHERE agent = ? AND status = 'rejected'").all(agent) as Array<{ id: number; files: string; note: string | null }>;
     for (const r of restoreRejected) {
       const files = JSON.parse(r.files) as QueueFile[];
       for (const f of files) this.restore(agent, f.path);
       this.db.prepare("UPDATE queue_items SET status = 'restored' WHERE id = ?").run(r.id);
-      this.note(agent, `Rejected: your changes to ${files.map((f) => f.path).join(", ")} were not accepted; the files are back to the project's version.`);
+      this.note(agent, `Rejected: your changes to ${files.map((f) => f.path).join(", ")} were not accepted; the files are back to the project's version.${r.note ? ` Reason: ${r.note}` : ""}`);
     }
     const wanted = new Set<string>();
     for (const [path, blob] of head) {
