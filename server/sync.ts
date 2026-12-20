@@ -78,7 +78,9 @@ export class SyncDriver {
   private readonly onSwitch = (e: { agent?: string; projects?: string[] }): void => {
     const targets = e.agent ? [e.agent] : this.involved();
     for (const a of targets) {
-      if (this.status.working(a)) this.mirrors.lockNow(a);
+      if (this.status.working(a)) {
+        try { this.mirrors.lockNow(a); } catch (err) { this.onError?.(err); }
+      }
       else void this.run(a, "turnEnd");
     }
   };

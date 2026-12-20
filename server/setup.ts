@@ -31,7 +31,7 @@ export function cliMounts(group: (agent: string) => string | undefined, bin = "n
       return (cfg.additional_mounts ?? []).some((m) => m.containerPath === MOUNT_NAME);
     },
     async request(agent, hostDir) {
-      await run(["groups", "config", "add-mount", "--id", id(agent), "--host-path", hostDir, "--container-path", MOUNT_NAME]);
+      await run(["groups", "config", "add-mount", "--id", id(agent), "--host-path", hostDir, "--container-path", MOUNT_NAME, "--rw"]);
     },
     async restart(agent) {
       await run(["groups", "restart", "--id", id(agent), "--message", "Tidal Terminal: project folder mounted."]);

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
@@ -11,6 +12,7 @@ import { ObsidianWatcher } from "./watcher.ts";
 import { ChatStore, ghostlyChats } from "./chats.ts";
 import { GuestStore } from "./guests.ts";
 import { Mirrors } from "./mirrors.ts";
+import { socketLock } from "./mirror-lock.ts";
 import { SwitchStore } from "./switches.ts";
 import { SyncDriver } from "./sync.ts";
 import { cliMounts, MountSetup } from "./setup.ts";
@@ -86,7 +88,11 @@ if (config.projects.dir) {
   }
   if (config.mirrors.dir) {
     const w = watcher;
-    mirrors = new Mirrors(config.mirrors.dir, db, store, switches);
+    // P2 D5: the immutable-flag lock through the host's service; chmod only when the config asks for it (dev).
+    const sock = config.mirrors.lockSocket;
+    if (!sock) console.warn("mirrors: mirrors.lockSocket is null, so locks are chmod only and an agent can undo them (dev only)");
+    else if (!existsSync(sock)) console.warn(`mirrors: lock service socket ${sock} is missing; locking will fail until it is installed`);
+    mirrors = new Mirrors(config.mirrors.dir, db, store, switches, Date.now, sock ? socketLock(sock) : undefined);
     sync = new SyncDriver(mirrors, switches, status, () => config.standing.agents.map((a) => a.id), { hold: (fn) => w.hold(fn) });
     sync.onError = (err) => console.warn("mirrors:", err instanceof Error ? err.message : err);
     watcher.onCommit = () => void sync!.outsideCommit();

@@ -55,7 +55,11 @@ export interface Config {
   /** 0.4.0 P1: `Tidal Projects/`, its own git repo in the vault (PRD D39). Unset = projects off. */
   projects: { dir: string | null };
   /** 0.4.0 P2 D1–D2: where agents' project mirrors live (one folder per agent, mounted at `/workspace/extra/projects`). Unset = mirrors off. */
-  mirrors: { dir: string | null };
+  mirrors: {
+    dir: string | null;
+    /** P2 D5: the host's lock service (immutable flag). Null = chmod locks, which the agent can undo: tests and dev only. */
+    lockSocket: string | null;
+  };
   /** 0.4.0 P3 D1: NanoClaw wiring for project chats. Argument lists with {group} {identity} {chat} {name}; confirmed on the host (host brief §5 step 1). Null = project chats cannot be created. */
   chats: { bin: string; wire: string[] | null; unwire: string[] | null; clear: string[] | null };
   /** 0.4.0 P4 5.5: messages sent with Provide context. */
@@ -79,7 +83,7 @@ export const defaults: Omit<Config, "allowedLogin"> = {
   metrics: { noteDir: "data/notes" },
   relay: { socket: "" },
   projects: { dir: null },
-  mirrors: { dir: null },
+  mirrors: { dir: null, lockSocket: "/run/tidal-mirror-lock.sock" },
   chats: { bin: "ncl", wire: null, unwire: null, clear: null },
   guests: { contextLength: 20 },
   sessions: { dir: null, transcripts: null },
@@ -111,6 +115,7 @@ export function resolveConfig(raw: Partial<Config>, base: string): Config {
   };
   if (config.projects.dir) config.projects.dir = resolve(base, config.projects.dir);
   if (config.mirrors.dir) config.mirrors.dir = resolve(base, config.mirrors.dir);
+  if (config.mirrors.lockSocket) config.mirrors.lockSocket = resolve(base, config.mirrors.lockSocket);
   if (config.sessions.dir) config.sessions.dir = resolve(base, config.sessions.dir);
   if (config.sessions.transcripts) config.sessions.transcripts = resolve(base, config.sessions.transcripts);
   config.dataDir = resolve(base, config.dataDir);

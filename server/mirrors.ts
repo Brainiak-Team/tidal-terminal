@@ -2,8 +2,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
+import { chmodLock, type MirrorLock } from "./mirror-lock.ts";
 import type { Author, Project, ProjectStore } from "./projects.ts";
 import type { Db } from "./state.ts";
 import type { SwitchState, SwitchStore } from "./switches.ts";
@@ -19,8 +20,10 @@ import type { SwitchState, SwitchStore } from "./switches.ts";
  * stays in the mirror (D7), Read-only and Off reset from the repo (D5 backstop). A project with a tightening flip not
  * yet handled sends its changes to the queue whatever its state (D6). Ignored files never sync in (D4).
  *
- * Locks (D5): Read-only and Off projects are written with no write bits (files 0444, folders 0555), so an agent's
- * write fails at once. Locks apply at a tightening flip and after every sync; loosening unlocks at the next sync.
+ * Locks (D5): Read-only and Off projects are locked through a `MirrorLock` (mirror-lock.ts). On the host that is the
+ * immutable flag, which the agent (same user as this server) cannot clear; an agent's write fails at once. Locks
+ * apply at a tightening flip and after every sync; loosening unlocks at the next sync. The lock binds the server
+ * too, so every write into a mirror happens between `unlockAll` and `lockAll`.
  */
 
 /** Files the server keeps at the mirror root; never synced in. */
@@ -87,8 +90,12 @@ export class Mirrors {
   onQueue?: (item: QueueItem) => void;
   onCommit?: (agent: string, files: string[]) => void;
 
-  constructor(root: string, db: Db, store: ProjectStore, switches: SwitchStore, now: () => number = Date.now) {
+  /** D5 locks. Tests and dev default to chmod; the host passes `socketLock()` (main.ts). */
+  readonly lock: MirrorLock;
+
+  constructor(root: string, db: Db, store: ProjectStore, switches: SwitchStore, now: () => number = Date.now, lock?: MirrorLock) {
     this.root = root;
+    this.lock = lock ?? chmodLock(root);
     this.db = db;
     this.store = store;
     this.switches = switches;
@@ -428,7 +435,6 @@ export class Mirrors {
   private writeFromRepo(agent: string, path: string, blob: string): void {
     const dst = join(this.dir(agent), path);
     mkdirSync(dirname(dst), { recursive: true });
-    if (existsSync(dst)) chmodSync(dst, 0o644);
     writeFileSync(dst, this.store.blob(blob));
     this.setRecord(agent, path, blob, null);
   }
@@ -443,8 +449,8 @@ export class Mirrors {
     if (!existsSync(dir)) return;
     // Children the agent still holds stay; everything else of this project goes.
     const keep = projects.filter((p) => p.parent === project.name && this.switches.state(p.name, agent) && this.switches.state(p.name, agent) !== "off");
-    if (!keep.length) { unlockTree(dir); rmSync(dir, { recursive: true, force: true }); return; }
-    unlockTree(dir);
+    this.lock.unlock(agent, project.path);
+    if (!keep.length) { rmSync(dir, { recursive: true, force: true }); return; }
     for (const name of readdirSync(dir)) {
       if (keep.some((k) => k.path === join(project.path, name))) continue;
       rmSync(join(dir, name), { recursive: true, force: true });
@@ -462,7 +468,7 @@ export class Mirrors {
   }
 
   private unlockAll(agent: string, _held: Map<string, Held>): void {
-    if (existsSync(this.dir(agent))) unlockTree(this.dir(agent));
+    if (existsSync(this.dir(agent))) this.lock.unlockAll(agent);
   }
 
   /** D5: Read-only and Off project folders lose their write bits; others get them back. `_access.md` is always locked. */
@@ -475,8 +481,9 @@ export class Mirrors {
       if (!p || !LOCKED.has(state)) continue;
       const dir = join(root, p.path);
       if (!existsSync(dir)) continue;
-      const children = projects.filter((c) => c.parent === p.name).map((c) => join(root, c.path));
-      lockTree(dir, new Set(children));
+      // Updates with a switch of their own keep it: skip them by folder name (they nest one level, P1 D5).
+      const children = projects.filter((c) => c.parent === p.name).map((c) => c.path.split("/").at(-1) as string);
+      this.lock.lock(agent, p.path, children);
     }
     this.writeAccess(agent);
   }
@@ -501,9 +508,9 @@ export class Mirrors {
       "",
     ].join("\n");
     const access = join(root, ACCESS_FILE);
-    if (existsSync(access)) chmodSync(access, 0o644);
+    if (existsSync(access)) this.lock.unlock(agent, ACCESS_FILE);
     writeFileSync(access, text);
-    chmodSync(access, 0o444);
+    this.lock.lock(agent, ACCESS_FILE);
   }
 
   /**
@@ -567,27 +574,4 @@ function walk(dir: string): string[] {
   };
   visit(dir);
   return out.sort();
-}
-
-function unlockTree(dir: string): void {
-  try { chmodSync(dir, 0o755); } catch { return; }
-  for (const n of readdirSync(dir)) {
-    const p = join(dir, n);
-    const st = lstatSync(p);
-    if (st.isSymbolicLink()) continue;
-    if (st.isDirectory()) unlockTree(p);
-    else chmodSync(p, 0o644);
-  }
-}
-
-function lockTree(dir: string, skip: Set<string>): void {
-  for (const n of readdirSync(dir)) {
-    const p = join(dir, n);
-    if (skip.has(p)) continue;
-    const st = lstatSync(p);
-    if (st.isSymbolicLink()) continue;
-    if (st.isDirectory()) lockTree(p, skip);
-    else chmodSync(p, 0o444);
-  }
-  chmodSync(dir, 0o555);
 }
