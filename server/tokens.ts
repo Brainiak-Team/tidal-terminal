@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -81,4 +81,11 @@ export function readTranscripts(files: string[]): Map<number, Tokens> {
     }
   }
   return out;
+}
+
+/** Improvement A: looks only in the group's own Claude projects folder (<root>/<group>/.claude-shared/projects); walks the whole root only when that folder holds nothing (dev and test layouts). */
+export function findGroupTranscripts(root: string, group: string, id: string): string[] {
+  const scoped = join(root, group, ".claude-shared", "projects");
+  const found = existsSync(scoped) ? findTranscripts(scoped, id, 2) : [];
+  return found.length ? found : findTranscripts(root, id);
 }

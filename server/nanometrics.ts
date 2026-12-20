@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentConfig } from "./config.ts";
 import { findSessions, SessionReader, type Exchange } from "./sessions.ts";
-import { findTranscripts, readTranscripts, type Tokens } from "./tokens.ts";
+import { findGroupTranscripts, readTranscripts, type Tokens } from "./tokens.ts";
 
 /**
  * NanoClaw side of the weekly note (0.4.0 P1 D7, D10, D11, D16): every exchange on every channel NanoClaw serves,
@@ -43,7 +43,7 @@ export function collectExchanges(agents: readonly AgentConfig[], sessionsDir: st
         if (!ex.length) continue;
         let tokens = new Map<number, Tokens>();
         const id = transcriptsDir ? reader.transcriptId(path) : null;
-        if (id && transcriptsDir) tokens = readTranscripts(findTranscripts(transcriptsDir, id));
+        if (id && transcriptsDir) tokens = readTranscripts(findGroupTranscripts(transcriptsDir, agent.group, id));
         for (const e of ex) out.push({ ...e, agent: agent.id, tokens: tokens.get(e.seq) ?? null });
       } catch (err) { onError?.(err); }
     }

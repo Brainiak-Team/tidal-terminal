@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { findTranscripts, readTranscripts, tokensBySeq } from "../../server/tokens.ts";
+import { findGroupTranscripts, findTranscripts, readTranscripts, tokensBySeq } from "../../server/tokens.ts";
 import { tempHome } from "./helpers.ts";
 
 const user = (text: string) => JSON.stringify({ type: "user", message: { content: text } });
@@ -39,6 +39,11 @@ describe("Token reader (0.4.0 P1 D7, D10)", () => {
       const before = readFileSync(f, "utf8");
       expect(findTranscripts(t.home, "abc")).toEqual([rot, f]);
       expect(findTranscripts(t.home, "nope")).toEqual([]);
+      expect(findGroupTranscripts(t.home, "g1", "abc")).toEqual([rot, f]);
+      const g = join(t.home, "g1", ".claude-shared", "projects", "-workspace-agent");
+      mkdirSync(g, { recursive: true });
+      writeFileSync(join(g, "abc.jsonl"), "");
+      expect(findGroupTranscripts(t.home, "g1", "abc")).toEqual([join(g, "abc.jsonl")]);
       const got = readTranscripts([rot, f]);
       expect(got.get(1)).toEqual({ total: 10, cacheRead: 0 });
       expect(JSON.stringify([...got])).not.toContain("secret");
