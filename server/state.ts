@@ -48,6 +48,8 @@ const migrations: string[] = [
      status TEXT NOT NULL,
      at INTEGER NOT NULL
    );`,
+  // 0.4.0 P2 D12–D13: per-agent mirror mount setup.
+  `CREATE TABLE agent_mounts (agent TEXT PRIMARY KEY, state TEXT NOT NULL CHECK (state IN ('requested', 'restart', 'ready')), at INTEGER NOT NULL);`,
 ];
 
 export type Db = Database.Database;

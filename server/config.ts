@@ -54,7 +54,7 @@ export interface Config {
   };
   /** 0.4.0 P1: `Tidal Projects/`, its own git repo in the vault (PRD D39). Unset = projects off. */
   projects: { dir: string | null };
-  /** 0.4.0 P2 D1–D2: where agents' project mirrors live (one folder per agent, mounted at `/workspace/projects`). Unset = mirrors off. */
+  /** 0.4.0 P2 D1–D2: where agents' project mirrors live (one folder per agent, mounted at `/workspace/extra/projects`). Unset = mirrors off. */
   mirrors: { dir: string | null };
   /** 0.4.0 P1 D8: NanoClaw's sessions folder, read-only. Unset = relay inference only. */
   sessions: {

@@ -11,7 +11,7 @@ describe("agent-runner notes add-on (0.4.0 P2 D8)", () => {
       const f = join(t.home, "notes.jsonl");
       expect(withProjectNotes("hi", f)).toBe("hi");
       writeFileSync(f, JSON.stringify({ at: 1, text: "Rejected: a" }) + "\n{torn\n" + JSON.stringify({ at: 2, text: "TT is Read-only" }) + "\n");
-      expect(withProjectNotes("hi", f)).toBe("[Projects — Rejected: a · TT is Read-only (see /workspace/projects/_access.md)]\n\nhi");
+      expect(withProjectNotes("hi", f)).toBe("[Projects — Rejected: a · TT is Read-only (see /workspace/extra/projects/_access.md)]\n\nhi");
       expect(readFileSync(f, "utf8")).toBe("");
       expect(takeNotes(f)).toEqual([]);
     } finally { rmSync(t.home, { recursive: true, force: true }); }

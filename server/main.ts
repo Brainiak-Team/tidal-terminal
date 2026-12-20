@@ -11,6 +11,7 @@ import { ObsidianWatcher } from "./watcher.ts";
 import { Mirrors } from "./mirrors.ts";
 import { SwitchStore } from "./switches.ts";
 import { SyncDriver } from "./sync.ts";
+import { cliMounts, MountSetup } from "./setup.ts";
 import { RelayServer } from "./relay.ts";
 import { SessionStatus } from "./nanoclaw.ts";
 import { RelayStatus } from "./standing.ts";
@@ -47,6 +48,8 @@ let watcher: ObsidianWatcher | null = null;
 let sync: SyncDriver | null = null;
 let switches: SwitchStore | null = null;
 let mirrors: Mirrors | null = null;
+let setup: MountSetup | null = null;
+let setupPoll: NodeJS.Timeout | null = null;
 if (config.projects.dir) {
   const store = new ProjectStore(config.projects.dir);
   store.init();
@@ -63,6 +66,12 @@ if (config.projects.dir) {
     sync.onError = (err) => console.warn("mirrors:", err instanceof Error ? err.message : err);
     watcher.onCommit = () => void sync!.outsideCommit();
     sync.start();
+    // D12–D13: first-add mount through ncl, restart at turn end; approval is polled every minute.
+    const m = mirrors;
+    setup = new MountSetup(db, cliMounts((agent) => config.standing.agents.find((a) => a.id === agent)?.group), status, (agent) => m.dir(agent));
+    setup.onError = (err) => console.warn("mount setup:", err instanceof Error ? err.message : err);
+    setupPoll = setInterval(() => void setup!.advanceAll(), 60_000);
+    setupPoll.unref();
   }
 }
 
@@ -90,6 +99,7 @@ const shutdown = async (signal: string) => {
   clearInterval(weekly);
   await relay?.close();
   if (status instanceof SessionStatus) status.stop();
+  if (setupPoll) clearInterval(setupPoll);
   sync?.stop();
   watcher?.stop();
   await app.close();
