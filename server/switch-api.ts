@@ -1,3 +1,4 @@
+import type { Mirrors, QueueItem } from "./mirrors.ts";
 import type { FastifyInstance } from "fastify";
 import { ChatError, type ChatStore } from "./chats.ts";
 import { GuestError, type GuestStore } from "./guests.ts";
@@ -17,6 +18,8 @@ export interface SwitchDeps {
   chats?: ChatStore;
   /** 0.4.0 P4: guest channels and tag calls. */
   guests?: GuestStore;
+  /** 0.4.0 P5: the approval queue and conflicts. */
+  mirrors?: Mirrors;
 }
 
 export interface HeaderSwitch extends Switch { mount: MountState; working: boolean }
@@ -60,6 +63,7 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
   app.get("/api/projects", async () => ({ projects: view(), agents: agents() }));
   if (chats) registerChatRoutes(app, chats, fail);
   if (chats && guests) registerGuestRoutes(app, chats, guests, fail);
+  if (deps.mirrors) registerApprovalRoutes(app, deps.mirrors, changed);
   /** D8: a new project or update; it lands at the end of the order with no agents. */
   app.post<{ Body: { name?: unknown; parent?: unknown } }>("/api/projects", async (req) => run(() => {
     const parent = typeof req.body?.parent === "string" && req.body.parent ? store.list().find((p) => p.name === req.body.parent && !p.parent) : undefined;
@@ -159,4 +163,33 @@ function registerGuestRoutes(app: FastifyInstance, chats: ChatStore, guests: Gue
       } catch (err) { throw fail(err); }
     });
   }
+}
+
+/** 0.4.0 P5: the global Approvals tab (D2), approve/reject (D1, D3), approve-all (D6) and the conflict screen (D7, B4). */
+function registerApprovalRoutes(app: FastifyInstance, mirrors: Mirrors, changed: () => void): void {
+  const prevQueue = mirrors.onQueue, prevCommit = mirrors.onCommit;
+  mirrors.onQueue = (i) => { prevQueue?.(i); changed(); };
+  mirrors.onCommit = (a, f) => { prevCommit?.(a, f); changed(); };
+  // D4: conflicts sort to the top; then oldest first.
+  const open = (): QueueItem[] => mirrors.items().filter((i) => i.status === "open").sort((a, b) => (a.kind === b.kind ? a.id - b.id : a.kind === "conflict" ? -1 : 1));
+  const act = (fn: () => unknown) => {
+    try { fn(); changed(); return { items: open() }; } catch (err) { throw Object.assign(new Error(err instanceof Error ? err.message : String(err)), { statusCode: 400 }); }
+  };
+  const paths = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
+  const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+  app.get("/api/approvals", async () => ({ items: open() }));
+  app.get<{ Params: { id: string }; Querystring: { path?: string } }>("/api/approvals/:id/file", async (req) => {
+    try { return mirrors.merge(Number(req.params.id), String(req.query.path ?? "")); }
+    catch (err) { throw Object.assign(new Error(err instanceof Error ? err.message : String(err)), { statusCode: 400 }); }
+  });
+  app.post<{ Params: { id: string }; Body: { paths?: unknown; reason?: unknown } }>("/api/approvals/:id/approve", async (req) =>
+    act(() => mirrors.approve(Number(req.params.id), paths(req.body?.paths), text(req.body?.reason))));
+  app.post<{ Params: { id: string }; Body: { reason?: unknown } }>("/api/approvals/:id/reject", async (req) =>
+    act(() => mirrors.reject(Number(req.params.id), text(req.body?.reason))));
+  app.post<{ Params: { id: string }; Body: { path?: unknown; content?: unknown } }>("/api/approvals/:id/resolve", async (req) =>
+    act(() => mirrors.resolve(Number(req.params.id), String(req.body?.path ?? ""), typeof req.body?.content === "string" ? Buffer.from(req.body.content) : null)));
+  app.post<{ Body: { agent?: unknown; project?: unknown } }>("/api/approvals/approve-all", async (req) =>
+    act(() => {
+      for (const i of open()) if (i.kind === "approval" && i.agent === req.body?.agent && (!req.body?.project || i.project === req.body.project)) mirrors.approve(i.id);
+    }));
 }

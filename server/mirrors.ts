@@ -213,7 +213,7 @@ export class Mirrors {
 
   /** P5 D7: the three versions of a conflict file and git merge-file's three-way suggestion (base = last synced). */
   merge(id: number, path: string): { base: string; mine: string; theirs: string; merged: string; clean: boolean } {
-    const item = this.items().find((i) => i.id === id && i.kind === "conflict");
+    const item = this.items().find((i) => i.id === id);
     const file = item?.files.find((f) => f.path === path);
     if (!item || !file) throw new Error("No such conflict file.");
     const text = (b: string | null | undefined) => (b ? this.store.blob(b).toString("utf8") : "");

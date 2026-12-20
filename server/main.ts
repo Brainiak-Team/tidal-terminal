@@ -100,7 +100,7 @@ if (config.projects.dir) {
   }
 }
 
-const app = await buildApp({ config, db, bridge, metrics, status, switches: switches && projectStore ? { store: projectStore, switches, setup: setup ?? undefined, chats: chats ?? undefined, guests: guests ?? undefined } : undefined, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
+const app = await buildApp({ config, db, bridge, metrics, status, switches: switches && projectStore ? { store: projectStore, switches, setup: setup ?? undefined, chats: chats ?? undefined, guests: guests ?? undefined, mirrors: mirrors ?? undefined } : undefined, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
 
 // Weekly note (D55): checked hourly, written once a week.
 const WEEK = 7 * 24 * 3600 * 1000;
