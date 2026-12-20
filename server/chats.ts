@@ -1,0 +1,324 @@
+import { EventEmitter } from "node:events";
+import { execFile } from "node:child_process";
+import type { Bridge } from "./ghostly/bridge.ts";
+import { type ProjectStore } from "./projects.ts";
+import type { Db } from "./state.ts";
+import type { SwitchState, SwitchStore } from "./switches.ts";
+
+/**
+ * Project chats (0.4.0 P3 D1–D8). A project chat is its own wired conversation: a new Ghostly chat between Mainiak's
+ * work identity and the owner, wired to the owner in NanoClaw (D1). The server owns the mapping chat → project, owner.
+ * Also here: the sidebar drag order (D3) and project archive, rename and delete (D4), which touch chats and switches.
+ */
+
+export interface ProjectChat {
+  id: string;
+  project: string;
+  owner: string;
+  name: string;
+  agentChat: string;
+  archived: boolean;
+  createdAt: number;
+}
+
+/** What the store needs from Ghostly and NanoClaw. Fakes in tests; `ghostlyChats` on the host. */
+export interface ChatControl {
+  /** A new chat between the work identity and the owner: returns both sides' chat ids. */
+  open(owner: string, name: string): Promise<{ chat: string; agentChat: string }>;
+  wire(owner: string, agentChat: string, name: string): Promise<void>;
+  unwire(owner: string, agentChat: string): Promise<void>;
+  rename(chat: string, name: string): Promise<void>;
+  /** Deletes the chat and its history on both sides, for good (D2). */
+  remove(owner: string, chat: string, agentChat: string): Promise<void>;
+  send(chat: string, text: string): Promise<void>;
+  /** Latest message time per work-identity chat id, for sorting (D3). */
+  lastMessages(): Promise<Map<string, number>>;
+}
+
+export class ChatError extends Error {}
+
+const STATE_TEXT: Record<SwitchState, string> = { direct: "Direct", approval: "Approval", readonly: "Read-only", off: "Off" };
+
+/** D6: bare facts. The owner replies in one line (D5). */
+export function kickoffText(chat: string, project: string, state: SwitchState, others: Array<{ agent: string; state: SwitchState }>): string {
+  const on = others.filter((o) => o.state !== "off");
+  return [
+    `Project chat opened: "${chat}".`,
+    `Project: ${project} (files at /workspace/extra/projects/${project}).`,
+    `Your access: ${STATE_TEXT[state]}.`,
+    `Also switched on: ${on.length ? on.map((o) => `${o.agent} (${STATE_TEXT[o.state]})`).join(", ") : "nobody"}.`,
+    "Reply in one line to confirm.",
+  ].join("\n");
+}
+
+export class ChatStore extends EventEmitter {
+  private readonly db: Db;
+  private readonly control: ChatControl;
+  private readonly switches: SwitchStore;
+  private readonly projects: ProjectStore;
+  private readonly now: () => number;
+
+  constructor(db: Db, control: ChatControl, switches: SwitchStore, projects: ProjectStore, now: () => number = Date.now) {
+    super();
+    this.db = db;
+    this.control = control;
+    this.switches = switches;
+    this.projects = projects;
+    this.now = now;
+  }
+
+  list(project?: string): ProjectChat[] {
+    const rows = (project
+      ? this.db.prepare("SELECT * FROM project_chats WHERE project = ? ORDER BY created_at").all(project)
+      : this.db.prepare("SELECT * FROM project_chats ORDER BY created_at").all()) as Array<Record<string, unknown>>;
+    return rows.map(toChat);
+  }
+
+  get(id: string): ProjectChat {
+    const row = this.db.prepare("SELECT * FROM project_chats WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+    if (!row) throw new ChatError(`no project chat "${id}"`);
+    return toChat(row);
+  }
+
+  /** Names of the agent's open (not archived) chats in a project: the P2 Off and remove confirmations name them. */
+  owned(project: string, agent: string): string[] {
+    return this.list(project).filter((c) => c.owner === agent && !c.archived).map((c) => c.name);
+  }
+
+  /** P2 D11: a chat is frozen while its owner is Off or out of the project. Readable, no new messages. */
+  frozen(chat: ProjectChat): boolean {
+    const state = this.switches.state(chat.project, chat.owner);
+    return state === null || state === "off";
+  }
+
+  /** 5.2: only agents switched on for the project may own a chat (PRD D28, D29). */
+  async create(project: string, owner: string, name: string): Promise<ProjectChat> {
+    const clean = name.trim();
+    if (!clean) throw new ChatError("a chat needs a name");
+    if (clean.length > 80) throw new ChatError("chat names are 80 characters at most");
+    if (this.isArchived(project)) throw new ChatError(`${project} is archived`);
+    const header = this.switches.list(project);
+    const me = header.find((s) => s.agent === owner);
+    if (!me || me.state === "off") throw new ChatError(`${owner} is not switched on for ${project}`);
+    const { chat, agentChat } = await this.control.open(owner, clean);
+    try {
+      await this.control.wire(owner, agentChat, `${project} · ${clean}`);
+    } catch (err) {
+      await this.control.remove(owner, chat, agentChat).catch(() => {});
+      throw err;
+    }
+    this.db.prepare("INSERT INTO project_chats (id, project, owner, name, agent_chat, archived, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)")
+      .run(chat, project, owner, clean, agentChat, this.now());
+    await this.control.send(chat, kickoffText(clean, project, me.state, header.filter((s) => s.agent !== owner)));
+    this.changed();
+    return this.get(chat);
+  }
+
+  /** D2: archived = readable, no new messages, wiring removed. */
+  async archive(id: string): Promise<void> {
+    const c = this.get(id);
+    if (c.archived) return;
+    await this.control.unwire(c.owner, c.agentChat);
+    this.db.prepare("UPDATE project_chats SET archived = 1 WHERE id = ?").run(id);
+    this.changed();
+  }
+
+  async unarchive(id: string): Promise<void> {
+    const c = this.get(id);
+    if (!c.archived) return;
+    if (this.isArchived(c.project)) throw new ChatError(`${c.project} is archived; unarchive the project`);
+    await this.control.wire(c.owner, c.agentChat, `${c.project} · ${c.name}`);
+    this.db.prepare("UPDATE project_chats SET archived = 0 WHERE id = ?").run(id);
+    this.changed();
+  }
+
+  async rename(id: string, name: string): Promise<void> {
+    const clean = name.trim();
+    if (!clean || clean.length > 80) throw new ChatError("chat names are 1 to 80 characters");
+    await this.control.rename(id, clean);
+    this.db.prepare("UPDATE project_chats SET name = ? WHERE id = ?").run(clean, id);
+    this.changed();
+  }
+
+  /** D2: typed confirmation (the chat's name). The chat and its history are gone for good. */
+  async remove(id: string, confirm: string): Promise<void> {
+    const c = this.get(id);
+    if (confirm !== c.name) throw new ChatError(`type "${c.name}" to delete this chat`);
+    await this.dropChat(c);
+    this.changed();
+  }
+
+  // ── sidebar order (D3, D8) ──
+
+  /** Top-level projects in Mainiak's drag order; new ones land at the end, by creation. */
+  order(): string[] {
+    const saved = (this.db.prepare("SELECT project FROM sidebar_order ORDER BY pos").all() as Array<{ project: string }>).map((r) => r.project);
+    const names = this.projects.list().filter((p) => !p.parent).map((p) => p.name);
+    return [...saved.filter((n) => names.includes(n)), ...names.filter((n) => !saved.includes(n))];
+  }
+
+  setOrder(order: unknown): string[] {
+    if (!Array.isArray(order) || order.some((n) => typeof n !== "string")) throw new ChatError("order must be a list of project names");
+    const names = new Set(this.projects.list().filter((p) => !p.parent).map((p) => p.name));
+    const given = [...new Set(order as string[])].filter((n) => names.has(n));
+    const clean = [...given, ...this.order().filter((n) => !given.includes(n))];
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM sidebar_order").run();
+      clean.forEach((n, i) => this.db.prepare("INSERT INTO sidebar_order (project, pos) VALUES (?, ?)").run(n, i));
+    })();
+    this.changed();
+    return this.order();
+  }
+
+  // ── project actions (D4) ──
+
+  isArchived(project: string): boolean {
+    const p = this.projects.list().find((x) => x.name === project);
+    const top = p?.parent ?? project;
+    return !!this.db.prepare("SELECT 1 FROM archived_projects WHERE project = ?").get(top);
+  }
+
+  archivedProjects(): string[] {
+    return (this.db.prepare("SELECT project FROM archived_projects ORDER BY at").all() as Array<{ project: string }>).map((r) => r.project);
+  }
+
+  /** Archive: the project and its updates leave the sidebar for "Archived"; every agent Off; chats archived; folder kept. */
+  async archiveProject(project: string): Promise<void> {
+    const family = this.family(project);
+    if (this.isArchived(project)) return;
+    const saved: Array<{ project: string; agent: string; state: SwitchState }> = [];
+    for (const name of family) {
+      for (const s of this.switches.list(name)) {
+        if (s.source === "own" || s.source === "added here") saved.push({ project: name, agent: s.agent, state: s.state });
+      }
+    }
+    // Chats archived as part of the project return with it; chats archived by hand stay archived.
+    const open = this.list().filter((x) => family.includes(x.project) && !x.archived).map((x) => x.id);
+    for (const id of open) await this.archive(id);
+    this.db.prepare("INSERT INTO archived_projects (project, switches, at) VALUES (?, ?, ?)")
+      .run(project, JSON.stringify({ switches: saved, chats: open }), this.now());
+    for (const s of saved) if (s.state !== "off") this.switches.set(s.project, s.agent, "off");
+    this.changed();
+  }
+
+  async unarchiveProject(project: string): Promise<void> {
+    const row = this.db.prepare("SELECT switches FROM archived_projects WHERE project = ?").get(project) as { switches: string } | undefined;
+    if (!row) return;
+    const { switches, chats } = JSON.parse(row.switches) as { switches: Array<{ project: string; agent: string; state: SwitchState }>; chats: string[] };
+    this.db.prepare("DELETE FROM archived_projects WHERE project = ?").run(project);
+    for (const s of switches) {
+      if (s.state !== "off" && this.switches.state(s.project, s.agent) !== null) this.switches.set(s.project, s.agent, s.state);
+    }
+    const archivedWith = new Set(chats);
+    for (const c of this.list().filter((x) => archivedWith.has(x.id) && x.archived)) await this.unarchive(c.id);
+    this.changed();
+  }
+
+  /** Rename: one commit (P1 D4); switches, chats, order and archive record follow; mirrors follow at the next sync. */
+  renameProject(project: string, to: string): void {
+    const p = this.projects.list().find((x) => x.name === project);
+    if (!p) throw new ChatError(`no project named "${project}"`);
+    const renamed = this.projects.rename(p.path, to);
+    this.switches.renameProject(project, renamed.name);
+    this.db.transaction(() => {
+      for (const t of ["project_chats", "sidebar_order", "archived_projects"]) {
+        this.db.prepare(`UPDATE ${t} SET project = ? WHERE project = ?`).run(renamed.name, project);
+      }
+    })();
+    this.changed();
+  }
+
+  /** What a project delete takes with it, for the typed confirmation (mockup 3). */
+  deleteImpact(project: string): { updates: string[]; chats: string[] } {
+    const family = this.family(project);
+    return { updates: family.slice(1), chats: this.list().filter((c) => family.includes(c.project)).map((c) => c.name) };
+  }
+
+  /** Delete (typed confirmation): the folder leaves the repo in one commit; chats and updates go with it, for good. */
+  async deleteProject(project: string, confirm: string): Promise<void> {
+    if (confirm !== project) throw new ChatError(`type "${project}" to delete this project`);
+    const p = this.projects.list().find((x) => x.name === project);
+    if (!p) throw new ChatError(`no project named "${project}"`);
+    const family = this.family(project);
+    for (const c of this.list().filter((x) => family.includes(x.project))) await this.dropChat(c);
+    // Agents leave first, so mirrors clear the copies at the next sync (P2 D14).
+    for (const name of [...family].reverse()) {
+      for (const s of this.switches.list(name)) if (s.source === "own" || s.source === "added here") this.switches.remove(name, s.agent);
+    }
+    this.projects.remove(p.path, `Delete: ${project}${family.length > 1 ? ` (with ${family.slice(1).join(", ")})` : ""}`);
+    this.db.transaction(() => {
+      for (const name of family) {
+        this.db.prepare("DELETE FROM sidebar_order WHERE project = ?").run(name);
+        this.db.prepare("DELETE FROM archived_projects WHERE project = ?").run(name);
+      }
+    })();
+    this.changed();
+  }
+
+  // ── internals ──
+
+  /** The project and, for a top-level project, its updates. */
+  private family(project: string): string[] {
+    const all = this.projects.list();
+    const p = all.find((x) => x.name === project);
+    if (!p) throw new ChatError(`no project named "${project}"`);
+    return p.parent ? [project] : [project, ...all.filter((x) => x.parent === project).map((x) => x.name)];
+  }
+
+  private async dropChat(c: ProjectChat): Promise<void> {
+    if (!c.archived) await this.control.unwire(c.owner, c.agentChat).catch(() => {});
+    await this.control.remove(c.owner, c.id, c.agentChat);
+    this.db.prepare("DELETE FROM project_chats WHERE id = ?").run(c.id);
+  }
+
+  private changed(): void { this.emit("change"); }
+}
+
+function toChat(r: Record<string, unknown>): ProjectChat {
+  return { id: r.id as string, project: r.project as string, owner: r.owner as string, name: r.name as string, agentChat: r.agent_chat as string, archived: !!r.archived, createdAt: r.created_at as number };
+}
+
+/** NanoClaw wiring by command templates from the config (host brief §5 step 1 confirms them). */
+export interface WiringCommands {
+  bin: string;
+  /** Arguments with {group} {identity} {chat} {name} filled in. */
+  wire: string[] | null;
+  unwire: string[] | null;
+}
+
+/**
+ * The host's control: Ghostly through the bridge (an invite from the work identity, joined by the owner's Tidal-run
+ * identity), NanoClaw wiring through `ncl`. An owner without a Tidal-run identity cannot own a project chat yet.
+ */
+export function ghostlyChats(bridge: Bridge, work: string, agentIdentity: (agent: string) => string | undefined,
+  group: (agent: string) => string | undefined, commands: WiringCommands): ChatControl {
+  const identityOf = (owner: string) => {
+    const id = agentIdentity(owner);
+    if (!id) throw new ChatError(`${owner} has no Ghostly identity run by Tidal Terminal yet`);
+    return id;
+  };
+  const run = (template: string[] | null, owner: string, chat: string, name: string) => {
+    if (!template) return Promise.reject(new ChatError("NanoClaw wiring commands are not configured (host brief §5 step 1)"));
+    const fill = (a: string) => a.replace(/\{(group|identity|chat|name)\}/g, (_m, k: string) => ({ group: group(owner) ?? owner, identity: identityOf(owner), chat, name } as Record<string, string>)[k]);
+    return new Promise<void>((res, rej) => execFile(commands.bin, template.map(fill), { timeout: 30_000 }, (err) => (err ? rej(err) : res())));
+  };
+  return {
+    async open(owner, name) {
+      const agent = bridge.get(identityOf(owner));
+      const { chat, invite } = await bridge.get(work).call<{ chat: string; invite: string }>("invite.create", { label: `${owner} · ${name}` });
+      const joined = await agent.call<{ chat: string }>("invite.join", { invite, label: name });
+      return { chat, agentChat: joined.chat };
+    },
+    wire: (owner, agentChat, name) => run(commands.wire, owner, agentChat, name),
+    unwire: (owner, agentChat) => run(commands.unwire, owner, agentChat, ""),
+    async rename(chat, name) { await bridge.get(work).call("chat.rename", { chat, name }); },
+    async remove(owner, chat, agentChat) {
+      await bridge.get(work).call("chat.remove", { chat, yes: true });
+      await bridge.get(identityOf(owner)).call("chat.remove", { chat: agentChat, yes: true }).catch(() => {});
+    },
+    async send(chat, text) { await bridge.get(work).send(chat, text); },
+    async lastMessages() {
+      return new Map((await bridge.get(work).chats()).filter((c) => c.lastMessageAt !== null).map((c) => [c.id, c.lastMessageAt as number]));
+    },
+  };
+}

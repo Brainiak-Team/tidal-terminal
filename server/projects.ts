@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -180,6 +180,14 @@ export class ProjectStore {
     this.git(["add", "--", ...touched]);
     this.commitStaged(`Rename: ${p.name} → ${clean}`, author);
     return { ...p, name: clean, path: newPath };
+  }
+
+  /** Deletes a project folder (and any updates inside it) in one commit (0.4.0 P3 D4). */
+  remove(path: string, message: string, author: Author = SERVER_AUTHOR): void {
+    if (!this.get(path)) throw new ProjectError(`no project at "${path}"`);
+    if (this.git(["ls-files", "--", path]).trim()) this.git(["rm", "-r", "-q", "--", path]);
+    rmSync(join(this.root, path), { recursive: true, force: true });
+    if (!this.commitStaged(message, author)) throw new ProjectError(`nothing to delete at "${path}"`);
   }
 
   /** Commits everything outstanding (tracked changes and new files the ignore list allows). Returns whether a commit was made. */

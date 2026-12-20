@@ -50,6 +50,19 @@ const migrations: string[] = [
    );`,
   // 0.4.0 P2 D12–D13: per-agent mirror mount setup.
   `CREATE TABLE agent_mounts (agent TEXT PRIMARY KEY, state TEXT NOT NULL CHECK (state IN ('requested', 'restart', 'ready')), at INTEGER NOT NULL);`,
+  // 0.4.0 P3 D1–D4: project chats (id = the work identity's Ghostly chat; agent_chat = the owner's side), the sidebar
+  // drag order (D3), and archived projects with the switch states to restore (D4).
+  `CREATE TABLE project_chats (
+     id TEXT PRIMARY KEY,
+     project TEXT NOT NULL,
+     owner TEXT NOT NULL,
+     name TEXT NOT NULL,
+     agent_chat TEXT NOT NULL,
+     archived INTEGER NOT NULL DEFAULT 0,
+     created_at INTEGER NOT NULL
+   );
+   CREATE TABLE sidebar_order (project TEXT PRIMARY KEY, pos INTEGER NOT NULL);
+   CREATE TABLE archived_projects (project TEXT PRIMARY KEY, switches TEXT NOT NULL, at INTEGER NOT NULL);`,
 ];
 
 export type Db = Database.Database;
