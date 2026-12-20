@@ -27,7 +27,9 @@ export const NOTES_FILE = "notes.jsonl";
 const STATE_TEXT = { direct: "Direct", approval: "Approval", readonly: "Read-only", off: "Off" } as const;
 
 export type QueueKind = "approval" | "conflict";
-export type QueueReason = "approval" | "tightened" | "outside";
+/** "ignore-file": a .gitignore edit, which always waits for review, Direct included (D19 rework, Mainiak Dec 19 2026). */
+export type QueueReason = "approval" | "tightened" | "outside" | "ignore-file";
+const isIgnoreFile = (p: string) => p === ".gitignore" || p.endsWith("/.gitignore");
 export interface QueueFile {
   path: string;
   /** Blob the agent started from (null = new file). */
@@ -117,7 +119,12 @@ export class Mirrors {
         for (const f of files) this.setRecord(agent, f.path, f.base, f.current ?? "");
         result.queued.push(id);
       } else if (state === "direct") {
-        direct.push(...files.map((f) => f.path));
+        const ignoreFiles = files.filter((f) => isIgnoreFile(f.path));
+        if (ignoreFiles.length) {
+          result.queued.push(this.queue(agent, name, "approval", "ignore-file", ignoreFiles.map((f) => ({ path: f.path, base: f.base, proposed: f.current }))));
+          for (const f of ignoreFiles) this.setRecord(agent, f.path, f.base, f.current ?? "");
+        }
+        direct.push(...files.filter((f) => !isIgnoreFile(f.path)).map((f) => f.path));
       } else {
         for (const f of files) { this.restore(agent, f.path); result.reset.push(f.path); }
         this.note(agent, `${name} is ${state === "off" ? "Off" : "Read-only"} for you: edits to ${files.map((f) => f.path).join(", ")} were not kept.`);
@@ -239,14 +246,7 @@ export class Mirrors {
       for (const f of files) this.setRecord(agent, f.path, f.base, f.proposed ?? "");
     }
     if (!clean.length) return;
-    // A changed ignore file applies in the same turn (D4): write those first, then drop new files they now ignore.
-    const isIgnoreFile = (p: string) => p === ".gitignore" || p.endsWith("/.gitignore");
-    for (const path of clean.filter(isIgnoreFile)) this.copyIn(agent, path);
-    const fresh = clean.filter((p) => !isIgnoreFile(p) && !this.record(agent, p));
-    const nowIgnored = this.ignored(fresh);
-    clean.splice(0, clean.length, ...clean.filter((p) => !nowIgnored.has(p)));
-    for (const path of clean.filter((p) => !isIgnoreFile(p))) this.copyIn(agent, path);
-    if (!clean.length) return;
+    for (const path of clean) this.copyIn(agent, path);
     const message = `${agent}: ${clean.length === 1 ? clean[0] : `${clean.length} files`}`;
     if (this.store.commitPaths(clean, message, agentAuthor(agent))) {
       for (const path of clean) this.setRecord(agent, path, this.mirrorBlob(agent, path), null);

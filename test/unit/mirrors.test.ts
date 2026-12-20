@@ -64,7 +64,7 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
     } finally { s.done(); }
   });
 
-  it("T4: ignored files never sync in; a project .gitignore change obeys the write mode", () => {
+  it("T4: ignored files never sync in; a project .gitignore edit always waits for review, Direct included (D19)", () => {
     const s = setup();
     try {
       s.switches.add("TT", "picta");
@@ -75,15 +75,18 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
       writeFileSync(s.m("picta", "TT", ".DS_Store"), "x");
       writeFileSync(s.m("picta", "TT", ".gitignore"), "*.log\n");
       writeFileSync(s.m("picta", "TT", "run.log"), "x");
-      expect(s.mirrors.turnEnd("picta").committed).toEqual(["TT/.gitignore"]);
-      expect(existsSync(s.m("picta", "TT", "node_modules", "x.js"))).toBe(true);
-      // Next turn the new rule applies.
-      expect(s.mirrors.turnEnd("picta").committed).toEqual([]);
-      s.switches.set("TT", "picta", "approval");
-      s.mirrors.turnEnd("picta");
-      writeFileSync(s.m("picta", "TT", ".gitignore"), "");
       const r = s.mirrors.turnEnd("picta");
-      expect(r.committed).toEqual([]);
+      // The new rule is not in the repo yet, so run.log is an ordinary new file.
+      expect(r.committed).toEqual(["TT/run.log"]);
+      expect(r.queued).toHaveLength(1);
+      expect(s.mirrors.items("picta")[0]).toMatchObject({ kind: "approval", reason: "ignore-file", project: "TT" });
+      expect(s.mirrors.items("picta")[0].files.map((f) => f.path)).toEqual(["TT/.gitignore"]);
+      expect(existsSync(join(s.store.root, "TT", ".gitignore"))).toBe(false);
+      expect(existsSync(s.m("picta", "TT", "node_modules", "x.js"))).toBe(true);
+      expect(s.mirrors.turnEnd("picta").queued).toEqual([]);
+      s.switches.set("TT", "picta", "approval");
+      writeFileSync(s.m("picta", "TT", ".gitignore"), "");
+      s.mirrors.turnEnd("picta");
       expect(s.mirrors.items("picta").at(-1)!.files.map((f) => f.path)).toEqual(["TT/.gitignore"]);
     } finally { s.done(); }
   });
