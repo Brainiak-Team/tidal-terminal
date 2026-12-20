@@ -148,6 +148,9 @@ export class ChatStore extends EventEmitter {
     this.changed();
   }
 
+  /** Latest message per chat, for sorting (D3). */
+  lastMessages(): Promise<Map<string, number>> { return this.control.lastMessages(); }
+
   // ── sidebar order (D3, D8) ──
 
   /** Top-level projects in Mainiak's drag order; new ones land at the end, by creation. */

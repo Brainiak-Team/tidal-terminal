@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
-import type { ProjectStore } from "./projects.ts";
+import { ChatError, type ChatStore } from "./chats.ts";
+import { ProjectError, type ProjectStore } from "./projects.ts";
 import type { MountSetup, MountState } from "./setup.ts";
 import type { StatusSource } from "./standing.ts";
 import { isState, SwitchError, type Switch, type SwitchStore } from "./switches.ts";
@@ -11,6 +12,8 @@ export interface SwitchDeps {
   setup?: MountSetup;
   /** Chats an agent owns in a project, for the Off/remove confirmation (D11). P3 supplies chats; until then none. */
   ownedChats?: (project: string, agent: string) => string[];
+  /** 0.4.0 P3: project chats, order and project actions. Absent = sidebar shows projects only. */
+  chats?: ChatStore;
 }
 
 export interface HeaderSwitch extends Switch { mount: MountState; working: boolean }
@@ -24,7 +27,9 @@ export function chatsFrozen(switches: SwitchStore, project: string, agent: strin
 
 export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, status: StatusSource, agents: () => string[], changed: () => void): void {
   const { store, switches, setup } = deps;
-  const owned = deps.ownedChats ?? (() => []);
+  const chats = deps.chats;
+  const owned = deps.ownedChats ?? (chats ? (p: string, a: string) => chats.owned(p, a) : () => []);
+  chats?.on("change", changed);
   switches.on("change", changed);
   setup?.on("change", changed);
 
@@ -35,7 +40,7 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
     switches: switches.list(p.name).map((s) => ({ ...s, mount: setup?.state(s.agent) ?? "ready", working: status.working(s.agent) })),
   }));
   const fail = (err: unknown) => {
-    if (err instanceof SwitchError) return Object.assign(new Error(err.message), { statusCode: 400 });
+    if (err instanceof SwitchError || err instanceof ChatError || err instanceof ProjectError) return Object.assign(new Error(err.message), { statusCode: 400 });
     return err;
   };
   const run = async <T>(fn: () => T | Promise<T>) => {
@@ -43,6 +48,7 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
   };
 
   app.get("/api/projects", async () => ({ projects: view(), agents: agents() }));
+  if (chats) registerChatRoutes(app, chats, fail);
 
   /** What a confirmation must name before Off or remove (D11, D14): owned chats and, for removal, child projects left. */
   app.get<{ Params: { project: string; agent: string } }>("/api/projects/:project/switches/:agent/impact", async (req) => {
@@ -81,4 +87,38 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
     if (!setup) return reply.code(404).send({ error: "mirrors are off" });
     return run(() => setup.restartNow(req.params.agent).catch((e: Error) => { throw new SwitchError(e.message); }));
   });
+}
+
+/** 0.4.0 P3: the sidebar's data and actions (D1–D8). Every action answers with the fresh sidebar. */
+function registerChatRoutes(app: FastifyInstance, chats: ChatStore, fail: (err: unknown) => unknown): void {
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const sidebar = async () => {
+    const last = await chats.lastMessages().catch(() => new Map<string, number>());
+    return {
+      order: chats.order(),
+      archivedProjects: chats.archivedProjects(),
+      chats: chats.list().map((c) => ({ ...c, frozen: chats.frozen(c), lastMessageAt: last.get(c.id) ?? c.createdAt })),
+    };
+  };
+  const act = async (fn: () => unknown) => {
+    try { await fn(); } catch (err) { throw fail(err); }
+    return sidebar();
+  };
+
+  app.get("/api/sidebar", async () => sidebar());
+  app.put<{ Body: { order?: unknown } }>("/api/sidebar/order", async (req) => act(() => chats.setOrder(req.body?.order)));
+  app.post<{ Body: { project?: unknown; owner?: unknown; name?: unknown } }>("/api/chats", async (req) =>
+    act(() => chats.create(str(req.body?.project), str(req.body?.owner), str(req.body?.name))));
+  app.post<{ Params: { id: string } }>("/api/chats/:id/archive", async (req) => act(() => chats.archive(req.params.id)));
+  app.post<{ Params: { id: string } }>("/api/chats/:id/unarchive", async (req) => act(() => chats.unarchive(req.params.id)));
+  app.put<{ Params: { id: string }; Body: { name?: unknown } }>("/api/chats/:id", async (req) => act(() => chats.rename(req.params.id, str(req.body?.name))));
+  app.delete<{ Params: { id: string }; Body: { confirm?: unknown } }>("/api/chats/:id", async (req) => act(() => chats.remove(req.params.id, str(req.body?.confirm))));
+  app.get<{ Params: { project: string } }>("/api/projects/:project/delete-impact", async (req) => {
+    try { return chats.deleteImpact(req.params.project); } catch (err) { throw fail(err); }
+  });
+  app.post<{ Params: { project: string } }>("/api/projects/:project/archive", async (req) => act(() => chats.archiveProject(req.params.project)));
+  app.post<{ Params: { project: string } }>("/api/projects/:project/unarchive", async (req) => act(() => chats.unarchiveProject(req.params.project)));
+  app.put<{ Params: { project: string }; Body: { name?: unknown } }>("/api/projects/:project/name", async (req) => act(() => chats.renameProject(req.params.project, str(req.body?.name))));
+  app.delete<{ Params: { project: string }; Body: { confirm?: unknown } }>("/api/projects/:project", async (req) =>
+    act(() => chats.deleteProject(req.params.project, str(req.body?.confirm))));
 }

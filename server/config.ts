@@ -56,6 +56,8 @@ export interface Config {
   projects: { dir: string | null };
   /** 0.4.0 P2 D1–D2: where agents' project mirrors live (one folder per agent, mounted at `/workspace/extra/projects`). Unset = mirrors off. */
   mirrors: { dir: string | null };
+  /** 0.4.0 P3 D1: NanoClaw wiring for project chats. Argument lists with {group} {identity} {chat} {name}; confirmed on the host (host brief §5 step 1). Null = project chats cannot be created. */
+  chats: { bin: string; wire: string[] | null; unwire: string[] | null };
   /** 0.4.0 P1 D8: NanoClaw's sessions folder, read-only. Unset = relay inference only. */
   sessions: {
     dir: string | null;
@@ -76,6 +78,7 @@ export const defaults: Omit<Config, "allowedLogin"> = {
   relay: { socket: "" },
   projects: { dir: null },
   mirrors: { dir: null },
+  chats: { bin: "ncl", wire: null, unwire: null },
   sessions: { dir: null, transcripts: null },
 };
 
@@ -99,6 +102,7 @@ export function resolveConfig(raw: Partial<Config>, base: string): Config {
     relay: { ...defaults.relay, ...raw.relay },
     projects: { ...defaults.projects, ...raw.projects },
     mirrors: { ...defaults.mirrors, ...raw.mirrors },
+    chats: { ...defaults.chats, ...raw.chats },
     sessions: { ...defaults.sessions, ...raw.sessions },
   };
   if (config.projects.dir) config.projects.dir = resolve(base, config.projects.dir);

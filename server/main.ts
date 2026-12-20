@@ -8,6 +8,7 @@ import { migrateP1 } from "./migrate.ts";
 import { nanoSection } from "./nanometrics.ts";
 import { ProjectStore } from "./projects.ts";
 import { ObsidianWatcher } from "./watcher.ts";
+import { ChatStore, ghostlyChats } from "./chats.ts";
 import { Mirrors } from "./mirrors.ts";
 import { SwitchStore } from "./switches.ts";
 import { SyncDriver } from "./sync.ts";
@@ -51,6 +52,7 @@ let projectStore: ProjectStore | null = null;
 let mirrors: Mirrors | null = null;
 let setup: MountSetup | null = null;
 let setupPoll: NodeJS.Timeout | null = null;
+let chats: ChatStore | null = null;
 if (config.projects.dir) {
   const store = new ProjectStore(config.projects.dir);
   projectStore = store;
@@ -61,6 +63,11 @@ if (config.projects.dir) {
   watcher.start();
   // 0.4.0 P2: header switches (D9) and agent mirrors (D1–D8), driven by turn ends and outside commits (D3, D15).
   switches = new SwitchStore(db, () => store.list());
+  // 0.4.0 P3 D1: project chats, opened from the work identity, wired through NanoClaw.
+  if (config.standing.identity) {
+    const agentOf = (id: string) => config.standing.agents.find((a) => a.id === id);
+    chats = new ChatStore(db, ghostlyChats(bridge, config.standing.identity, (a) => agentOf(a)?.identity, (a) => agentOf(a)?.group, config.chats), switches, store);
+  }
   if (config.mirrors.dir) {
     const w = watcher;
     mirrors = new Mirrors(config.mirrors.dir, db, store, switches);
@@ -77,7 +84,7 @@ if (config.projects.dir) {
   }
 }
 
-const app = await buildApp({ config, db, bridge, metrics, status, switches: switches && projectStore ? { store: projectStore, switches, setup: setup ?? undefined } : undefined, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
+const app = await buildApp({ config, db, bridge, metrics, status, switches: switches && projectStore ? { store: projectStore, switches, setup: setup ?? undefined, chats: chats ?? undefined } : undefined, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
 
 // Weekly note (D55): checked hourly, written once a week.
 const WEEK = 7 * 24 * 3600 * 1000;
