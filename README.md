@@ -1,9 +1,9 @@
 # Tidal Terminal
 
-Mainiak's web workspace for chatting with his NanoClaw agents, on phone, tablet and laptop. A Node server runs Ghostly
+A web workspace for chatting with NanoClaw agents, on phone, tablet and laptop. A Node server runs Ghostly
 daemons and bridges them to a React app in the browser. Access is limited to one Tailscale login.
 
-Specs live in the shared Obsidian vault under `Tidal Terminal/` (PRD, `Release 0 — Spec.md`, `Release 1 — Spec.md`).
+Specs live in a shared Obsidian vault.
 They are the source of truth.
 
 ```sh
