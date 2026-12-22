@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { MAINIAK_AUTHOR } from "./mirrors.ts";
 import { PANEL_DIR, slotFile, validSlotFile } from "./panel-path.ts";
 import { RECORD, type Project, type ProjectStore } from "./projects.ts";
+import { carriedSection, CATEGORIES, LEAD, newSpec, parseSpec, SPEC_FILE, specLabel, tickSpec, type Category, type SpecDoc } from "./spec-doc.ts";
 import type { Db } from "./state.ts";
 
 /**
@@ -15,7 +16,7 @@ import type { Db } from "./state.ts";
 export const KINDS = ["list", "checklist", "note", "fields", "links", "meter", "lights", "timeline", "compare"] as const;
 export type SlotKind = (typeof KINDS)[number];
 export const DEFAULT_SLOTS = 5, MAX_SLOTS = 50, MAX_FEATURED = 5, NUDGE_AFTER = 10;
-const MAX_FILE = 16_000, MAX_ITEMS = 12, MAX_TEXT = 200, MAX_NOTE = 1200;
+const MAX_FILE = 16_000, MAX_ITEMS = 12, MAX_TEXT = 200, MAX_NOTE = 1200, MAX_SPEC = 2_000_000;
 
 export type LightState = "done" | "half" | "blocked" | "none";
 export type SlotBody =
@@ -54,6 +55,8 @@ export interface PanelView {
   /** Slot files past the limit: kept, not drawn. */
   over: string[];
   writing: { agent: string; at: number } | null;
+  /** Set once the project is promoted: the spec dashboard replaces the slots. */
+  fabrication: { label: string; lead: string; source: string | null; doc: SpecDoc | null } | null;
 }
 
 export class PanelError extends Error {}
@@ -203,6 +206,7 @@ function compare(body: string): SlotBody {
   return { kind: "compare", criteria, rows };
 }
 
+interface Setting { slots: number; seen_at: number; quiet: number; category: Category | null }
 interface Row { file: string; featured: number; locked: number; updated_at: number; updated_by: string | null; changed_at: number }
 
 /** Events: "change". `onWrite` fires after Mainiak changes a slot file, so the mirrors take it out to idle agents. */
@@ -223,6 +227,7 @@ export class PanelStore extends EventEmitter {
   view(name: string): PanelView {
     const p = this.project(name);
     const s = this.settings(name);
+    if (s.category) return this.fabrication(p, s.category);
     const files = this.files(p);
     const rows = this.reconcile(p, files);
     const drawn = rows.slice(0, s.slots);
@@ -235,7 +240,66 @@ export class PanelStore extends EventEmitter {
     });
     slots.sort((a, b) => Number(b.featured) - Number(a.featured)); // stable: file order holds inside each half
     const last = this.db.prepare("SELECT updated_by AS agent, changed_at AS at FROM panel_slots WHERE project = ? AND changed_at > 0 ORDER BY changed_at DESC LIMIT 1").get(name) as { agent: string; at: number } | undefined;
-    return { project: name, purpose: this.purpose(p), limit: s.slots, maxSlots: MAX_SLOTS, maxFeatured: MAX_FEATURED, slots, over: rows.slice(s.slots).map((r) => r.file), writing: last ?? null };
+    return { project: name, purpose: this.purpose(p), limit: s.slots, maxSlots: MAX_SLOTS, maxFeatured: MAX_FEATURED, slots, over: rows.slice(s.slots).map((r) => r.file), writing: last ?? null, fabrication: null };
+  }
+
+  /** What a project was promoted to; null while it keeps the standard panel. */
+  category(name: string): Category | null { return this.settings(name).category; }
+
+  private fabrication(p: Project, category: Category): PanelView {
+    const text = this.spec(p);
+    const doc = text === null ? null : parseSpec(text);
+    return { project: p.name, purpose: this.purpose(p), limit: 0, maxSlots: 0, maxFeatured: 0, slots: [], over: [], writing: null, fabrication: { label: specLabel(category), lead: LEAD, source: text, doc } };
+  }
+
+  /** The spec's text; null when it is missing, a link, or too long to draw. */
+  private spec(p: Project): string | null {
+    const path = join(this.projects.root, p.path, SPEC_FILE);
+    if (!existsSync(path)) return null;
+    const st = lstatSync(path);
+    return st.isFile() && st.size <= MAX_SPEC ? readFileSync(path, "utf8") : null;
+  }
+
+  /**
+   * Standard panel to Fabrication panel (PRD Step 15). One way. The ticked slots go into `spec.md`; every slot file then
+   * leaves the folder and stays in git. An existing spec keeps its text and gains the carried section at its end.
+   */
+  promote(name: string, category: unknown, carry: unknown): void {
+    const p = this.project(name);
+    if (this.category(name)) throw new PanelError(`"${name}" is already promoted`);
+    if (!CATEGORIES.includes(category as Category)) throw new PanelError(`the category must be one of: ${CATEGORIES.join(", ")}`);
+    const files = this.files(p);
+    if (!Array.isArray(carry) || !carry.every((f) => typeof f === "string" && files.includes(f))) throw new PanelError("the slots changed; look again");
+    const path = join(this.projects.root, p.path, SPEC_FILE);
+    const old = this.spec(p);
+    if (old === null && existsSync(path)) throw new PanelError(`${SPEC_FILE} exists but cannot be read as a document`);
+    const carried = carriedSection(this.reconcile(p, files).filter((r) => carry.includes(r.file)).map((r) => {
+      const parsed = this.read(p, r.file);
+      return { title: parsed.title, kind: parsed.ok ? parsed.body.kind : "", body: this.text(p, r.file).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, "") };
+    }));
+    const spec = old === null ? newSpec(name, category as Category, new Date(this.now()).toISOString().slice(0, 10), carried) : carried ? `${old.trimEnd()}\n\n${carried}` : old;
+    const paths = files.map((f) => `${p.path}/${PANEL_DIR}/${f}`);
+    const own = [...paths, ...(old === null ? [] : [`${p.path}/${SPEC_FILE}`])];
+    if (own.length) this.projects.commitPaths(own, `Before promotion: ${name}`, MAINIAK_AUTHOR); // whatever was uncommitted is in git first
+    writeFileSync(path, spec);
+    for (const f of files) unlinkSync(join(this.dir(p), f));
+    this.projects.commitPaths([...paths, `${p.path}/${SPEC_FILE}`], `Promote ${name}: ${specLabel(category as Category)}`, MAINIAK_AUTHOR);
+    this.db.prepare("INSERT INTO panel_settings (project, category) VALUES (?, ?) ON CONFLICT(project) DO UPDATE SET category = excluded.category").run(name, category);
+    this.db.prepare("DELETE FROM panel_slots WHERE project = ?").run(name);
+    this.onWrite?.();
+    this.emit("change");
+  }
+
+  /** Ticks a box anywhere in the spec. */
+  tickSpec(name: string, line: unknown, text: unknown, done: unknown): void {
+    const p = this.project(name);
+    const raw = this.category(name) ? this.spec(p) : null;
+    const out = raw !== null && typeof line === "number" && typeof text === "string" && typeof done === "boolean" ? tickSpec(raw, line, text, done) : null;
+    if (out === null) throw new PanelError("the spec changed; look again");
+    writeFileSync(join(this.projects.root, p.path, SPEC_FILE), out);
+    this.projects.commitPaths([`${p.path}/${SPEC_FILE}`], `Spec: tick in ${name}`, MAINIAK_AUTHOR);
+    this.onWrite?.();
+    this.emit("change");
   }
 
   setLimit(name: string, slots: unknown): void {
@@ -302,7 +366,12 @@ export class PanelStore extends EventEmitter {
   agentCommit(agent: string, files: string[]): void {
     let any = false;
     for (const p of this.projects.list()) {
+      if (files.includes(`${p.path}/${SPEC_FILE}`)) any = true;
       const mine = files.map((f) => slotFile(p, f)).filter((f): f is string => f !== null);
+      if (mine.length && this.category(p.name)) {
+        this.onNote?.(agent, `${p.name} was promoted: ${SPEC_FILE} is its panel now, and files in ${PANEL_DIR}/ are not drawn.`);
+        continue;
+      }
       if (!mine.length) continue;
       any = true;
       const at = this.now();
@@ -325,7 +394,7 @@ export class PanelStore extends EventEmitter {
   mainiakWrote(name: string, agent: string, canWrite: boolean): void {
     if (!this.projects.list().some((p) => p.name === name)) return;
     this.db.prepare("INSERT INTO panel_settings (project, seen_at, quiet) VALUES (?, ?, 1) ON CONFLICT(project) DO UPDATE SET seen_at = excluded.seen_at, quiet = quiet + 1").run(name, this.now());
-    if (canWrite && this.settings(name).quiet >= NUDGE_AFTER) {
+    if (canWrite && !this.category(name) && this.settings(name).quiet >= NUDGE_AFTER) {
       this.db.prepare("UPDATE panel_settings SET quiet = 0 WHERE project = ?").run(name);
       this.onNote?.(agent, `The ${name} panel has not changed in ${NUDGE_AFTER} messages. If this conversation changed something a slot shows, update that slot; otherwise carry on.`);
     }
@@ -344,8 +413,8 @@ export class PanelStore extends EventEmitter {
     return p;
   }
 
-  private settings(name: string): { slots: number; seen_at: number; quiet: number } {
-    return (this.db.prepare("SELECT slots, seen_at, quiet FROM panel_settings WHERE project = ?").get(name) as { slots: number; seen_at: number; quiet: number } | undefined) ?? { slots: DEFAULT_SLOTS, seen_at: 0, quiet: 0 };
+  private settings(name: string): Setting {
+    return (this.db.prepare("SELECT slots, seen_at, quiet, category FROM panel_settings WHERE project = ?").get(name) as Setting | undefined) ?? { slots: DEFAULT_SLOTS, seen_at: 0, quiet: 0, category: null };
   }
 
   private dir(p: Project): string { return join(this.projects.root, p.path, PANEL_DIR); }

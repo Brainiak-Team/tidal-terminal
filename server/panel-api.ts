@@ -16,6 +16,9 @@ export function registerPanelRoutes(app: FastifyInstance, panel: PanelStore, cha
 
   app.get<P>("/api/projects/:project/panel", async (req) => act(req.params.project));
   app.put<P & { Body: { slots?: unknown } }>("/api/projects/:project/panel", async (req) => act(req.params.project, () => panel.setLimit(req.params.project, req.body?.slots)));
+  // Part 2: the Fabrication panel.
+  app.post<P & { Body: { category?: unknown; slots?: unknown } }>("/api/projects/:project/promote", async (req) => act(req.params.project, () => panel.promote(req.params.project, req.body?.category, req.body?.slots)));
+  app.post<P & { Body: { line?: unknown; text?: unknown; done?: unknown } }>("/api/projects/:project/spec/tick", async (req) => act(req.params.project, () => panel.tickSpec(req.params.project, req.body?.line, req.body?.text, req.body?.done)));
   app.put<S & { Body: { title?: unknown; featured?: unknown; locked?: unknown } }>(slot, async (req) => act(req.params.project, () => {
     const { title, featured, locked } = req.body ?? {};
     if (typeof title === "string") panel.retitle(req.params.project, req.params.file, title);

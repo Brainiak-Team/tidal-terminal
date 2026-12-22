@@ -101,6 +101,7 @@ if (config.projects.dir) {
     // 0.5.0: agents write slots through their mirrors; Mainiak's own changes go out like any outside commit.
     const slots = panel, held = mirrors;
     held.slotLocked = (project, file) => slots.isLocked(project, file);
+    held.hasSlots = (project) => !slots.category(project);
     held.onCommit = (agent, files) => slots.agentCommit(agent, files);
     slots.onNote = (agent, text) => held.note(agent, text);
     slots.onWrite = () => void sync!.outsideCommit();

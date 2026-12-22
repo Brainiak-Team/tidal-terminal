@@ -141,4 +141,44 @@ describe("project panel (0.5.0)", () => {
     await page.waitForFunction(() => !document.querySelector(".drawer-wrap.open"));
     await page.close();
   }, 40_000);
+
+  it("promotes from the project menu, then draws the spec: strip, sections, ticks, decisions, source", async () => {
+    const page = await open(1440, 1000);
+    const row = '[data-testid="project-Tidal Terminal"]';
+    await page.click(`${row} .menu > .ib`);
+    await page.waitForSelector(`${row} .menu-list button`);
+    await page.$$eval(`${row} .menu-list button`, (b) => (b.find((e) => e.textContent === "Promote…") as HTMLElement).click());
+    await page.waitForSelector(".carry input");
+    await page.select('[data-testid="promote-category"]', "Platform");
+    await page.screenshot({ path: `${OUT}/promote.png` });
+    await page.click('[data-testid="promote-go"]');
+    await page.waitForSelector('[data-testid="spec"]');
+    const file = join(store.root, "Tidal Terminal", "spec.md");
+    expect(readFileSync(file, "utf8")).toContain("## Carried from panel");
+    expect(await page.$eval('[data-testid="roadmap"]', (e) => e.textContent)).toMatch(/no roadmap/);
+    writeFileSync(file, SPEC);
+    panel.agentCommit("alleniak", ["Tidal Terminal/spec.md"]);
+    await page.waitForFunction(() => document.querySelector('[aria-current="step"]')?.textContent?.includes("Panel"));
+    await page.$$eval('[data-testid="section"] > button', (b) => (b.find((x) => x.textContent?.includes("Checks")) as HTMLElement).click());
+    await page.waitForSelector(".doc [role=checkbox]");
+    await page.$$eval(".doc [role=checkbox]", (b) => (b[1] as HTMLElement).click());
+    await until(() => readFileSync(file, "utf8").includes("- [x] Draw it"), 5000, "ticked");
+    await page.$eval('[data-testid="decisions"] dd .link', (e) => (e as HTMLElement).click());
+    await page.waitForSelector('[data-anchor="q1"]');
+    await new Promise((r) => setTimeout(r, 400));
+    await page.screenshot({ path: `${OUT}/spec-laptop.png` });
+    await page.$eval(".docid .link", (e) => (e as HTMLElement).click());
+    expect(await page.$eval(".src", (e) => e.textContent)).toContain("## Roadmap");
+    await page.close();
+    const phone = await open(390, 844, true);
+    await phone.click('[data-testid="panel-toggle"]');
+    await phone.waitForSelector('[data-testid="spec"]');
+    await new Promise((r) => setTimeout(r, 400));
+    await phone.screenshot({ path: `${OUT}/spec-phone.png` });
+    await phone.close();
+  });
 });
+
+const SPEC = ["---", "version: 0.5.0", "---", "# Tidal Terminal", "", "> [!abstract] Details", "> | | |", "> |---|---|", "> | **Status** | Building |", "> | **Lead** | alleniak |", "",
+  "## 1 · Overview", "", "One page for **every** agent.", "", "## 2 · Questions", "", "Which panel first? ^q1", "", "## 3 · Decisions", "", "| # | Decision | Source | Date |", "|---|---|---|---|", "| D1 | Standard panel first | [[#^q1\\|Q1]] | 2026-12-21 |", "",
+  "## Roadmap", "", "- [x] Shell", "- [ ] Panel", "- [ ] Files", "", "## 4 · Checks", "", "- [x] Parse it", "- [ ] Draw it", "", "| Part | State |", "|---|---|", "| Strip | done |", ""].join("\n");

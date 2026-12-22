@@ -92,6 +92,8 @@ export class Mirrors {
   onCommit?: (agent: string, files: string[]) => void;
   /** 0.5.0: has Mainiak locked this panel slot? Locked slots return to the project's version. */
   slotLocked?: (project: string, file: string) => boolean;
+  /** 0.5.0 part 2: a promoted project has no slots, so its `panel/` files queue like any other. */
+  hasSlots?: (project: string) => boolean;
 
   /** D5 locks. Tests and dev default to chmod; the host passes `socketLock()` (main.ts). */
   readonly lock: MirrorLock;
@@ -132,7 +134,7 @@ export class Mirrors {
       if (state === "direct" || state === "approval") {
         // 0.5.0: a locked slot holds in every state; other slots skip approval (kickoff Q4), unless the switch just tightened.
         const project = projects.find((p) => p.name === name)!;
-        const slot = (path: string) => slotFile(project, path);
+        const slot = (path: string) => (this.hasSlots?.(name) === false ? null : slotFile(project, path));
         const locked = files.filter((f) => { const s = slot(f.path); return s !== null && !!this.slotLocked?.(name, s); });
         if (locked.length) {
           for (const f of locked) { this.restore(agent, f.path); result.reset.push(f.path); }

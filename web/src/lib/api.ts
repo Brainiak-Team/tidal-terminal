@@ -40,6 +40,8 @@ export const api = {
   panelLimit: (project: string, slots: number) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/panel`, json("PUT", { slots })),
   setSlot: (project: string, file: string, change: { title?: string; featured?: boolean; locked?: boolean }) => call<PanelView>(slotPath(project, file), json("PUT", change)),
   tick: (project: string, file: string, index: number, text: string, done: boolean) => call<PanelView>(`${slotPath(project, file)}/tick`, json("POST", { index, text, done })),
+  promote: (project: string, category: string, slots: string[]) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/promote`, json("POST", { category, slots })),
+  tickSpec: (project: string, line: number, text: string, done: boolean) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/spec/tick`, json("POST", { line, text, done })),
   clearSlot: (project: string, file: string) => call<PanelView>(slotPath(project, file), { method: "DELETE" }),
   approvals: () => call<Items>("/api/approvals"),
   approvalFile: (id: number, path: string) => call<MergeView>(`/api/approvals/${id}/file?path=${encodeURIComponent(path)}`),

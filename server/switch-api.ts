@@ -5,6 +5,7 @@ import { GuestError, type GuestStore } from "./guests.ts";
 import { registerPanelRoutes } from "./panel-api.ts";
 import type { PanelStore } from "./panel.ts";
 import { ProjectError, type ProjectStore } from "./projects.ts";
+import { specLabel } from "./spec-doc.ts";
 import type { MountSetup, MountState } from "./setup.ts";
 import type { StatusSource } from "./standing.ts";
 import { isState, SwitchError, type Switch, type SwitchStore } from "./switches.ts";
@@ -27,7 +28,7 @@ export interface SwitchDeps {
 }
 
 export interface HeaderSwitch extends Switch { mount: MountState; working: boolean }
-export interface HeaderProject { name: string; path: string; parent: string | null; switches: HeaderSwitch[] }
+export interface HeaderProject { name: string; path: string; parent: string | null; /** 0.5.0: set once promoted, e.g. "Spec · Patch". */ profile?: string; switches: HeaderSwitch[] }
 
 /** D11 frozen-chat flag for P3: an agent's chats in a project freeze while it is Off there or out of the header. */
 export function chatsFrozen(switches: SwitchStore, project: string, agent: string): boolean {
@@ -54,6 +55,7 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
     name: p.name,
     path: p.path,
     parent: p.parent ?? null,
+    ...(deps.panel?.category(p.name) ? { profile: specLabel(deps.panel.category(p.name)!) } : {}),
     switches: switches.list(p.name).map((s) => ({ ...s, mount: setup?.state(s.agent) ?? "ready", working: status.working(s.agent) })),
   }));
   const fail = (err: unknown) => {

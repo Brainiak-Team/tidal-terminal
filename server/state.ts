@@ -82,6 +82,8 @@ const migrations: string[] = [
      project TEXT NOT NULL, file TEXT NOT NULL, featured INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0,
      updated_at INTEGER NOT NULL, updated_by TEXT, changed_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project, file));
    CREATE TABLE panel_settings (project TEXT PRIMARY KEY, slots INTEGER NOT NULL DEFAULT 5, seen_at INTEGER NOT NULL DEFAULT 0, quiet INTEGER NOT NULL DEFAULT 0);`,
+  // 0.5.0 part 2: promotion to the Fabrication panel. Mainiak only, so it lives here and not in an agent-writable file.
+  `ALTER TABLE panel_settings ADD COLUMN category TEXT;`,
 ];
 
 export type Db = Database.Database;
