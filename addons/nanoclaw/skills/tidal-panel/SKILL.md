@@ -128,3 +128,16 @@ kind: compare
 | A | 3 | 2 |
 | B | 1 | 2 |
 ```
+
+## Promoted projects
+
+A project with a `category` in `_project.md` has no slots. Its panel draws `spec.md`. Do not write to `panel/`; keep the
+spec current instead. It is an ordinary project file, so the project's access rule applies. The panel reads these patterns:
+
+- The table under the title, with bold labels (`| **Status** | Building |`), becomes the status card.
+- `## Roadmap` holds a flat checklist, one box per step. The first unticked box is the current step.
+- `## 3 · Decisions` holds a table: `| D1 | decision | source | date |`. Number decisions in order.
+- Every other `## ` heading is a folding section.
+- "Carried from panel" holds the old slots. Fold them into the right sections, then delete it.
+
+Files saved from chat are in the project's `attachments/` folder.
