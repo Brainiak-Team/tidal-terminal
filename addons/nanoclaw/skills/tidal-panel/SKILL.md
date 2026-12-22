@@ -131,7 +131,8 @@ kind: compare
 
 ## Promoted projects
 
-A project with a `category` in `_project.md` has no slots. Its panel draws `spec.md`. Do not write to `panel/`; keep the
+A promoted project has a `spec.md` and no slot files; if you write a slot there anyway, a note tells you. Its panel draws
+`spec.md`. Do not write to `panel/`; keep the
 spec current instead. It is an ordinary project file, so the project's access rule applies. The panel reads these patterns:
 
 - The table under the title, with bold labels (`| **Status** | Building |`), becomes the status card.
