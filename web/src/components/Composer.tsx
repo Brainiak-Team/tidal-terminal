@@ -32,9 +32,13 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
     try { await api.upload(identity, chat, note, name, true); } finally { setBusy(null); }
   });
   const recording = voice.voice.mode !== "off";
+  // 0.4.2: the tag list works from the keyboard (arrows, Enter or Tab, Escape) and each whole row picks.
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
   const typing = /(^|\s)@([\w-]*)$/.exec(text);
-  const suggest = typing && tags ? tags.filter((t) => t.toLowerCase().startsWith(typing[2].toLowerCase())) : [];
-  const pick = (t: string) => { setText(text.replace(/@[\w-]*$/, `@${t} `)); input.current?.focus(); };
+  const suggest = typing && tags && text !== dismissed ? tags.filter((t) => t.toLowerCase().startsWith(typing[2].toLowerCase())) : [];
+  const current = Math.min(active, Math.max(0, suggest.length - 1));
+  const pick = (t: string) => { setText(text.replace(/@[\w-]*$/, `@${t} `)); setActive(0); input.current?.focus(); };
 
   // D1: the box clears at once; the chat shows the message as pending and follows its delivery.
   const sendText = () => {
@@ -69,6 +73,12 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
   };
 
   const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (suggest.length && !e.nativeEvent.isComposing) {
+      const move = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+      if (move) { e.preventDefault(); setActive((current + move + suggest.length) % suggest.length); return; }
+      if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { e.preventDefault(); pick(suggest[current]); return; }
+      if (e.key === "Escape") { e.preventDefault(); setDismissed(text); return; }
+    }
     if (!enterSends({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing }, touch, returnSends)) return;
     e.preventDefault();
     sendText();
@@ -79,8 +89,11 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
     <div className={`composer${touch ? " touch" : ""}`}>
       {status && <div className={`cstatus${voice.error || error ? " err" : ""}`} role="status">{status}</div>}
       {suggest.length > 0 && (
-        <div className="tag-suggest" data-testid="tag-suggest">
-          {suggest.map((t) => <button key={t} onClick={() => pick(t)}>@{t}</button>)}
+        <div className="tag-suggest" data-testid="tag-suggest" role="listbox" aria-label="Tag an agent">
+          {suggest.map((t, i) => (
+            <button key={t} role="option" aria-selected={i === current} className={i === current ? "on" : undefined}
+              onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => setActive(i)} onClick={() => pick(t)}>@{t}</button>
+          ))}
         </div>
       )}
       <div className="compose">
@@ -89,7 +102,7 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
         </button>
         <input ref={picker} type="file" multiple hidden onChange={(e) => void attach(e.target.files)} data-testid="file-input" />
         <textarea ref={input} rows={1} value={text} placeholder={`Message ${label}`} aria-label={`Message ${label}`}
-          onChange={(e) => setText(e.target.value)} onKeyDown={key} />
+          onChange={(e) => { setText(e.target.value); setActive(0); }} onKeyDown={key} />
         {!touch && <RecordButton recording={recording} held={voice.voice.mode === "held"} elapsed={voice.elapsed} onEffect={act} />}
         {!touch && <button className="primary send" onClick={sendText} disabled={!text.trim()}>Send</button>}
       </div>

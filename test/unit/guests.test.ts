@@ -8,6 +8,8 @@ import { SwitchStore } from "../../server/switches.ts";
 import { tempHome } from "./helpers.ts";
 
 const WORK = "mainiak";
+/** Ghostly marks the work identity's own messages this way (what the live bridge returns). */
+const ME = "me";
 
 function setup() {
   const t = tempHome();
@@ -31,7 +33,7 @@ function setup() {
   const chatControl: ChatControl = {
     async open() { n++; return { chat: `pc${n}`, agentChat: `pa${n}` }; },
     async wire() {}, async unwire() {}, async rename() {}, async remove() {},
-    async send(chat, text) { post(chat, WORK, text); },
+    async send(chat, text) { post(chat, ME, text); },
     async lastMessages() { return new Map(); },
   };
   const control: GuestControl = {
@@ -39,7 +41,7 @@ function setup() {
     async wire(agent, agentChat) { log.push(`wire ${agent} ${agentChat}`); },
     async unwire(agent, agentChat) { log.push(`unwire ${agent} ${agentChat}`); },
     async remove(agent, chat) { log.push(`remove ${agent} ${chat}`); },
-    async send(chat, text) { return post(chat, WORK, text); },
+    async send(chat, text) { return post(chat, ME, text); },
     async history(chat, limit) { return (histories.get(chat) ?? []).slice(-limit); },
     async clear(agent, chat) { log.push(`clear ${agent} ${chat}`); histories.set(chat, []); },
   };
@@ -103,8 +105,8 @@ describe("guests (0.4.0 P4)", () => {
       await s.guests.observe(s.chat.id);
       expect(s.guests.calls().map((c) => c.state)).toEqual(["refused", "refused"]);
       const notes = s.histories.get(s.chat.id)!.slice(-2).map((m) => m.text);
-      expect(notes[0]).toMatch(/^⚑ @picta is not switched on for TT/);
-      expect(notes[1]).toMatch(/^⚑ @lignorum is not switched on/);
+      expect(notes[0]).toMatch(/^⚑ picta is not switched on for TT/);
+      expect(notes[1]).toMatch(/^⚑ lignorum is not switched on/);
       expect(s.histories.get(s.guestChat("picta")) ?? []).toEqual([]);
       s.switches.set("TT", "picta", "approval");
       await s.chats.archiveProject("TT");
@@ -143,7 +145,7 @@ describe("guests (0.4.0 P4)", () => {
       expect(s.guests.calls()[0].state).toBe("sent");
       await s.guests.decline(b.id);
       expect(s.guests.calls()[1].state).toBe("declined");
-      expect(s.last(s.chat.id).text).toMatch(/^⚑ Mainiak declined the tag to @picta; it was not sent\. regalis: no reply needed/);
+      expect(s.last(s.chat.id).text).toMatch(/^⚑ Mainiak declined the tag to picta; it was not sent\. regalis: no reply needed/);
       await expect(s.guests.approve(b.id)).rejects.toThrow(/not waiting/);
     } finally { s.done(); }
   });
@@ -209,6 +211,93 @@ describe("guests (0.4.0 P4)", () => {
       expect(await s.guests.sweep()).toBe(1);
       expect(s.histories.get(g)).toEqual([]);
       expect(await s.guests.sweep()).toBe(0);
+    } finally { s.done(); }
+  });
+
+  it("0.4.2: own messages come back as \"me\": notes and copy-backs start nothing, Mainiak's tag fires, Tidal's forward is not a reply", async () => {
+    const s = await withChat();
+    try {
+      s.post(s.chat.id, ME, "@lignorum are you there?");
+      s.post(s.chat.id, ME, "@lignorum again?");
+      await s.guests.observe(s.chat.id);
+      expect(s.guests.calls().map((c) => c.state)).toEqual(["refused", "refused"]);
+      for (let i = 0; i < 3; i++) await s.guests.observe(s.chat.id); // the notes themselves start no calls: no loop
+      expect(s.guests.calls()).toHaveLength(2);
+      expect(s.histories.get(s.chat.id)!.filter((m) => m.text.startsWith("⚑ "))).toHaveLength(2);
+
+      s.post(s.chat.id, ME, "@picta check this");
+      await s.guests.observe(s.chat.id);
+      const call = s.guests.calls()[2];
+      expect(call).toMatchObject({ guest: "picta", byOwner: false, state: "sent" });
+      const g = s.guestChat("picta");
+      await s.guests.observe(g); // Tidal's own forward, from "me", is not the answer
+      expect(s.guests.calls()[2].state).toBe("sent");
+      s.post(g, "picta-id", "Looks right.");
+      await s.guests.observe(g);
+      expect(s.guests.calls()[2]).toMatchObject({ state: "answered", reply: "Looks right." });
+      await s.guests.observe(s.chat.id); // the copy-back starts nothing
+      expect(s.guests.calls()).toHaveLength(3);
+    } finally { s.done(); }
+  });
+
+  it("0.4.2: a chat starts at most ten guest calls a minute", async () => {
+    const s = await withChat();
+    try {
+      for (let i = 0; i < 12; i++) s.post(s.chat.id, ME, `@lignorum ping ${i}`);
+      const errors: unknown[] = [];
+      s.guests.on("error", (e) => errors.push(e));
+      await s.guests.observe(s.chat.id);
+      expect(s.guests.calls()).toHaveLength(10);
+      expect(errors).toHaveLength(2);
+    } finally { s.done(); }
+  });
+
+  it("0.4.2: deleting a chat drops its open calls and frees the guest for the next in line", async () => {
+    const s = await withChat();
+    try {
+      const other = await s.chats.create("TT", "regalis", "Other");
+      await s.guests.observe(other.id);
+      s.post(s.chat.id, ME, "@picta first");
+      await s.guests.observe(s.chat.id);
+      s.post(other.id, ME, "@picta second");
+      await s.guests.observe(other.id);
+      expect(s.guests.calls().map((c) => c.state)).toEqual(["sent", "queued"]);
+      await s.chats.remove(s.chat.id, "Plan");
+      await s.guests.sync();
+      expect(s.guests.calls().map((c) => c.state)).toEqual(["dropped", "sent"]);
+      expect(s.last(s.guestChat("picta")).text).toMatch(/second$/);
+    } finally { s.done(); }
+  });
+
+  it("0.4.2: an archived chat takes no tags and gets no posts; a reply that lands after archive is dropped", async () => {
+    const s = await withChat();
+    try {
+      s.post(s.chat.id, ME, "@picta one thing");
+      await s.guests.observe(s.chat.id);
+      expect(s.guests.calls()[0].state).toBe("sent");
+      await s.chats.archive(s.chat.id);
+      const before = s.histories.get(s.chat.id)!.length;
+      s.post(s.chat.id, ME, "@lignorum and you");
+      await s.guests.observe(s.chat.id);
+      expect(s.guests.calls()).toHaveLength(1);
+      const g = s.guestChat("picta");
+      s.post(g, "picta-id", "Late answer.");
+      await s.guests.observe(g);
+      expect(s.guests.calls()[0].state).toBe("dropped");
+      expect(s.histories.get(s.chat.id)!.length).toBe(before + 1); // only Mainiak's own message
+    } finally { s.done(); }
+  });
+
+  it("0.4.2: marking a chat seen tells every device once, and only when it moves forward", async () => {
+    const s = await withChat();
+    try {
+      let n = 0;
+      s.chats.on("change", () => n++);
+      s.chats.markSeen(s.chat.id, 5000);
+      s.chats.markSeen(s.chat.id, 5000);
+      s.chats.markSeen(s.chat.id, 4000);
+      expect(n).toBe(1);
+      expect(s.chats.seen().get(s.chat.id)).toBe(5000);
     } finally { s.done(); }
   });
 });

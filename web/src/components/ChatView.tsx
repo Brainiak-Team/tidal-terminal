@@ -61,7 +61,13 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
   const label = `# ${agent.id}`;
   // 0.4.0 P4: guest calls for this project chat; refreshed as its messages change (tags, copy-backs and notes are messages).
   const [guests, setGuests] = useState<GuestView | null>(null);
-  const guestAct = (id: number, action: "approve" | "decline" | "context") => { api.guestAction(id, action).then(setGuests, () => {}); };
+  // 0.4.2: one press per call. Its buttons lock from the press until the server answers with the new state.
+  const [acting, setActing] = useState<ReadonlySet<number>>(new Set());
+  const guestAct = (id: number, action: "approve" | "decline" | "context") => {
+    if (acting.has(id)) return;
+    setActing((s) => new Set(s).add(id));
+    api.guestAction(id, action).then(setGuests, () => {}).finally(() => setActing((s) => { const n = new Set(s); n.delete(id); return n; }));
+  };
   useEffect(() => {
     if (!project) { setGuests(null); return; }
     const t = setTimeout(() => { api.guests(project.id).then(setGuests, () => setGuests(null)); }, messages.length ? 400 : 0);
@@ -89,7 +95,7 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
         {messages.map((m) => (
           <div key={m.id} className="msg-wrap">
             <MessageView message={m} identity={identity} agent={agent.id} glyph={agent.glyph} isSeen={isSeen} chosen={chosen.get(m.id) ?? null} onPress={onPress} onRetry={onRetry} />
-            {guests && <GuestNotes view={guests} message={m.id} onAct={guestAct} />}
+            {guests && <GuestNotes view={guests} message={m.id} acting={acting} onAct={guestAct} />}
           </div>
         ))}
       </div>
@@ -101,7 +107,7 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
 }
 
 /** 0.4.0 P4 mockups 1–3: under a tagging message, its calls (pending, queued, asked); under a copy-back, Provide context. */
-function GuestNotes({ view, message, onAct }: { view: GuestView; message: string; onAct: (id: number, action: "approve" | "decline" | "context") => void }) {
+function GuestNotes({ view, message, acting, onAct }: { view: GuestView; message: string; acting: ReadonlySet<number>; onAct: (id: number, action: "approve" | "decline" | "context") => void }) {
   const here = view.calls.filter((c) => c.message === message && !c.linked && (c.state === "pending" || c.state === "queued" || c.state === "sent"));
   const replies = view.calls.filter((c) => c.replyMessage === message);
   if (!here.length && !replies.length) return null;
@@ -110,8 +116,8 @@ function GuestNotes({ view, message, onAct }: { view: GuestView; message: string
       {here.map((c) => c.state === "pending"
         ? <div key={c.id} className="guest pending" data-testid="guest-pending">
             <span>@{c.guest} · pending your approval</span>
-            <button className="primary" onClick={() => onAct(c.id, "approve")}>Approve</button>
-            <button onClick={() => onAct(c.id, "decline")}>Decline</button>
+            <button className="primary" disabled={acting.has(c.id)} onClick={() => onAct(c.id, "approve")}>Approve</button>
+            <button disabled={acting.has(c.id)} onClick={() => onAct(c.id, "decline")}>Decline</button>
           </div>
         : <div key={c.id} className="guest muted" data-testid={c.state === "queued" ? "guest-queued" : "guest-asked"}>
             ↳ {c.guest} · {c.state === "queued" ? `queued behind "${c.queuedBehind}"` : "asked, one reply coming"}
@@ -119,7 +125,7 @@ function GuestNotes({ view, message, onAct }: { view: GuestView; message: string
       {replies.map((c) => (
         <div key={c.id} className="guest reply" data-testid="guest-reply">
           <span className="muted">{c.guest} · guest, one reply{c.linked ? " · with context" : ""}</span>
-          {!c.linked && !view.calls.some((x) => x.linked === c.id) && <button onClick={() => onAct(c.id, "context")} data-testid="guest-context">Provide context</button>}
+          {!c.linked && !view.calls.some((x) => x.linked === c.id) && <button disabled={acting.has(c.id)} onClick={() => onAct(c.id, "context")} data-testid="guest-context">Provide context</button>}
         </div>
       ))}
     </div>

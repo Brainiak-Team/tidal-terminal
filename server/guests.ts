@@ -14,6 +14,10 @@ export const TWELVE_HOURS = 12 * 60 * 60 * 1000;
 /** Copy-backs and notes the server posts carry these marks, so they are never read as Mainiak's tags (one hop). */
 export const REPLY_MARK = "↳ ";
 export const NOTE_MARK = "⚑ ";
+/** Ghostly marks the identity's own messages `from: "me"`; both spellings mean the work identity (Mainiak or Tidal). */
+export const SELF = "me";
+/** Defence in depth: at most this many guest calls start from one chat per minute; further tags are dropped quietly. */
+export const CALLS_PER_MINUTE = 10;
 
 export interface GuestMessage { id: string; from: string; text: string; timestamp: number }
 
@@ -130,6 +134,7 @@ export class GuestStore extends EventEmitter {
         this.db.prepare("DELETE FROM guest_channels WHERE project = ? AND agent = ?").run(c.project, c.agent);
         this.db.prepare("UPDATE guest_calls SET state = 'dropped' WHERE project = ? AND guest = ? AND state IN ('pending', 'sent', 'queued')").run(c.project, c.agent);
       }
+      await this.dropDeleted();
       const have = new Set(this.channels().map((c) => `${c.project}\u0000${c.agent}`));
       for (const key of want) {
         if (have.has(key)) continue;
@@ -145,6 +150,18 @@ export class GuestStore extends EventEmitter {
       }
       this.emit("change");
     });
+  }
+
+  /** Calls still open for a chat that no longer exists are dropped; a guest freed by that takes its next queued call. */
+  private async dropDeleted(): Promise<void> {
+    const live = new Set(this.chats.list().map((c) => c.id));
+    const gone = this.calls().filter((c) => !live.has(c.chat) && (c.state === "pending" || c.state === "sent" || c.state === "queued"));
+    for (const c of gone) this.setCall(c.id, { state: "dropped" });
+    for (const c of gone) {
+      if (c.state !== "sent") continue;
+      const next = this.calls().find((x) => x.project === c.project && x.guest === c.guest && x.state === "queued");
+      if (next && !this.calls().some((x) => x.project === c.project && x.guest === c.guest && x.state === "sent")) await this.fire(next.id);
+    }
   }
 
   /** D2, D5: twelve hours after last activity, messages and session clear together. */
@@ -178,7 +195,7 @@ export class GuestStore extends EventEmitter {
       if (!project && !guest) return;
       const seen = (this.db.prepare("SELECT last FROM guest_seen WHERE chat = ?").get(chat) as { last: number } | undefined)?.last
         ?? (project ? project.createdAt : guest!.lastActivity);
-      const fresh = (await this.control.history(chat, 50)).filter((m) => m.timestamp > seen).sort((a, b) => a.timestamp - b.timestamp);
+      const fresh = (await this.history(chat, 50)).filter((m) => m.timestamp > seen).sort((a, b) => a.timestamp - b.timestamp);
       if (!fresh.length) return;
       this.db.prepare("INSERT INTO guest_seen (chat, last) VALUES (?, ?) ON CONFLICT(chat) DO UPDATE SET last = excluded.last").run(chat, fresh[fresh.length - 1].timestamp);
       if (project) for (const m of fresh) await this.scan(project, m);
@@ -187,12 +204,22 @@ export class GuestStore extends EventEmitter {
     });
   }
 
+  /** History with the work identity's own messages under one name, whichever spelling the source used. */
+  private async history(chat: string, limit: number): Promise<GuestMessage[]> {
+    return (await this.control.history(chat, limit)).map((m) => (m.from === SELF ? { ...m, from: this.work } : m));
+  }
+
   private async scan(chat: ProjectChat, m: GuestMessage): Promise<void> {
+    if (this.archived(chat)) return; // 0.4.2: nothing is posted into an archived chat; it takes no tags
     const mine = m.from === this.work;
     if (mine && (m.text.startsWith(REPLY_MARK) || m.text.startsWith(NOTE_MARK))) return; // one hop (5.2 step 5)
     const byOwner = !mine;
     for (const guest of tagsIn(m.text, this.agents())) {
       if (guest === chat.owner) continue;
+      // One call (and so at most one note) per message and guest, and a per-chat rate cap, so no mismatch can loop.
+      if (this.db.prepare("SELECT 1 FROM guest_calls WHERE chat = ? AND message = ? AND guest = ?").get(chat.id, m.id, guest)) continue;
+      const recent = (this.db.prepare("SELECT COUNT(*) AS n FROM guest_calls WHERE chat = ? AND created_at > ?").get(chat.id, this.now() - 60_000) as { n: number }).n;
+      if (recent >= CALLS_PER_MINUTE) { this.emit("error", new GuestError(`tag to ${guest} in chat ${chat.id} dropped: more than ${CALLS_PER_MINUTE} guest calls in a minute`)); continue; }
       const id = this.insert(chat, m, guest, byOwner);
       const why = this.refusal(chat, guest);
       if (why) {
@@ -207,12 +234,16 @@ export class GuestStore extends EventEmitter {
       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`).run(chat.id, chat.project, m.id, guest, byOwner ? 1 : 0, text, linked, this.now()).lastInsertRowid);
   }
 
+  private archived(chat: ProjectChat): boolean {
+    return chat.archived || this.chats.isArchived(chat.project);
+  }
+
   /** D30, D6: only agents switched on, in a live project chat. */
   private refusal(chat: ProjectChat, guest: string): string | null {
     const state = this.switches.state(chat.project, guest);
-    if (!state || state === "off") return `@${guest} is not switched on for ${chat.project}; the tag was not sent.`;
-    if (chat.archived || this.chats.isArchived(chat.project)) return `${chat.project} is archived; the tag to @${guest} was not sent.`;
-    if (!this.channel(chat.project, guest)) return `@${guest} has no guest channel in ${chat.project} yet; the tag was not sent.`;
+    if (!state || state === "off") return `${guest} is not switched on for ${chat.project}; the tag was not sent.`;
+    if (chat.archived || this.chats.isArchived(chat.project)) return `${chat.project} is archived; the tag to ${guest} was not sent.`;
+    if (!this.channel(chat.project, guest)) return `${guest} has no guest channel in ${chat.project} yet; the tag was not sent.`;
     return null;
   }
 
@@ -249,6 +280,13 @@ export class GuestStore extends EventEmitter {
     if (!answer) return;
     const active = this.calls().find((c) => c.project === ch.project && c.guest === ch.agent && c.state === "sent");
     if (!active) return;
+    const target = this.chats.list().find((c) => c.id === active.chat);
+    if (!target || this.archived(target)) {
+      this.setCall(active.id, { state: "dropped" }); // archived or deleted meanwhile: no copy-back
+      const next = this.calls().find((c) => c.project === ch.project && c.guest === ch.agent && c.state === "queued");
+      if (next) await this.fire(next.id);
+      return;
+    }
     const posted = await this.control.send(active.chat, `${REPLY_MARK}${ch.agent} · guest, one reply${active.linked ? " (with context)" : ""}\n${answer.text}`);
     this.setCall(active.id, { state: "answered", reply: answer.text, reply_message: typeof posted === "string" ? posted : null });
     const next = this.calls().find((c) => c.project === ch.project && c.guest === ch.agent && c.state === "queued");
@@ -261,10 +299,11 @@ export class GuestStore extends EventEmitter {
     return this.serial(async () => {
       const call = this.call(id);
       if (call.state !== "pending") throw new GuestError("this tag is not waiting for approval");
-      const why = this.refusal(this.chats.get(call.chat), call.guest);
+      const chat = this.chats.get(call.chat);
+      const why = this.refusal(chat, call.guest);
       if (why) {
         this.setCall(id, { state: "refused" });
-        await this.control.send(call.chat, `${NOTE_MARK}${why}`);
+        if (!this.archived(chat)) await this.control.send(call.chat, `${NOTE_MARK}${why}`);
       } else await this.fire(id);
       this.emit("change");
     });
@@ -277,7 +316,7 @@ export class GuestStore extends EventEmitter {
       if (call.state !== "pending") throw new GuestError("this tag is not waiting for approval");
       const chat = this.chats.get(call.chat);
       this.setCall(id, { state: "declined" });
-      await this.control.send(call.chat, `${NOTE_MARK}Mainiak declined the tag to @${call.guest}; it was not sent. ${chat.owner}: no reply needed to this note.`);
+      if (!this.archived(chat)) await this.control.send(call.chat, `${NOTE_MARK}Mainiak declined the tag to ${call.guest}; it was not sent. ${chat.owner}: no reply needed to this note.`);
       this.emit("change");
     });
   }
@@ -291,7 +330,7 @@ export class GuestStore extends EventEmitter {
       const why = this.refusal(chat, first.guest);
       if (why) throw new GuestError(why);
       const n = Math.max(1, Math.min(200, Math.floor(this.contextLength())));
-      const history = (await this.control.history(chat.id, n + 60)).sort((a, b) => a.timestamp - b.timestamp);
+      const history = (await this.history(chat.id, n + 60)).sort((a, b) => a.timestamp - b.timestamp);
       const at = history.findIndex((m) => m.id === first.message);
       const before = (at >= 0 ? history.slice(0, at) : history).slice(-n);
       const who = (m: GuestMessage) => (m.from === this.work ? (m.text.startsWith(REPLY_MARK) || m.text.startsWith(NOTE_MARK) ? "Tidal" : "Mainiak") : chat.owner);

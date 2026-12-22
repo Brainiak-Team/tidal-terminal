@@ -171,7 +171,10 @@ export class ChatStore extends EventEmitter {
   markSeen(id: string, at: unknown): void {
     this.get(id);
     if (typeof at !== "number" || !Number.isFinite(at)) throw new ChatError("seen needs a time");
+    const before = (this.db.prepare("SELECT at FROM chat_seen WHERE chat = ?").get(id) as { at: number } | undefined)?.at ?? -Infinity;
+    if (at <= before) return;
     this.db.prepare("INSERT INTO chat_seen (chat, at) VALUES (?, ?) ON CONFLICT(chat) DO UPDATE SET at = MAX(at, excluded.at)").run(id, at);
+    this.changed(); // 0.4.2: every open device refreshes, so the dot clears everywhere at once
   }
 
   // ── sidebar order (D3, D8) ──
@@ -342,7 +345,8 @@ export function ghostlyChats(bridge: Bridge, work: string, agentIdentity: (agent
     async rename(chat, name) { await bridge.get(work).call("chat.rename", { chat, name }); },
     async remove(owner, chat, agentChat) {
       await bridge.get(work).call("chat.remove", { chat, yes: true });
-      await bridge.get(identityOf(owner)).call("chat.remove", { chat: agentChat, yes: true }).catch(() => {});
+      await bridge.get(identityOf(owner)).call("chat.remove", { chat: agentChat, yes: true })
+        .catch((err) => console.warn(`chats: the agent side of chat ${chat} was not removed:`, err instanceof Error ? err.message : err));
     },
     async send(chat, text) { await bridge.get(work).send(chat, text); },
     async lastMessages() {
@@ -355,7 +359,7 @@ export function ghostlyChats(bridge: Bridge, work: string, agentIdentity: (agent
       open: control.open, wire: control.wire, unwire: control.unwire,
       remove: (agent, chat, agentChat) => control.remove(agent, chat, agentChat),
       async send(chat, text) { return (await bridge.get(work).send(chat, text)).messageId; },
-      async history(chat, limit) { return (await bridge.get(work).history(chat, limit)).map((m) => ({ id: m.id, from: m.from === work ? work : m.from, text: m.text, timestamp: m.timestamp })); },
+      async history(chat, limit) { return (await bridge.get(work).history(chat, limit)).map((m) => ({ id: m.id, from: m.from === "me" || m.from === work ? work : m.from, text: m.text, timestamp: m.timestamp })); },
       // D2: the session resets by the host's command; the messages go with the chat itself, and a fresh channel replaces it.
       async clear(agent, chat, agentChat) {
         if (commands.clear) await run(commands.clear, agent, agentChat, "");
