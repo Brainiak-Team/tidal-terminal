@@ -33,6 +33,7 @@ let db: ReturnType<typeof openDb>;
 let mirrors: Mirrors;
 let pstore: ProjectStore;
 const guestSent: string[] = [];
+const lastAt = new Map<string, number>(); // latest message per project chat, as the bridge reports it
 const wired: string[] = [];
 const status = new FakeStatus();
 const mounted = new Set(["alleniak", "regalis", "picta", "crispatus"]);
@@ -67,7 +68,7 @@ beforeAll(async () => {
   const control: ChatControl = {
     open: async () => { n++; return { chat: `p${n}`, agentChat: `a${n}` }; },
     wire: async (_o, c) => { wired.push(`wire ${c}`); }, unwire: async (_o, c) => { wired.push(`unwire ${c}`); },
-    rename: async () => {}, remove: async (_o, c) => { wired.push(`remove ${c}`); }, send: async () => {}, lastMessages: async () => new Map(),
+    rename: async () => {}, remove: async (_o, c) => { wired.push(`remove ${c}`); }, send: async () => {}, lastMessages: async () => new Map(lastAt),
   };
   chats = new ChatStore(db, control, switches, store);
   let g = 0;
@@ -216,12 +217,21 @@ describe("project header (0.4.0 P2 T11)", () => {
     add.run(queued, 0, "queued", null, "Host brief");
     add.run("m0", 0, "answered", reply, null);
     chats.emit("change");
+    // 0.4.2: a second device shows the unread dot, and loses it when the first device opens the chat (no reload).
+    lastAt.set("c1", 5000);
+    const other = await browser.newPage();
+    await other.setViewport({ width: 1280, height: 900 });
+    await other.goto(base, { waitUntil: "networkidle0" });
+    await other.waitForSelector('[data-testid="chat-Guest room"] .dot');
     const page = await browser.newPage();
     page.on("pageerror", (e) => console.error("pageerror:", e));
     await page.setViewport({ width: 1280, height: 900 });
     await page.goto(base, { waitUntil: "networkidle0" });
     await page.waitForSelector('[data-testid="chat-Guest room"]');
     await page.click('[data-testid="chat-Guest room"] .nm');
+    await other.bringToFront(); // a second device is a screen of its own, not a throttled background tab
+    await other.waitForSelector('[data-testid="chat-Guest room"] .dot', { hidden: true, timeout: 5000 });
+    await other.close();
     await page.waitForSelector('[data-testid="guest-pending"]');
     expect(await page.$eval('[data-testid="guest-queued"]', (e) => e.textContent)).toBe('↳ picta · queued behind "Host brief"');
     expect(await page.$eval('[data-testid="guest-reply"]', (e) => e.textContent)).toContain("picta · guest, one reply");
@@ -229,8 +239,18 @@ describe("project header (0.4.0 P2 T11)", () => {
     await page.screenshot({ path: `${OUT}/p4-guests.png` });
     await page.type('textarea', "ask @pi");
     expect(await page.$eval('[data-testid="tag-suggest"]', (e) => e.textContent)).toBe("@picta");
-    await page.click('[data-testid="guest-pending"] button.primary');
+    // 0.4.2: the suggestion is a full-width row, highlighted, and Enter picks it (it does not send).
+    const widths = await page.$eval('[data-testid="tag-suggest"]', (e) => [e.getBoundingClientRect().width, e.querySelector("button")!.getBoundingClientRect().width]);
+    expect(widths[1]).toBeGreaterThan(widths[0] - 2);
+    expect(await page.$eval('[data-testid="tag-suggest"] button', (e) => e.getAttribute("aria-selected"))).toBe("true");
+    await page.keyboard.press("Enter");
+    expect(await page.$eval("textarea", (e) => (e as HTMLTextAreaElement).value)).toBe("ask @picta ");
+    expect(await page.$('[data-testid="tag-suggest"]')).toBeNull();
+    // 0.4.2: Approve takes one press; a quick second press sends nothing more.
+    await page.$eval('[data-testid="guest-pending"] button.primary', (e) => { (e as HTMLElement).click(); (e as HTMLElement).click(); (e as HTMLElement).click(); });
     await until(() => guestSent.length === 1, 3000, "guest called");
+    await new Promise((r) => setTimeout(r, 500));
+    expect(guestSent).toHaveLength(1);
     expect(guestSent[0]).toMatch(/^g\d+: Guest call from the project chat "Guest room"/);
     await page.close();
   }, 60_000);
@@ -255,6 +275,9 @@ describe("project header (0.4.0 P2 T11)", () => {
     await page.goto(base, { waitUntil: "networkidle0" });
     await page.waitForSelector('[data-testid="approvals-badge"]');
     expect(await page.$eval('[data-testid="approvals-badge"]', (e) => e.textContent)).toBe("3");
+    // 0.4.2: the project's gear carries a small dot (no count) while approvals wait.
+    await page.waitForSelector('[data-testid="gear-dot-Tidal Terminal"]');
+    expect(await page.$eval('[data-testid="gear-dot-Tidal Terminal"]', (e) => e.textContent)).toBe("");
     // Answer B: the project header carries its own count, warn while a conflict is open.
     await page.click('[data-testid="gear-Tidal Terminal"]');
     await page.waitForSelector('[data-testid="ph-approvals"]');
@@ -293,6 +316,25 @@ describe("project header (0.4.0 P2 T11)", () => {
     await until(() => pstore.git(["log", "-1", "--format=%an|%s"]).trim() === "Mainiak|Resolve conflict: Tidal Terminal/c.md", 3000, "resolved");
     await page.waitForSelector('[data-testid="ap-agent-crispatus"]', { hidden: true });
     expect(await page.$('[data-testid="approvals-badge"]')).toBeNull();
+    await page.waitForSelector('[data-testid="gear-dot-Tidal Terminal"]', { hidden: true });
+    await page.close();
+  }, 60_000);
+
+  it("0.4.2: a row menu near the bottom of the screen opens upward and stays on screen", async () => {
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => console.error("pageerror:", e));
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto(base, { waitUntil: "networkidle0" });
+    const row = '[data-testid="project-Tidal Terminal"]';
+    await page.waitForSelector(row);
+    const bottom = await page.$eval(`${row} .menu > .ib`, (e) => e.getBoundingClientRect().bottom);
+    await page.setViewport({ width: 1280, height: Math.ceil(bottom) + 40 });
+    await page.click(`${row} .menu > .ib`);
+    await page.waitForSelector(`${row} [data-testid="menu-list"]`);
+    const box = await page.$eval(`${row} [data-testid="menu-list"]`, (e) => ({ up: e.classList.contains("up"), bottom: e.getBoundingClientRect().bottom, top: e.getBoundingClientRect().top, h: innerHeight }));
+    expect(box.up).toBe(true);
+    expect(box.bottom).toBeLessThanOrEqual(box.h);
+    await page.screenshot({ path: `${OUT}/p3-menu-up.png` });
     await page.close();
   }, 60_000);
 });

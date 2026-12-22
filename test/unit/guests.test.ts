@@ -268,4 +268,36 @@ describe("guests (0.4.0 P4)", () => {
       expect(s.last(s.guestChat("picta")).text).toMatch(/second$/);
     } finally { s.done(); }
   });
+
+  it("0.4.2: an archived chat takes no tags and gets no posts; a reply that lands after archive is dropped", async () => {
+    const s = await withChat();
+    try {
+      s.post(s.chat.id, ME, "@picta one thing");
+      await s.guests.observe(s.chat.id);
+      expect(s.guests.calls()[0].state).toBe("sent");
+      await s.chats.archive(s.chat.id);
+      const before = s.histories.get(s.chat.id)!.length;
+      s.post(s.chat.id, ME, "@lignorum and you");
+      await s.guests.observe(s.chat.id);
+      expect(s.guests.calls()).toHaveLength(1);
+      const g = s.guestChat("picta");
+      s.post(g, "picta-id", "Late answer.");
+      await s.guests.observe(g);
+      expect(s.guests.calls()[0].state).toBe("dropped");
+      expect(s.histories.get(s.chat.id)!.length).toBe(before + 1); // only Mainiak's own message
+    } finally { s.done(); }
+  });
+
+  it("0.4.2: marking a chat seen tells every device once, and only when it moves forward", async () => {
+    const s = await withChat();
+    try {
+      let n = 0;
+      s.chats.on("change", () => n++);
+      s.chats.markSeen(s.chat.id, 5000);
+      s.chats.markSeen(s.chat.id, 5000);
+      s.chats.markSeen(s.chat.id, 4000);
+      expect(n).toBe(1);
+      expect(s.chats.seen().get(s.chat.id)).toBe(5000);
+    } finally { s.done(); }
+  });
 });

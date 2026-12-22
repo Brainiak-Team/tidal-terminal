@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api, type AgentView, type HeaderProject, type SidebarChat, type SidebarData, type ApprovalItem } from "../lib/api.ts";
 import { statusLabel } from "../lib/glyphs.ts";
@@ -90,7 +90,7 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
             <span className="caret">{open ? "▾" : "▸"}</span><span className="pc-name">{p}</span>
             {!open && r.unread && <i className="dot" aria-label="unread" />}{!open && r.waiting && <i className="wait" aria-label="waiting">…</i>}
           </button>
-          {!isArchived && <button className="ib gear" title="Agents and access" aria-label={`Switches for ${p}`} onClick={() => setDialog({ kind: "switches", project: p })} data-testid={`gear-${p}`}>⚙</button>}
+          {!isArchived && <button className="ib gear" title="Agents and access" aria-label={`Switches for ${p}`} onClick={() => setDialog({ kind: "switches", project: p })} data-testid={`gear-${p}`}>⚙{approvals.some((i) => i.project === p) && <i className="gear-dot" aria-label="approvals waiting" data-testid={`gear-dot-${p}`} />}</button>}
           <Menu items={isArchived
             ? [["Unarchive", () => void run(() => api.projectAction(p, "unarchive"))], ["Delete…", () => void askDelete(p)]]
             : [["New chat…", () => setDialog({ kind: "new-chat", project: p })], ["Rename…", () => setDialog({ kind: "rename-project", project: p })],
@@ -137,10 +137,18 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
 
 function Menu({ items }: { items: Array<[string, () => void]> }) {
   const [open, setOpen] = useState(false);
+  const [up, setUp] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  // 0.4.2: near the bottom of the screen the list opens upward instead of running off it.
+  const toggle = () => {
+    const r = button.current?.getBoundingClientRect();
+    if (r) setUp(window.innerHeight - r.bottom < items.length * 32 + 16 && r.top > window.innerHeight - r.bottom);
+    setOpen((o) => !o);
+  };
   return (
     <span className="menu">
-      <button className="ib" aria-label="More" onClick={() => setOpen((o) => !o)}>⋯</button>
-      {open && <span className="menu-list" onMouseLeave={() => setOpen(false)}>
+      <button ref={button} className="ib" aria-label="More" onClick={toggle}>⋯</button>
+      {open && <span className={`menu-list${up ? " up" : ""}`} onMouseLeave={() => setOpen(false)} data-testid="menu-list">
         {items.map(([label, fn]) => <button key={label} onClick={() => { setOpen(false); fn(); }}>{label}</button>)}
       </span>}
     </span>

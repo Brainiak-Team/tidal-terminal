@@ -171,7 +171,10 @@ export class ChatStore extends EventEmitter {
   markSeen(id: string, at: unknown): void {
     this.get(id);
     if (typeof at !== "number" || !Number.isFinite(at)) throw new ChatError("seen needs a time");
+    const before = (this.db.prepare("SELECT at FROM chat_seen WHERE chat = ?").get(id) as { at: number } | undefined)?.at ?? -Infinity;
+    if (at <= before) return;
     this.db.prepare("INSERT INTO chat_seen (chat, at) VALUES (?, ?) ON CONFLICT(chat) DO UPDATE SET at = MAX(at, excluded.at)").run(id, at);
+    this.changed(); // 0.4.2: every open device refreshes, so the dot clears everywhere at once
   }
 
   // ── sidebar order (D3, D8) ──

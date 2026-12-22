@@ -210,6 +210,7 @@ export class GuestStore extends EventEmitter {
   }
 
   private async scan(chat: ProjectChat, m: GuestMessage): Promise<void> {
+    if (this.archived(chat)) return; // 0.4.2: nothing is posted into an archived chat; it takes no tags
     const mine = m.from === this.work;
     if (mine && (m.text.startsWith(REPLY_MARK) || m.text.startsWith(NOTE_MARK))) return; // one hop (5.2 step 5)
     const byOwner = !mine;
@@ -231,6 +232,10 @@ export class GuestStore extends EventEmitter {
   private insert(chat: ProjectChat, m: GuestMessage, guest: string, byOwner: boolean, linked: number | null = null, text = m.text): number {
     return Number(this.db.prepare(`INSERT INTO guest_calls (chat, project, message, guest, by_owner, state, text, linked, created_at)
       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`).run(chat.id, chat.project, m.id, guest, byOwner ? 1 : 0, text, linked, this.now()).lastInsertRowid);
+  }
+
+  private archived(chat: ProjectChat): boolean {
+    return chat.archived || this.chats.isArchived(chat.project);
   }
 
   /** D30, D6: only agents switched on, in a live project chat. */
@@ -275,6 +280,13 @@ export class GuestStore extends EventEmitter {
     if (!answer) return;
     const active = this.calls().find((c) => c.project === ch.project && c.guest === ch.agent && c.state === "sent");
     if (!active) return;
+    const target = this.chats.list().find((c) => c.id === active.chat);
+    if (!target || this.archived(target)) {
+      this.setCall(active.id, { state: "dropped" }); // archived or deleted meanwhile: no copy-back
+      const next = this.calls().find((c) => c.project === ch.project && c.guest === ch.agent && c.state === "queued");
+      if (next) await this.fire(next.id);
+      return;
+    }
     const posted = await this.control.send(active.chat, `${REPLY_MARK}${ch.agent} · guest, one reply${active.linked ? " (with context)" : ""}\n${answer.text}`);
     this.setCall(active.id, { state: "answered", reply: answer.text, reply_message: typeof posted === "string" ? posted : null });
     const next = this.calls().find((c) => c.project === ch.project && c.guest === ch.agent && c.state === "queued");
@@ -287,10 +299,11 @@ export class GuestStore extends EventEmitter {
     return this.serial(async () => {
       const call = this.call(id);
       if (call.state !== "pending") throw new GuestError("this tag is not waiting for approval");
-      const why = this.refusal(this.chats.get(call.chat), call.guest);
+      const chat = this.chats.get(call.chat);
+      const why = this.refusal(chat, call.guest);
       if (why) {
         this.setCall(id, { state: "refused" });
-        await this.control.send(call.chat, `${NOTE_MARK}${why}`);
+        if (!this.archived(chat)) await this.control.send(call.chat, `${NOTE_MARK}${why}`);
       } else await this.fire(id);
       this.emit("change");
     });
@@ -303,7 +316,7 @@ export class GuestStore extends EventEmitter {
       if (call.state !== "pending") throw new GuestError("this tag is not waiting for approval");
       const chat = this.chats.get(call.chat);
       this.setCall(id, { state: "declined" });
-      await this.control.send(call.chat, `${NOTE_MARK}Mainiak declined the tag to ${call.guest}; it was not sent. ${chat.owner}: no reply needed to this note.`);
+      if (!this.archived(chat)) await this.control.send(call.chat, `${NOTE_MARK}Mainiak declined the tag to ${call.guest}; it was not sent. ${chat.owner}: no reply needed to this note.`);
       this.emit("change");
     });
   }
