@@ -97,7 +97,7 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
         {!loading && !messages.length && <div className="empty label">no messages yet</div>}
         {messages.map((m) => (
           <div key={m.id} className="msg-wrap">
-            <MessageView message={m} identity={identity} agent={agent.id} glyph={agent.glyph} isSeen={isSeen} chosen={chosen.get(m.id) ?? null} onPress={onPress} onRetry={onRetry} />
+            <MessageView message={m} identity={identity} agent={agent.id} glyph={agent.glyph} isSeen={isSeen} chosen={chosen.get(m.id) ?? null} onPress={onPress} onRetry={onRetry} project={project && !project.archived ? project.project : undefined} />
             {guests && <GuestNotes view={guests} message={m.id} acting={acting} onAct={guestAct} />}
           </div>
         ))}

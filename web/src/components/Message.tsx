@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { fileUrl, type ChatMessage, type Message, type MessageFile, type Reaction } from "../lib/api.ts";
+import { api, fileUrl, type ChatMessage, type Message, type MessageFile, type Reaction } from "../lib/api.ts";
 import { deliveryLook, reactionRow } from "../lib/delivery.ts";
 import { Glyph } from "./Glyph.tsx";
 import { clock } from "../lib/gesture.ts";
 import { Markdown } from "../lib/markdown.tsx";
 
 /** One message in a standing chat: text as Markdown, a card's buttons, a file as picture, player or tile (D4, D7, D11). */
-export function MessageView({ message, identity, agent, glyph, isSeen = () => false, chosen, onPress, onRetry }: {
+export function MessageView({ message, identity, agent, glyph, isSeen = () => false, chosen, onPress, onRetry, project }: {
   message: ChatMessage; identity: string; agent: string;
   /** The agent's glyph code: its seen reaction shows as the glyph on my messages (D4). */
   glyph?: string;
@@ -17,6 +17,8 @@ export function MessageView({ message, identity, agent, glyph, isSeen = () => fa
   onPress: (message: Message, button: string) => Promise<void>;
   /** Tap on a failed message of mine (D6). */
   onRetry?: (message: ChatMessage) => void;
+  /** The project this chat belongs to: its files can be saved there (0.5.0, D37). */
+  project?: string;
 }) {
   const mine = message.from === "me";
   const who = mine ? "Mainiak" : (message.nick || agent);
@@ -42,6 +44,7 @@ export function MessageView({ message, identity, agent, glyph, isSeen = () => fa
         <div className={`bub${file && !text && !message.card ? " bare" : ""}`}>
           {text && <div className="md"><Markdown text={text} /></div>}
           {file && <Attachment identity={identity} file={file} />}
+          {file && project && !message.local && <SaveToProject key={project} project={project} identity={identity} file={file} />}
           {message.card && <Card message={message} chosen={chosen} onPress={onPress} />}
         </div>
         {hasRx && (
@@ -83,6 +86,18 @@ function Card({ message, chosen, onPress }: { message: Message; chosen: string |
   );
 }
 
+/** Nothing is saved by itself: one press, one copy in `attachments/`. */
+function SaveToProject({ project, identity, file }: { project: string; identity: string; file: MessageFile }) {
+  const [state, setState] = useState<"" | "busy" | "done" | "failed">("");
+  const [note, setNote] = useState("");
+  const save = () => {
+    setState("busy");
+    api.saveToProject(project, identity, file).then((r) => { setState("done"); setNote(r.path); }, (e: Error) => { setState("failed"); setNote(e.message); });
+  };
+  if (state === "done") return <small className="saved" role="status" data-testid="saved">Saved to {note}</small>;
+  return <><button className="link save" disabled={state === "busy"} onClick={save} data-testid="save-to-project">{state === "busy" ? "Saving…" : "Save to project"}</button>{state === "failed" && <small className="saved" role="alert">Not saved: {note}</small>}</>;
+}
+
 function Attachment({ identity, file }: { identity: string; file: MessageFile }) {
   const url = fileUrl(identity, file);
   if (/^image\/(png|jpeg|gif|webp)$/.test(file.mime)) {
@@ -98,7 +113,7 @@ function Attachment({ identity, file }: { identity: string; file: MessageFile })
   );
 }
 
-function size(n: number): string {
+export function size(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type PanelView, type SlotView } from "../lib/api.ts";
+import { api, type FileList, type PanelView, type SlotView } from "../lib/api.ts";
+import { FilesTab, Shelf } from "./Files.tsx";
 import { Slot } from "./Slot.tsx";
 import { SpecPanel } from "./SpecPanel.tsx";
 
@@ -14,12 +15,20 @@ export function ago(at: number, now = Date.now()): string {
 /** The project's panel (0.5.0): slots the agents keep, drawn from the files in `panel/`. `rev` changes when the server says so. */
 export function Panel({ project, rev, compact, onError, onClose }: { project: string; rev: number; compact: boolean; onError: (e: string) => void; onClose: () => void }) {
   const [view, setView] = useState<PanelView | null>(null);
+  const [tab, setTab] = useState<"panel" | "files">("panel");
+  const [held, setHeld] = useState<{ project: string; list: FileList } | null>(null);
   const latest = useRef(0);
   const run = (p: Promise<PanelView>, quiet = false) => {
     const n = ++latest.current; // an older answer never replaces a newer one
     p.then((v) => { if (n === latest.current) setView(v); }, (e: Error) => { if (!quiet) onError(e.message); });
   };
   useEffect(() => { run(api.panel(project), true); return () => { latest.current++; }; }, [project, rev]);
+  useEffect(() => {
+    let on = true;
+    api.files(project).then((list) => { if (on) setHeld({ project, list }); }, (e: Error) => { if (on && tab === "files") onError(e.message); });
+    return () => { on = false; };
+  }, [project, rev, tab]);
+  const list = held?.project === project ? held.list : null;
   const v = view?.project === project ? view : null;
   return (
     <aside className="panel" aria-label={`${project} panel`} data-testid="panel">
@@ -27,12 +36,16 @@ export function Panel({ project, rev, compact, onError, onClose }: { project: st
         <div><b>{project}</b>{v?.purpose && <p className="ink2">{v.purpose}</p>}{v?.writing && <small className="muted">writing: {v.writing.agent} · {ago(v.writing.at)}</small>}</div>
         {compact && <button className="ib" onClick={onClose} aria-label="Close panel" data-testid="panel-close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg></button>}
       </header>
+      <nav className="pn-tabs" aria-label="Panel views">{(["panel", "files"] as const).map((t) => <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)} data-testid={`tab-${t}`}>{t === "panel" ? "Panel" : "Files"}</button>)}</nav>
+      {tab === "files" ? <FilesTab key={project} project={project} list={list} /> : <>
       {v?.fabrication ? <SpecPanel key={project} view={v} run={run} /> : <div className="pn-slots">
         {v && !v.slots.length && <p className="empty label">no slots yet</p>}
         {v?.slots.map((s) => <SlotCard key={`${project}/${s.file}`} slot={s} compact={compact} run={run} project={project} canFeature={v.slots.filter((x) => x.featured).length < v.maxFeatured} />)}
         {!!v?.over.length && <p className="muted pn-over" data-testid="panel-over">{v.over.length} more {v.over.length === 1 ? "slot is" : "slots are"} waiting for room.</p>}
       </div>}
+      <Shelf list={list} onOpen={() => setTab("files")} />
       {v && !v.fabrication && <Limit key={v.limit} view={v} onSet={(n) => run(api.panelLimit(project, n))} />}
+      </>}
     </aside>
   );
 }

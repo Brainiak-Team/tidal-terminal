@@ -366,7 +366,7 @@ export class PanelStore extends EventEmitter {
   agentCommit(agent: string, files: string[]): void {
     let any = false;
     for (const p of this.projects.list()) {
-      if (files.includes(`${p.path}/${SPEC_FILE}`)) any = true;
+      if (files.some((f) => f.startsWith(`${p.path}/`))) any = true; // the spec, and the Files tab
       const mine = files.map((f) => slotFile(p, f)).filter((f): f is string => f !== null);
       if (mine.length && this.category(p.name)) {
         this.onNote?.(agent, `${p.name} was promoted: ${SPEC_FILE} is its panel now, and files in ${PANEL_DIR}/ are not drawn.`);

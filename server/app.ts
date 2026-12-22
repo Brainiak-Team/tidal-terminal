@@ -1,11 +1,12 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
-import { createReadStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import type { WebSocket } from "ws";
 import type { Config } from "./config.ts";
+import { ProjectFiles, registerFileRoutes, sendFile } from "./files.ts";
 import { installGate } from "./gate.ts";
 import type { Bridge, IdentityStatus, Message } from "./ghostly/bridge.ts";
 import type { GhostlyEvent } from "./ghostly/client.ts";
@@ -256,30 +257,20 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   // A message's file, fetched from the daemon once and kept; byte ranges for the phone's audio player.
   const files = join(config.dataDir, "files");
-  app.get<{ Params: { id: string; file: string }; Querystring: { mime?: string; name?: string } }>("/api/identities/:id/files/:file", async (req, reply) => {
-    const identity = bridge.get(req.params.id);
-    const path = join(files, identity.id, createHash("sha256").update(req.params.file).digest("hex").slice(0, 32));
+  const chatFile = async (id: string, file: string): Promise<string> => {
+    const identity = bridge.get(id);
+    const path = join(files, identity.id, createHash("sha256").update(file).digest("hex").slice(0, 32));
     if (!existsSync(path)) {
       mkdirSync(join(files, identity.id), { recursive: true });
-      await identity.saveFile(req.params.file, path);
+      await identity.saveFile(file, path);
     }
+    return path;
+  };
+  app.get<{ Params: { id: string; file: string }; Querystring: { mime?: string; name?: string } }>("/api/identities/:id/files/:file", async (req, reply) => {
+    const path = await chatFile(req.params.id, req.params.file);
     const mime = String(req.query.mime ?? "").toLowerCase();
     const type = /^[a-z]+\/[a-z0-9.+-]+$/.test(mime) ? mime : "application/octet-stream";
-    const name = basename(String(req.query.name ?? "file")).replace(/["\\\u0000-\u001f]/g, "") || "file";
-    const size = statSync(path).size;
-    reply.header("content-type", type).header("x-content-type-options", "nosniff").header("accept-ranges", "bytes")
-      .header("content-security-policy", "sandbox").header("cache-control", "private, max-age=86400")
-      .header("content-disposition", `${INLINE.test(type) ? "inline" : "attachment"}; filename="${name}"`);
-    const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ""));
-    if (range && (range[1] || range[2])) {
-      const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
-      const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
-      if (start >= size || start > end) return reply.code(416).header("content-range", `bytes */${size}`).send();
-      reply.code(206).header("content-range", `bytes ${start}-${end}/${size}`).header("content-length", end - start + 1);
-      return reply.send(createReadStream(path, { start, end }));
-    }
-    reply.header("content-length", size);
-    return reply.send(createReadStream(path));
+    return sendFile(req, reply, path, type, { name: basename(String(req.query.name ?? "file")), inline: INLINE.test(type), cache: "private, max-age=86400" });
   });
 
   if (deps.switches) {
@@ -287,6 +278,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     // A flip can move several projects at once; one nudge, then the page refetches.
     const changed = () => { if (!queued) queued = setTimeout(() => { queued = null; broadcast({ type: "projects" }); }, 50); };
     registerSwitchRoutes(app, deps.switches, status, () => config.standing.agents.map((a) => a.id), changed);
+    const held = new ProjectFiles(deps.switches.store), panel = deps.switches.panel;
+    held.onWrite = () => panel?.onWrite?.(); // out to the agents' folders, like any change of Mainiak's
+    registerFileRoutes(app, held, chatFile, changed);
   }
 
   if (config.dev && status instanceof FakeStatus) {

@@ -5,6 +5,7 @@ import type { HeaderProject } from "../../../server/switch-api.ts";
 import type { SwitchState } from "../../../server/switches.ts";
 import type { ProjectChat } from "../../../server/chats.ts";
 import type { PanelView, SlotView } from "../../../server/panel.ts";
+import type { FileKind, FileList, ProjectFile } from "../../../server/files.ts";
 import type { GuestCall } from "../../../server/guests.ts";
 
 /** 0.4.0 P4: a chat's guest calls and who a tag may name. */
@@ -14,7 +15,7 @@ export interface GuestView { calls: GuestCall[]; eligible: string[] }
 export interface SidebarChat extends ProjectChat { frozen: boolean; lastMessageAt: number }
 export interface SidebarData { order: string[]; archivedProjects: string[]; chats: SidebarChat[]; seen: Record<string, number> }
 
-export type { PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
+export type { FileKind, FileList, ProjectFile, PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
 /** A message as the chat shows it: from history, or `local`, a send history does not hold yet (D1). */
 export type ChatMessage = Message & { local?: boolean };
 
@@ -40,6 +41,8 @@ export const api = {
   panelLimit: (project: string, slots: number) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/panel`, json("PUT", { slots })),
   setSlot: (project: string, file: string, change: { title?: string; featured?: boolean; locked?: boolean }) => call<PanelView>(slotPath(project, file), json("PUT", change)),
   tick: (project: string, file: string, index: number, text: string, done: boolean) => call<PanelView>(`${slotPath(project, file)}/tick`, json("POST", { index, text, done })),
+  files: (project: string) => call<FileList>(`/api/projects/${encodeURIComponent(project)}/files`),
+  saveToProject: (project: string, identity: string, file: MessageFile) => call<{ path: string }>(`/api/projects/${encodeURIComponent(project)}/attachments`, json("POST", { identity, file: file.id, name: file.name })),
   promote: (project: string, category: string, slots: string[]) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/promote`, json("POST", { category, slots })),
   tickSpec: (project: string, line: number, text: string, done: boolean) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/spec/tick`, json("POST", { line, text, done })),
   clearSlot: (project: string, file: string) => call<PanelView>(slotPath(project, file), { method: "DELETE" }),
@@ -93,6 +96,7 @@ export const api = {
   restartNow: (agent: string) => call<{ projects: HeaderProject[] }>(`/api/agents/${encodeURIComponent(agent)}/restart-now`, json("POST", {})),
 };
 
+export const projectFileUrl = (project: string, path: string, at: number): string => `/api/projects/${encodeURIComponent(project)}/file?path=${encodeURIComponent(path)}&v=${at}`;
 export function fileUrl(identity: string, file: MessageFile): string {
   return `/api/identities/${encodeURIComponent(identity)}/files/${encodeURIComponent(file.id)}?mime=${encodeURIComponent(file.mime)}&name=${encodeURIComponent(file.name)}`;
 }

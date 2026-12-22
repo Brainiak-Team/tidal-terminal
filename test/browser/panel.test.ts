@@ -177,8 +177,57 @@ describe("project panel (0.5.0)", () => {
     await phone.screenshot({ path: `${OUT}/spec-phone.png` });
     await phone.close();
   });
+
+  it("files: save from chat, shelf, tiles, feed, viewer; a page in the folder stays text", async () => {
+    const page = await open(1440, 1000);
+    const root = join(store.root, "Tidal Terminal");
+    await page.evaluate(async (b64) => {
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      await fetch("/api/identities/work/chats/p1/files?name=wave.png", { method: "POST", headers: { "content-type": "image/png" }, body: bytes });
+    }, PNG);
+    await page.waitForSelector('[data-testid="save-to-project"]');
+    await page.click('[data-testid="save-to-project"]');
+    await page.waitForSelector('[data-testid="saved"]');
+    expect(readFileSync(join(root, "attachments", "wave.png")).toString("base64")).toBe(PNG);
+    mkdirSync(join(root, "notes"), { recursive: true });
+    writeFileSync(join(root, "notes", "fence.txt"), "Post holes: 24 in.");
+    writeFileSync(join(root, "notes", "page.html"), "<h1>hi</h1><script>window.bad = 1</script>");
+    panel.agentCommit("alleniak", ["Tidal Terminal/notes/fence.txt"]);
+    await page.waitForFunction(() => /2/.test(document.querySelector('[data-testid="shelf"]')?.textContent ?? "") || document.querySelectorAll('[data-testid="shelf"] span[title]').length === 2);
+    await page.click('[data-testid="shelf"]');
+    await page.waitForSelector('[data-testid="files"] .tiles img');
+    await page.waitForFunction(() => (document.querySelector('[data-testid="files"] .tiles img') as HTMLImageElement).naturalWidth > 0);
+    await new Promise((r) => setTimeout(r, 300));
+    await page.screenshot({ path: `${OUT}/files-laptop.png` });
+    const view = async (name: string) => {
+      await page.$$eval('[data-testid="file"]', (b, n) => (b.find((x) => x.querySelector("span")?.textContent === n) as HTMLElement).click(), name);
+      await page.waitForSelector('[data-testid="viewer"]');
+    };
+    await view("fence.txt");
+    await page.waitForFunction(() => document.querySelector(".reading")?.textContent === "Post holes: 24 in.");
+    await page.click('[data-testid="viewer-back"]');
+    await view("page.html");
+    await page.waitForFunction(() => document.querySelector(".viewer pre")?.textContent?.includes("<h1>hi</h1>"));
+    expect(await page.evaluate(() => (window as unknown as { bad?: number }).bad)).toBeUndefined();
+    await page.click('[data-testid="viewer-back"]');
+    await view("spec.md");
+    await page.waitForSelector(".viewer .doc table");
+    await page.screenshot({ path: `${OUT}/viewer-laptop.png` });
+    await page.close();
+    const phone = await open(390, 844, true);
+    await phone.click('[data-testid="panel-toggle"]');
+    await phone.waitForSelector('[data-testid="tab-files"]'); await new Promise((r) => setTimeout(r, 400)); // the drawer slides in
+    await phone.click('[data-testid="tab-files"]');
+    await phone.waitForSelector('[data-testid="files"] .fl-head .link');
+    await phone.click('[data-testid="files"] .fl-head .link');
+    await phone.waitForSelector('[data-testid="feed"] img');
+    await new Promise((r) => setTimeout(r, 400));
+    await phone.screenshot({ path: `${OUT}/files-phone.png` });
+    await phone.close();
+  });
 });
 
 const SPEC = ["---", "version: 0.5.0", "---", "# Tidal Terminal", "", "> [!abstract] Details", "> | | |", "> |---|---|", "> | **Status** | Building |", "> | **Lead** | alleniak |", "",
   "## 1 · Overview", "", "One page for **every** agent.", "", "## 2 · Questions", "", "Which panel first? ^q1", "", "## 3 · Decisions", "", "| # | Decision | Source | Date |", "|---|---|---|---|", "| D1 | Standard panel first | [[#^q1\\|Q1]] | 2026-12-21 |", "",
   "## Roadmap", "", "- [x] Shell", "- [ ] Panel", "- [ ] Files", "", "## 4 · Checks", "", "- [x] Parse it", "- [ ] Draw it", "", "| Part | State |", "|---|---|", "| Strip | done |", ""].join("\n");
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
