@@ -75,7 +75,8 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
   app.post<{ Body: { name?: unknown; parent?: unknown } }>("/api/projects", async (req) => run(() => {
     const parent = typeof req.body?.parent === "string" && req.body.parent ? store.list().find((p) => p.name === req.body.parent && !p.parent) : undefined;
     if (req.body?.parent && !parent) throw new ProjectError("an update goes under a top-level project");
-    store.create(typeof req.body?.name === "string" ? req.body.name : "", { parent: parent?.path });
+    const made = store.create(typeof req.body?.name === "string" ? req.body.name : "", { parent: parent?.path });
+    deps.panel?.forget(made.name);
   }));
 
   /** What a confirmation must name before Off or remove (D11, D14): owned chats and, for removal, child projects left. */

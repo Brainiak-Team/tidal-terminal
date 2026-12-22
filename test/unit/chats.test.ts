@@ -36,7 +36,7 @@ function setup() {
   const f = fakeControl();
   let clock = 1000;
   const chats = new ChatStore(db, f.control, switches, projects, () => clock++);
-  return { ...f, projects, switches, chats, done: t.done };
+  return { ...f, db, projects, switches, chats, done: t.done };
 }
 
 describe("project chats (0.4.0 P3 B1–B2)", () => {
@@ -163,6 +163,18 @@ describe("project chats (0.4.0 P3 B1–B2)", () => {
       expect(s.switches.state("Tidal", "regalis")).toBe("approval");
       expect(s.chats.order()).toEqual(["Other", "Tidal"]);
       expect(s.projects.git(["log", "-1", "--format=%s"]).trim()).toBe("Rename: TT → Tidal");
+    } finally { s.done(); }
+  });
+
+  it("a rename onto a name whose folder was deleted by hand clears what that project left", () => {
+    const s = setup();
+    try {
+      s.db.prepare("INSERT INTO panel_settings (project, slots, category) VALUES ('Old', 9, 'Patch'), ('TT', 7, NULL)").run();
+      s.db.prepare("INSERT INTO panel_slots (project, file, updated_at) VALUES ('Old', 'a.md', 1), ('TT', 'a.md', 2)").run();
+      s.chats.setOrder(["Other", "TT"]);
+      s.chats.renameProject("TT", "Old");
+      expect(s.db.prepare("SELECT slots, category FROM panel_settings").all()).toEqual([{ slots: 7, category: null }]);
+      expect(s.db.prepare("SELECT project, updated_at FROM panel_slots").all()).toEqual([{ project: "Old", updated_at: 2 }]);
     } finally { s.done(); }
   });
 

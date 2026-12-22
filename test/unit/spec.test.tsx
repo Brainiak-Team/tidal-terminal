@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PanelStore } from "../../server/panel.ts";
 import { ProjectStore } from "../../server/projects.ts";
-import { CATEGORIES, newSpec, parseSpec, tickSpec } from "../../server/spec-doc.ts";
+import { CATEGORIES, carriedSection, newSpec, parseSpec, tickSpec } from "../../server/spec-doc.ts";
 import { openDb } from "../../server/state.ts";
 import { Doc } from "../../web/src/lib/doc.tsx";
 import { tempHome } from "./helpers.ts";
@@ -62,6 +62,21 @@ describe("parseSpec (0.5.0 part 2)", () => {
       expect(d.sections.length).toBeGreaterThan(2);
       expect(d.version).toBe("0.1.0");
     }
+  });
+  it("a section holding only a code block is not empty", () => {
+    expect(parseSpec("## Map\n\n```\na -> b\n```\n\n## Risks\n").sections.map((x) => x.meta)).toEqual(["", "empty"]);
+  });
+  it("a longer fence holds shorter ones", () => {
+    const t = "## A\n\n````md\n```\n## not one\n````\n\n## B\n\ntext\n";
+    expect(parseSpec(t).sections.map((x) => x.title)).toEqual(["A", "B"]);
+    expect(parseSpec("```\n```js\n## no\n```\n## B\n").sections.map((x) => x.title)).toEqual(["B"]);
+    expect(renderToStaticMarkup(<Doc text={"```\n```js\nx\n```\nafter"} />)).toContain("<p>after</p>");
+  });
+  it("a carried slot's code is left alone, and its open fence is closed", () => {
+    const c = carriedSection([{ title: "N", kind: "note", body: "# Big\n\n```sh\n# comment" }]);
+    expect(c).toContain("#### Big");
+    expect(c).toContain("\n# comment\n```\n");
+    expect(parseSpec(newSpec("TT", "Patch", "2026-12-22", c)).sections.map((x) => x.title)).toContain("Problem");
   });
   it("ticks only the line that still says what was pressed, never inside a fence", () => {
     const at = SPEC.split("\n").indexOf("- [ ] two"), fence = SPEC.split("\n").indexOf("- [ ] not a box");

@@ -24,6 +24,9 @@ export const cells = (l: string) => l.trim().replace(/^\|/, "").replace(/(?<!\\)
 const FENCE = /^\s*(```+|~~~+)/, HEAD = /^(#{1,6})\s+(.*?)\s*#*$/, ITEM = /^(\s*)(?:[-*+]|(\d{1,3})[.)])\s+(.*)$/, BOX = /^\[([ xX])\]\s+(.*?)\s*$/;
 const RULE = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/, ANCHOR = /^\s*\^([\w-]+)\s*$/, DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
+/** The rule the server reads fences by: the same character, at least as long, nothing after it. */
+const closes = (l: string, open: string) => { const m = /^\s*(```+|~~~+)\s*$/.exec(l); return !!m && m[1].startsWith(open); };
+
 function blocks(lines: string[], base: number): ReactNode[] {
   const out: ReactNode[] = [];
   const push = (n: (key: number) => ReactNode) => out.push(n(out.length));
@@ -33,7 +36,7 @@ function blocks(lines: string[], base: number): ReactNode[] {
     const fence = FENCE.exec(l);
     if (fence) {
       const from = ++i;
-      while (i < lines.length && !lines[i].trim().startsWith(fence[1])) i++;
+      while (i < lines.length && !closes(lines[i], fence[1])) i++;
       const code = lines.slice(from, i++).join("\n");
       push((k) => <pre key={k} className="md-code"><code>{code}</code></pre>);
       continue;
@@ -105,7 +108,7 @@ function Item({ depth, mark, body, raw, line }: { depth: number; mark: string; b
   const done = box[1] !== " ";
   return (
     <li style={style} className={done ? "done" : ""}>
-      <button role="checkbox" aria-checked={done} aria-label={plain(box[2])} disabled={!onTick} className={`cb${done ? " on" : ""}`} onClick={() => onTick?.(line, BOX.exec(raw)![2], !done)} />
+      <button role="checkbox" aria-checked={done} aria-label={plain(box[2])} disabled={!onTick || !BOX.test(raw)} className={`cb${done ? " on" : ""}`} onClick={() => onTick?.(line, BOX.exec(raw)![2], !done)} />
       <span>{text(box[2])}</span>
     </li>
   );

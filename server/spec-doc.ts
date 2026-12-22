@@ -32,17 +32,19 @@ export function cells(line: string): string[] {
   return line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
 }
 
-/** Lines inside code fences, which are never headings, tables or boxes. */
-function fenced(lines: string[]): boolean[] {
+/** Lines inside code fences, which are never headings, tables or boxes. `open` is the fence still open at the end. */
+function fences(lines: string[]): { code: boolean[]; open: string | null } {
   let open: string | null = null;
-  return lines.map((l) => {
-    const m = /^[\s>]*(```+|~~~+)/.exec(l);
+  const code = lines.map((l) => {
+    const m = /^[\s>]*(```+|~~~+)(.*)$/.exec(l.trimEnd());
     if (!m) return open !== null;
-    if (open === null) open = m[1][0];
-    else if (m[1][0] === open) open = null;
+    if (open === null) open = m[1];
+    else if (m[1].startsWith(open) && !m[2]) open = null; // the same character, at least as long, nothing after it
     return true;
   });
+  return { code, open };
 }
+const fenced = (lines: string[]): boolean[] => fences(lines).code;
 
 export function parseSpec(text: string): SpecDoc {
   const lines = text.split(/\r?\n/);
@@ -93,7 +95,7 @@ export function parseSpec(text: string): SpecDoc {
       decisions.push(...rows);
       if (rows.length) count = String(rows.length);
     }
-    const empty = !body.some((l) => l.trim() && !/^\s*(---+|\^[\w-]+)\s*$/.test(l));
+    const empty = !lines.slice(from + 1, to).some((l) => l.trim() && !/^\s*(---+|\^[\w-]+)\s*$/.test(l));
     return { number: m[1] ?? "", title, from, to, meta: empty ? "empty" : count || (boxes.length ? `${boxes.filter((b) => b[2] !== " ").length} / ${boxes.length}` : "") };
   });
   decisions.sort((a, b) => Number(b.id.slice(1).match(/^\d+/)) - Number(a.id.slice(1).match(/^\d+/)));
@@ -115,7 +117,12 @@ export interface Carried { title: string; kind: string; body: string }
 /** "Carried from panel" (D73): the ticked slots as plain markdown, for the lead to fold in during intake. */
 export function carriedSection(slots: Carried[]): string {
   if (!slots.length) return "";
-  const parts = slots.map((s) => `### ${s.title}\n\n${s.body.replace(/^#{1,6}\s+/gm, "#### ").trim() || "*(empty)*"}`);
+  const parts = slots.map((s) => {
+    const lines = s.body.split(/\r?\n/);
+    const { code, open } = fences(lines);
+    const body = lines.map((l, i) => (code[i] ? l : l.replace(/^#{1,6}\s+/, "#### "))).join("\n").trim();
+    return `### ${s.title}\n\n${body || "*(empty)*"}${open ? `\n${open}` : ""}`; // a fence left open would swallow what follows
+  });
   return `## Carried from panel\n\n${parts.join("\n\n")}\n`;
 }
 

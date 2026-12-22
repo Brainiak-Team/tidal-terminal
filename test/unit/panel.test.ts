@@ -187,4 +187,40 @@ describe("panel rules (0.5.0)", () => {
       expect(s.notes).toHaveLength(1);
     } finally { s.done(); }
   });
+
+  it("an update named panel is a project, not its parent's slots", () => {
+    const s = setup();
+    try {
+      s.store.create("panel", { parent: "TT" });
+      writeFileSync(s.repo("panel/notes.md"), "# Notes\n");
+      expect(s.panel.view("TT")).toMatchObject({ slots: [], over: [] });
+      expect(() => s.panel.clear("TT", "notes.md")).toThrow(/gone/);
+      s.panel.promote("TT", "Patch", []);
+      expect(existsSync(s.repo("panel/notes.md"))).toBe(true);
+      expect(existsSync(s.repo("panel/_project.md"))).toBe(true);
+      s.panel.agentCommit("regalis", ["TT/panel/notes.md"]);
+      expect(s.notes).toEqual([]);
+    } finally { s.done(); }
+  });
+
+  it("the limit never hides a featured slot", () => {
+    const s = setup();
+    try {
+      s.join("direct");
+      for (const f of ["a.md", "b.md", "c.md"]) s.agentWrites(`panel/${f}`, slot("list", "- x"));
+      s.panel.setFlags("TT", "c.md", { featured: true });
+      s.panel.setLimit("TT", 2);
+      expect(s.panel.view("TT").slots.map((x) => x.file)).toEqual(["c.md", "a.md"]);
+      expect(s.panel.view("TT").over).toEqual(["b.md"]);
+    } finally { s.done(); }
+  });
+
+  it("a new project does not inherit an earlier one's promotion", () => {
+    const s = setup();
+    try {
+      s.panel.promote("TT", "Patch", []);
+      s.panel.forget("TT");
+      expect(s.panel.view("TT")).toMatchObject({ limit: 5, fabrication: null });
+    } finally { s.done(); }
+  });
 });

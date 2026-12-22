@@ -238,9 +238,14 @@ export class PanelStore extends EventEmitter {
         featured: !!r.featured, locked: !!r.locked, changed: r.changed_at > s.seen_at, updatedAt: r.updated_at, updatedBy: r.updated_by,
       };
     });
-    slots.sort((a, b) => Number(b.featured) - Number(a.featured)); // stable: file order holds inside each half
     const last = this.db.prepare("SELECT updated_by AS agent, changed_at AS at FROM panel_slots WHERE project = ? AND changed_at > 0 ORDER BY changed_at DESC LIMIT 1").get(name) as { agent: string; at: number } | undefined;
     return { project: name, purpose: this.purpose(p), limit: s.slots, maxSlots: MAX_SLOTS, maxFeatured: MAX_FEATURED, slots, over: rows.slice(s.slots).map((r) => r.file), writing: last ?? null, fabrication: null };
+  }
+
+  /** A new project starts clean, whatever an earlier one of that name left behind (its folder may have been deleted by hand). */
+  forget(name: string): void {
+    this.db.prepare("DELETE FROM panel_slots WHERE project = ?").run(name);
+    this.db.prepare("DELETE FROM panel_settings WHERE project = ?").run(name);
   }
 
   /** What a project was promoted to; null while it keeps the standard panel. */
@@ -368,11 +373,11 @@ export class PanelStore extends EventEmitter {
     for (const p of this.projects.list()) {
       if (files.some((f) => f.startsWith(`${p.path}/`))) any = true; // the spec, and the Files tab
       const mine = files.map((f) => slotFile(p, f)).filter((f): f is string => f !== null);
-      if (mine.length && this.category(p.name)) {
+      if (!mine.length || this.nested(p)) continue;
+      if (this.category(p.name)) {
         this.onNote?.(agent, `${p.name} was promoted: ${SPEC_FILE} is its panel now, and files in ${PANEL_DIR}/ are not drawn.`);
         continue;
       }
-      if (!mine.length) continue;
       any = true;
       const at = this.now();
       const rows = this.reconcile(p, this.files(p));
@@ -419,16 +424,20 @@ export class PanelStore extends EventEmitter {
 
   private dir(p: Project): string { return join(this.projects.root, p.path, PANEL_DIR); }
 
+  /** An update may itself be named `panel`: the folder is then that project's, and nothing in it is a slot of its parent. */
+  private nested(p: Project): boolean { return this.projects.list().some((x) => x.path === `${p.path}/${PANEL_DIR}`); }
+
   /** Slot files on disk. A linked folder or file is not a slot: nothing outside the project is ever read. */
   private files(p: Project): string[] {
     const dir = this.dir(p);
+    if (this.nested(p)) return [];
     if (!existsSync(dir) || !lstatSync(dir).isDirectory()) return [];
     return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && validSlotFile(e.name)).map((e) => e.name).sort();
   }
 
-  /** Rows follow the folder: new files join at the end, vanished ones leave. */
+  /** Rows follow the folder: new files join at the end, vanished ones leave. Featured ones come first, so the limit never hides one. */
   private reconcile(p: Project, files: string[]): Row[] {
-    const get = () => this.db.prepare("SELECT * FROM panel_slots WHERE project = ? ORDER BY rowid").all(p.name) as Row[];
+    const get = () => this.db.prepare("SELECT * FROM panel_slots WHERE project = ? ORDER BY featured DESC, rowid").all(p.name) as Row[];
     const rows = get();
     const known = new Set(rows.map((r) => r.file)), present = new Set(files);
     const gone = rows.filter((r) => !present.has(r.file)), fresh = files.filter((f) => !known.has(f));
