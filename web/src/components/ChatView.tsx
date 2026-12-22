@@ -11,11 +11,13 @@ import { SendPulse } from "./SendPulse.tsx";
  * A standing chat (D17, D24). Header: the agent card only, glyph, light and state (D2). Messages live from the
  * stream; cards answered here or anywhere show the chosen button (D4).
  */
-export function ChatView({ agent, identity, messages, loading, compact, touch, sideOpen, returnSends, onMenu, onToggleSide, onAgents, onChat, onPress, onSend, onRetry, project }: {
+export function ChatView({ agent, identity, messages, loading, compact, touch, sideOpen, returnSends, onMenu, onToggleSide, onAgents, onChat, onPress, onSend, onRetry, project, onPanel, panelOpen }: {
   agent: AgentView; identity: string; messages: ChatMessage[]; loading: boolean; compact: boolean; touch: boolean; sideOpen: boolean;
   /** 0.4.0 P3: a project chat. Frozen (owner Off or out, D11) and archived chats (D2) are readable, with no composer. */
   project?: { id: string; name: string; project: string; frozen: boolean; archived: boolean };
   returnSends: boolean;
+  /** 0.5.0: shows or hides the project panel; absent where there is none. */
+  onPanel?: () => void; panelOpen?: boolean;
   onMenu: () => void; onToggleSide: () => void; onAgents: () => void; onChat: () => void; onPress: (m: Message, button: string) => Promise<void>;
   onSend: (text: string) => void; onRetry: (m: ChatMessage) => void;
 }) {
@@ -86,6 +88,7 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
           <b>{project ? project.name : label}</b>
           <small>{project ? `${project.project} · ${agent.id} · ${project.archived ? "archived" : project.frozen ? "frozen" : statusLabel(agent)}` : `standing chat · ${statusLabel(agent)}`}</small>
         </div>
+        {onPanel && <button className="ib" onClick={onPanel} aria-label={panelOpen ? "Hide panel" : "Show panel"} title={panelOpen ? "Hide panel" : "Show panel"} data-testid="panel-toggle"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M10 2.5v11" /></svg></button>}
       </header>
       <SendPulse pulse={pulse} id={pulseId} />
       {!touch && <div className="glow" aria-hidden="true" data-testid="glow" />}

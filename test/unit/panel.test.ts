@@ -160,6 +160,10 @@ describe("panel rules (0.5.0)", () => {
       s.panel.clear("TT", "a.md");
       expect(existsSync(s.repo("panel/a.md"))).toBe(false);
       expect(s.store.git(["log", "-1", "--format=%an|%s"]).trim()).toBe("Mainiak|Panel: clear a.md");
+      // Written outside and not committed yet: git still keeps it.
+      writeFileSync(s.repo("panel/new.md"), slot("list", "- fresh"));
+      s.panel.clear("TT", "new.md");
+      expect(s.store.git(["show", "HEAD~1:TT/panel/new.md"])).toContain("- fresh");
     } finally { s.done(); }
   });
 

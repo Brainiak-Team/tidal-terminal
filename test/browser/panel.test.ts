@@ -1,0 +1,144 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { Server } from "node:http";
+import puppeteer, { type Browser, type Page } from "puppeteer-core";
+import type { FastifyInstance } from "fastify";
+import { buildApp } from "../../server/app.ts";
+import { ChatStore, type ChatControl } from "../../server/chats.ts";
+import { resolveConfig } from "../../server/config.ts";
+import { Bridge, IdentityBridge } from "../../server/ghostly/bridge.ts";
+import { ManagedDaemon } from "../../server/ghostly/daemon.ts";
+import { Metrics } from "../../server/metrics.ts";
+import { PanelStore } from "../../server/panel.ts";
+import { ProjectStore } from "../../server/projects.ts";
+import { FakeStatus } from "../../server/standing.ts";
+import { openDb, Settings } from "../../server/state.ts";
+import { SwitchStore } from "../../server/switches.ts";
+import { serveProxy } from "../live/serve-proxy.ts";
+import { FAKE_BIN, tempHome, until } from "../unit/helpers.ts";
+
+/** 0.5.0 part 1: the panel in the built app, laptop and phone. Screenshots: test-output/p5-panel. */
+const LOGIN = "mainiak@example.com";
+const OUT = resolve(import.meta.dirname, "../../test-output/p5-panel");
+let t: ReturnType<typeof tempHome>, app: FastifyInstance, bridge: Bridge, proxy: Server, browser: Browser, base: string;
+let panel: PanelStore, store: ProjectStore;
+const dir = () => join(store.root, "Tidal Terminal", "panel");
+const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const put = (file: string, title: string, kind: string, body: string) => { writeFileSync(join(dir(), file), `---\ntitle: ${title}\nkind: ${kind}\n---\n${body}\n`); };
+
+beforeAll(async () => {
+  mkdirSync(OUT, { recursive: true });
+  t = tempHome("work");
+  const config = resolveConfig({ allowedLogin: LOGIN, dev: true, ghostly: { bin: FAKE_BIN, home: t.home, identities: [{ id: "work", profile: "work" }] }, standing: { identity: "work", agents: [{ id: "alleniak", glyph: "al", chat: "c1" }] } }, t.home);
+  writeFileSync(join(t.home, "profiles", "work", "fake-state.json"), JSON.stringify({ seq: 0, journal: [], chats: ["c1", "p1"].map((id) => ({ id, name: id, live: true, lastMessageAt: null, pairing: null })), messages: [] }));
+  const db = openDb(":memory:");
+  store = new ProjectStore(join(t.home, "Projects"));
+  store.init();
+  store.create("Tidal Terminal", { body: "One page for every agent." });
+  const switches = new SwitchStore(db, () => store.list());
+  switches.add("Tidal Terminal", "alleniak");
+  switches.set("Tidal Terminal", "alleniak", "direct");
+  const control: ChatControl = { open: async () => ({ chat: "p1", agentChat: "a1" }), wire: async () => {}, unwire: async () => {}, rename: async () => {}, remove: async () => {}, send: async () => {}, lastMessages: async () => new Map() };
+  const chats = new ChatStore(db, control, switches, store);
+  await chats.create("Tidal Terminal", "alleniak", "Build");
+  panel = new PanelStore(db, store);
+  bridge = new Bridge();
+  bridge.add(new IdentityBridge("work", new ManagedDaemon({ bin: FAKE_BIN, home: t.home, profile: "work", backoffMs: 100 }), new Settings(db)));
+  app = await buildApp({ config, db, bridge, metrics: new Metrics(db), status: new FakeStatus(), webDir: resolve(import.meta.dirname, "../../web/dist"), switches: { store, switches, chats, panel } });
+  await app.listen({ host: "127.0.0.1", port: 0 });
+  await bridge.start();
+  await until(() => bridge.status()[0].connected, 10_000, "connected");
+  const p = await serveProxy((app.server.address() as { port: number }).port, LOGIN);
+  proxy = p.server;
+  base = `http://127.0.0.1:${p.port}`;
+  browser = await puppeteer.launch({ executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium", headless: true, args: ["--no-sandbox"] });
+}, 60_000);
+afterAll(async () => { await browser?.close(); proxy?.close(); await bridge?.stop(); await app?.close(); t?.done(); });
+
+async function open(width: number, height: number, touch = false): Promise<Page> {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", (e) => { throw e; });
+  await page.setViewport({ width, height, hasTouch: touch, isMobile: touch });
+  await page.goto(base, { waitUntil: "networkidle0" });
+  await page.evaluate(() => localStorage.setItem("tidal.agent", "pc:p1"));
+  await page.reload({ waitUntil: "networkidle0" });
+  return page;
+}
+const slots = (page: Page) => page.$$eval('[data-testid="slot"]', (els) => els.map((e) => (e as HTMLElement).dataset.file));
+
+describe("project panel (0.5.0)", () => {
+  it("laptop: starts blank, draws the nine kinds, ticks, features, renames, clears; a message clears the dots", async () => {
+    const page = await open(1440, 1000);
+    await page.waitForFunction(() => /no slots yet/i.test(document.querySelector('[data-testid="panel"]')?.textContent ?? ""));
+    mkdirSync(dir(), { recursive: true });
+    put("a.md", "Decisions", "list", "- Panel files skip approval\n- <img src=x onerror=alert(1)>");
+    put("b.md", "Next steps", "checklist", "- [x] Parser\n- [ ] Panel");
+    put("c.md", "Summary", "note", "Plain **note**.");
+    put("d.md", "Facts", "fields", "- Branch: main\n- Slots: five");
+    put("e.md", "Links", "links", "- [Plan](https://example.com/)");
+    put("f.md", "Spend", "meter", "- value: 186\n- target: 300\n- unit: $");
+    put("g.md", "Build state", "lights", "- Server: done\n- Web: in progress\n- Files: blocked\n- Spec: not started");
+    put("h.md", "Dates", "timeline", `- ${day(-20)}: Started\n- ${day(-2)}: Parser\n- ${day(12)}: Release`);
+    put("i.md", "Options", "compare", "| Option | Cost | Speed |\n|---|---|---|\n| A | 3 | 2 |\n| B | 1 | 2 |");
+    put("j.md", "Broken", "chart", "- x");
+    panel.agentCommit("alleniak", ["a.md", "g.md"].map((f) => `Tidal Terminal/panel/${f}`));
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="slot"]').length === 5);
+    expect(await page.$eval('[data-testid="panel-over"]', (e) => e.textContent)).toMatch(/5 more slots are waiting/);
+    for (let n = 6; n <= 10; n++) { await page.click('[data-testid="slot-more"]'); await page.waitForFunction((k) => document.querySelectorAll('[data-testid="slot"]').length === k, {}, n); }
+    expect(await page.$$('[data-testid="panel"] img')).toHaveLength(0);
+    expect(await page.$$('[data-testid="slot-changed"]')).toHaveLength(2);
+    expect(await page.$$eval('[data-file="g.md"] .sl-lights svg', (s) => s.map((x) => x.getAttribute("aria-label")))).toEqual(["done", "in progress", "blocked", "not started"]);
+    expect(await page.$eval('[data-file="f.md"]', (e) => e.textContent)).toContain("$186 of $300");
+    expect(await page.$eval('[data-file="i.md"] tr.best th', (e) => e.textContent)).toMatch(/^A/);
+    expect(await page.$eval('[data-testid="slot-error"]', (e) => e.textContent)).toMatch(/kind must be one of/);
+    await page.screenshot({ path: `${OUT}/laptop-top.png` });
+    await page.$eval(".pn-slots", (e) => { e.scrollTop = e.scrollHeight; });
+    await page.screenshot({ path: `${OUT}/laptop-foot.png` });
+
+    await page.$$eval('[data-file="b.md"] [role=checkbox]', (b) => (b[1] as HTMLElement).click());
+    await until(() => readFileSync(join(dir(), "b.md"), "utf8").includes("- [x] Panel"), 5000, "ticked");
+    const act = async (file: string, label: string) => {
+      await page.$eval(`[data-file="${file}"] .more`, (e) => (e as HTMLElement).click());
+      await page.waitForSelector(`[data-file="${file}"] .sl-menu`);
+      await page.$$eval(`[data-file="${file}"] .sl-menu button`, (b, l) => (b.find((x) => x.textContent === l) as HTMLElement).click(), label);
+    };
+    await act("i.md", "Feature");
+    await page.waitForFunction(() => document.querySelector('[data-testid="slot"]')?.getAttribute("data-file") === "i.md");
+    await act("c.md", "Rename");
+    await page.$eval('[data-file="c.md"] input', (e) => (e as HTMLInputElement).select());
+    await page.type('[data-file="c.md"] input', "Short note");
+    await page.keyboard.press("Enter");
+    await until(() => readFileSync(join(dir(), "c.md"), "utf8").includes('title: "Short note"'), 5000, "renamed");
+    await act("j.md", "Clear");
+    await page.click('[data-file="j.md"] .sl-menu .primary');
+    await page.waitForFunction(() => !document.querySelector('[data-file="j.md"]'));
+
+    await bridge.get("work").send("p1", "hello");
+    await page.waitForFunction(() => !document.querySelector('[data-testid="slot-changed"]'), { timeout: 8000 });
+    await page.click('[data-testid="panel-toggle"]');
+    await page.waitForFunction(() => !document.querySelector('[data-testid="panel"]'));
+    await page.close();
+  }, 60_000);
+
+  it("phone: the panel is a right drawer, cards collapsed to titles, opened and closed by buttons", async () => {
+    const page = await open(390, 844, true);
+    await page.waitForSelector('[data-testid="panel-toggle"]');
+    await page.tap('[data-testid="panel-toggle"]');
+    await page.waitForSelector('.drawer-wrap.open .drawer.right [data-testid="slot"]');
+    await new Promise((r) => setTimeout(r, 350));
+    expect((await slots(page))[0]).toBe("i.md");
+    expect(await page.$$(".sl-body")).toHaveLength(0);
+    await page.tap('[data-file="g.md"] .ch .t');
+    await page.waitForSelector('[data-file="g.md"] .sl-lights');
+    await page.tap('[data-file="h.md"] .ch .t');
+    await page.screenshot({ path: `${OUT}/phone.png` });
+    const box = await page.$eval(".drawer.right", (e) => { const r = e.getBoundingClientRect(); return { right: r.right, wide: document.documentElement.scrollWidth }; });
+    expect(Math.round(box.right)).toBe(390);
+    expect(box.wide).toBe(390);
+    await page.tap('[data-testid="panel-close"]');
+    await page.waitForFunction(() => !document.querySelector(".drawer-wrap.open"));
+    await page.close();
+  }, 40_000);
+});

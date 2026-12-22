@@ -285,8 +285,10 @@ export class PanelStore extends EventEmitter {
   /** Clear: the file leaves the folder; git keeps it. */
   clear(name: string, file: string): void {
     const p = this.slot(name, file);
+    const path = `${p.path}/${PANEL_DIR}/${file}`;
+    this.projects.commitPaths([path], `Panel: keep ${file}`, MAINIAK_AUTHOR); // an uncommitted file is kept in git before it goes
     unlinkSync(join(this.dir(p), file));
-    this.projects.commitPaths([`${p.path}/${PANEL_DIR}/${file}`], `Panel: clear ${file}`, MAINIAK_AUTHOR);
+    this.projects.commitPaths([path], `Panel: clear ${file}`, MAINIAK_AUTHOR);
     this.db.prepare("DELETE FROM panel_slots WHERE project = ? AND file = ?").run(name, file);
     this.onWrite?.();
     this.emit("change");

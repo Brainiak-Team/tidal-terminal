@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Circuitry } from "./components/Circuitry.tsx";
 import { ChatView } from "./components/ChatView.tsx";
+import { Panel } from "./components/Panel.tsx";
 import { Drawer } from "./components/Drawer.tsx";
 import { Glyph } from "./components/Glyph.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
@@ -32,6 +33,10 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [side, setSide] = useState(true);
+  // 0.5.0: the project panel, beside the chat on a laptop and a right drawer on a phone.
+  const [panel, setPanel] = useState(() => innerWidth >= 1180); // narrower, it starts hidden so the chat keeps its room
+  const [panelDrawer, setPanelDrawer] = useState(false);
+  const [panelRev, setPanelRev] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // 0.4.0 P2 B6: project headers (null = projects off on this server).
   const [projects, setProjects] = useState<{ projects: HeaderProject[]; agents: string[] } | null>(null);
@@ -48,7 +53,7 @@ export function App() {
 
   useEffect(() => openStream((m) => {
     if (m.type === "agents") { setIdentity(m.identity); setAgents(m.agents); }
-    if (m.type === "projects") loadProjects();
+    if (m.type === "projects") { loadProjects(); setPanelRev((n) => n + 1); }
     if (m.type === "chat") setChats((c) => ({ ...c, [`${m.identity}/${m.chat}`]: m.messages }));
   }, setLive), [loadProjects]);
 
@@ -141,6 +146,7 @@ export function App() {
     setCurrent(id);
     localStorage.setItem(LAST, id);
     setDrawer(false);
+    setPanelDrawer(false);
     setError(null);
   }, []);
 
@@ -155,6 +161,7 @@ export function App() {
   };
 
   const closeDrawer = useCallback(() => setDrawer(false), []);
+  const closePanel = useCallback(() => setPanelDrawer(false), []);
   const compact = layout === "compact";
   const settingsButton = <button className="link" onClick={() => setSettingsOpen(true)}>Settings</button>;
   const conflicts = approvals.filter((i) => i.kind === "conflict").length;
@@ -166,7 +173,7 @@ export function App() {
   };
 
   return (
-    <div className={`app ${layout}${side || compact ? "" : " noside"}`}>
+    <div className={`app ${layout}${side || compact ? "" : " noside"}${projectChat && panel && !compact ? " haspanel" : ""}`}>
       {!compact && <Circuitry watch={`${agent?.id}/${side}/${agents.length}`} />}
       {!compact && <Strip agents={agents} current={agent?.id ?? null} onSelect={select} onReorder={reorder} />}
       {!compact && side && <Sidebar {...sideProps} />}
@@ -175,12 +182,15 @@ export function App() {
           agent={agent} identity={identity} messages={shown} loading={loading}
           compact={compact} touch={touch} sideOpen={side} returnSends={settings.returnSends} onSend={send} onRetry={(m) => void retry(m)}
           onMenu={() => setDrawer(true)} onToggleSide={() => setSide((s) => !s)}
+          onPanel={projectChat ? () => (compact ? setPanelDrawer(true) : setPanel((p) => !p)) : undefined} panelOpen={compact ? panelDrawer : panel}
           onAgents={() => setDrawer(true)} onChat={closeDrawer} onPress={press}
           project={projectChat ? { id: projectChat.id, name: projectChat.name, project: projectChat.project, frozen: projectChat.frozen, archived: projectChat.archived } : undefined}
         />
       ) : (
         <section className="chat"><div className="empty label">{live ? "no standing chats configured" : "connecting"}</div></section>
       )}
+      {projectChat && panel && !compact && <Panel project={projectChat.project} rev={panelRev} compact={false} onError={setError} onClose={closePanel} />}
+      {projectChat && compact && <Drawer right label="Panel" open={panelDrawer} onClose={closePanel}><Panel project={projectChat.project} rev={panelRev} compact onError={setError} onClose={closePanel} /></Drawer>}
       {compact && (
         <Drawer open={drawer} onClose={closeDrawer}>
           <div className="dtop">

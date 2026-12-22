@@ -4,6 +4,7 @@ import type { AgentView } from "../../../server/standing.ts";
 import type { HeaderProject } from "../../../server/switch-api.ts";
 import type { SwitchState } from "../../../server/switches.ts";
 import type { ProjectChat } from "../../../server/chats.ts";
+import type { PanelView, SlotView } from "../../../server/panel.ts";
 import type { GuestCall } from "../../../server/guests.ts";
 
 /** 0.4.0 P4: a chat's guest calls and who a tag may name. */
@@ -13,7 +14,7 @@ export interface GuestView { calls: GuestCall[]; eligible: string[] }
 export interface SidebarChat extends ProjectChat { frozen: boolean; lastMessageAt: number }
 export interface SidebarData { order: string[]; archivedProjects: string[]; chats: SidebarChat[]; seen: Record<string, number> }
 
-export type { AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
+export type { PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
 /** A message as the chat shows it: from history, or `local`, a send history does not hold yet (D1). */
 export type ChatMessage = Message & { local?: boolean };
 
@@ -25,6 +26,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const swPath = (project: string, agent: string) => `/api/projects/${encodeURIComponent(project)}/switches/${encodeURIComponent(agent)}`;
+const slotPath = (project: string, file: string) => `/api/projects/${encodeURIComponent(project)}/panel/slots/${encodeURIComponent(file)}`;
 const chatPath = (identity: string, chat: string) => `/api/identities/${encodeURIComponent(identity)}/chats/${encodeURIComponent(chat)}`;
 
 export interface ApprovalFile { path: string; base: string | null; proposed: string | null; theirs?: string | null }
@@ -33,6 +35,12 @@ export interface MergeView { base: string; mine: string; theirs: string; merged:
 type Items = { items: ApprovalItem[] };
 
 export const api = {
+  // 0.5.0: the project panel.
+  panel: (project: string) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/panel`),
+  panelLimit: (project: string, slots: number) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/panel`, json("PUT", { slots })),
+  setSlot: (project: string, file: string, change: { title?: string; featured?: boolean; locked?: boolean }) => call<PanelView>(slotPath(project, file), json("PUT", change)),
+  tick: (project: string, file: string, index: number, text: string, done: boolean) => call<PanelView>(`${slotPath(project, file)}/tick`, json("POST", { index, text, done })),
+  clearSlot: (project: string, file: string) => call<PanelView>(slotPath(project, file), { method: "DELETE" }),
   approvals: () => call<Items>("/api/approvals"),
   approvalFile: (id: number, path: string) => call<MergeView>(`/api/approvals/${id}/file?path=${encodeURIComponent(path)}`),
   approve: (id: number, paths?: string[], reason?: string) => call<Items>(`/api/approvals/${id}/approve`, json("POST", { paths, reason })),
