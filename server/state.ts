@@ -77,6 +77,11 @@ const migrations: string[] = [
    CREATE TABLE chat_seen (chat TEXT PRIMARY KEY, at INTEGER NOT NULL);`,
   // 0.4.0 P5 (6A, assumed under the bypass directive): the P2 queue carries the reject reason.
   `ALTER TABLE queue_items ADD COLUMN note TEXT;`,
+  // 0.5.0 part 1: what Mainiak decides about a panel (slot count, featured, locked) and its changed marks. Content is files.
+  `CREATE TABLE panel_slots (
+     project TEXT NOT NULL, file TEXT NOT NULL, featured INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0,
+     updated_at INTEGER NOT NULL, updated_by TEXT, changed_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project, file));
+   CREATE TABLE panel_settings (project TEXT PRIMARY KEY, slots INTEGER NOT NULL DEFAULT 5, seen_at INTEGER NOT NULL DEFAULT 0, quiet INTEGER NOT NULL DEFAULT 0);`,
 ];
 
 export type Db = Database.Database;

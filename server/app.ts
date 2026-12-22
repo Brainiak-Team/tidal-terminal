@@ -143,6 +143,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const onEvent = (identity: string, event: GhostlyEvent) => {
     if (event.type === "message.received" && event.chat) metrics.log({ channel: CHANNEL, identity, kind: "in", exchange: event.chat, at: event.at });
     if (event.type === "message.sent" && event.chat && typeof event.messageId === "string") noteOther(identity, event.chat, event.messageId, typeof event.at === "number" ? event.at : Date.now());
+    // 0.5.0: Mainiak wrote in a project chat, from any client.
+    if (event.type === "message.sent" && event.chat && identity === config.standing.identity) {
+      const { chats, panel, switches: held } = deps.switches ?? {};
+      const chat = panel && chats?.list().find((c) => c.id === event.chat);
+      const state = chat ? held?.state(chat.project, chat.owner) : null;
+      if (chat) panel.mainiakWrote(chat.project, chat.owner, state === "direct" || state === "approval");
+    }
     if (event.type === "message.delivery" && event.chat) {
       const at = typeof event.at === "number" ? event.at : Date.now();
       if (event.delivery === "delivered") metrics.log({ channel: CHANNEL, identity, kind: "delivered", exchange: event.chat, at: event.at, ms: sinceSent(event.messageId, at), detail: typeof event.messageId === "string" ? event.messageId : null });

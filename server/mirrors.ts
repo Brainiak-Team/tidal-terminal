@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { chmodLock, type MirrorLock } from "./mirror-lock.ts";
+import { slotFile } from "./panel-path.ts";
 import type { Author, Project, ProjectStore } from "./projects.ts";
 import type { Db } from "./state.ts";
 import type { SwitchState, SwitchStore } from "./switches.ts";
@@ -89,6 +90,8 @@ export class Mirrors {
   /** Queue items for P5 and commits for listeners. */
   onQueue?: (item: QueueItem) => void;
   onCommit?: (agent: string, files: string[]) => void;
+  /** 0.5.0: has Mainiak locked this panel slot? Locked slots return to the project's version. */
+  slotLocked?: (project: string, file: string) => boolean;
 
   /** D5 locks. Tests and dev default to chmod; the host passes `socketLock()` (main.ts). */
   readonly lock: MirrorLock;
@@ -123,8 +126,25 @@ export class Mirrors {
       byProject.set(owner.name, list);
     }
     const direct: string[] = [];
-    for (const [name, files] of byProject) {
+    for (const [name, all] of byProject) {
       const state = held.get(name)?.state ?? "off";
+      let files = all;
+      if (state === "direct" || state === "approval") {
+        // 0.5.0: a locked slot holds in every state; other slots skip approval (kickoff Q4), unless the switch just tightened.
+        const project = projects.find((p) => p.name === name)!;
+        const slot = (path: string) => slotFile(project, path);
+        const locked = files.filter((f) => { const s = slot(f.path); return s !== null && !!this.slotLocked?.(name, s); });
+        if (locked.length) {
+          for (const f of locked) { this.restore(agent, f.path); result.reset.push(f.path); }
+          this.note(agent, `Locked by Mainiak: edits to ${locked.map((f) => f.path).join(", ")} were not kept.`);
+          files = files.filter((f) => !locked.includes(f));
+        }
+        if (state === "approval" && !tightened.has(name)) {
+          direct.push(...files.filter((f) => slot(f.path) !== null).map((f) => f.path));
+          files = files.filter((f) => slot(f.path) === null);
+        }
+        if (!files.length) continue;
+      }
       if (tightened.has(name) || state === "approval") {
         const id = this.queue(agent, name, "approval", tightened.has(name) ? "tightened" : "approval",
           files.map((f) => ({ path: f.path, base: f.base, proposed: f.current })));

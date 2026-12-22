@@ -2,6 +2,8 @@ import type { Mirrors, QueueItem } from "./mirrors.ts";
 import type { FastifyInstance } from "fastify";
 import { ChatError, type ChatStore } from "./chats.ts";
 import { GuestError, type GuestStore } from "./guests.ts";
+import { registerPanelRoutes } from "./panel-api.ts";
+import type { PanelStore } from "./panel.ts";
 import { ProjectError, type ProjectStore } from "./projects.ts";
 import type { MountSetup, MountState } from "./setup.ts";
 import type { StatusSource } from "./standing.ts";
@@ -20,6 +22,8 @@ export interface SwitchDeps {
   guests?: GuestStore;
   /** 0.4.0 P5: the approval queue and conflicts. */
   mirrors?: Mirrors;
+  /** 0.5.0: project panels. */
+  panel?: PanelStore;
 }
 
 export interface HeaderSwitch extends Switch { mount: MountState; working: boolean }
@@ -63,6 +67,7 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
   app.get("/api/projects", async () => ({ projects: view(), agents: agents() }));
   if (chats) registerChatRoutes(app, chats, fail);
   if (chats && guests) registerGuestRoutes(app, chats, guests, fail);
+  if (deps.panel) registerPanelRoutes(app, deps.panel, changed);
   if (deps.mirrors) registerApprovalRoutes(app, deps.mirrors, changed);
   /** D8: a new project or update; it lands at the end of the order with no agents. */
   app.post<{ Body: { name?: unknown; parent?: unknown } }>("/api/projects", async (req) => run(() => {

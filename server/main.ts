@@ -12,6 +12,7 @@ import { ObsidianWatcher } from "./watcher.ts";
 import { ChatStore, ghostlyChats } from "./chats.ts";
 import { GuestStore } from "./guests.ts";
 import { Mirrors } from "./mirrors.ts";
+import { PanelStore } from "./panel.ts";
 import { socketLock } from "./mirror-lock.ts";
 import { SwitchStore } from "./switches.ts";
 import { SyncDriver } from "./sync.ts";
@@ -53,6 +54,7 @@ let sync: SyncDriver | null = null;
 let switches: SwitchStore | null = null;
 let projectStore: ProjectStore | null = null;
 let mirrors: Mirrors | null = null;
+let panel: PanelStore | null = null;
 let setup: MountSetup | null = null;
 let setupPoll: NodeJS.Timeout | null = null;
 let chats: ChatStore | null = null;
@@ -68,6 +70,7 @@ if (config.projects.dir) {
   watcher.start();
   // 0.4.0 P2: header switches (D9) and agent mirrors (D1–D8), driven by turn ends and outside commits (D3, D15).
   switches = new SwitchStore(db, () => store.list());
+  panel = new PanelStore(db, store);
   // 0.4.0 P3 D1: project chats, opened from the work identity, wired through NanoClaw.
   if (config.standing.identity) {
     const agentOf = (id: string) => config.standing.agents.find((a) => a.id === id);
@@ -95,7 +98,13 @@ if (config.projects.dir) {
     mirrors = new Mirrors(config.mirrors.dir, db, store, switches, Date.now, sock ? socketLock(sock) : undefined);
     sync = new SyncDriver(mirrors, switches, status, () => config.standing.agents.map((a) => a.id), { hold: (fn) => w.hold(fn) });
     sync.onError = (err) => console.warn("mirrors:", err instanceof Error ? err.message : err);
-    watcher.onCommit = () => void sync!.outsideCommit();
+    // 0.5.0: agents write slots through their mirrors; Mainiak's own changes go out like any outside commit.
+    const slots = panel, held = mirrors;
+    held.slotLocked = (project, file) => slots.isLocked(project, file);
+    held.onCommit = (agent, files) => slots.agentCommit(agent, files);
+    slots.onNote = (agent, text) => held.note(agent, text);
+    slots.onWrite = () => void sync!.outsideCommit();
+    watcher.onCommit = () => { slots.emit("change"); void sync!.outsideCommit(); };
     sync.start();
     // D12–D13: first-add mount through ncl, restart at turn end; approval is polled every minute.
     const m = mirrors;
@@ -106,7 +115,7 @@ if (config.projects.dir) {
   }
 }
 
-const app = await buildApp({ config, db, bridge, metrics, status, switches: switches && projectStore ? { store: projectStore, switches, setup: setup ?? undefined, chats: chats ?? undefined, guests: guests ?? undefined, mirrors: mirrors ?? undefined } : undefined, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
+const app = await buildApp({ config, db, bridge, metrics, status, switches: switches && projectStore ? { store: projectStore, switches, setup: setup ?? undefined, chats: chats ?? undefined, guests: guests ?? undefined, mirrors: mirrors ?? undefined, panel: panel ?? undefined } : undefined, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
 
 // Weekly note (D55): checked hourly, written once a week.
 const WEEK = 7 * 24 * 3600 * 1000;
