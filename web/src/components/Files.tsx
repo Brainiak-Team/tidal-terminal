@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { projectFileUrl, type FileKind, type FileList, type ProjectFile } from "../lib/api.ts";
+import { api, ApiError, projectFileUrl, versionUrl, type FileHistory, type FileVersion, type FileKind, type FileList, type ProjectFile } from "../lib/api.ts";
 import { Doc } from "../lib/doc.tsx";
 import { AudioPlayer, size } from "./Message.tsx";
 
@@ -67,20 +67,120 @@ export function FilesTab({ project, list }: { project: string; list: FileList | 
   );
 }
 
+/** Unsaved text, by file, so that leaving the editor (or the chat) does not lose it. Gone on a reload. */
+const unsaved = new Map<string, { text: string; base: string }>();
+
 function Viewer({ project, path, file, onBack }: { project: string; path: string; file: ProjectFile | null; onBack: () => void }) {
+  const key = `${project}\n${path}`;
+  const [mode, setMode] = useState<"read" | "edit" | "history">(unsaved.has(key) ? "edit" : "read");
   const url = file && projectFileUrl(project, path, file.at);
+  const read = () => setMode("read");
   return (
     <div className="pn-slots viewer" data-testid="viewer">
-      <div className="fl-head"><button className="link" onClick={onBack} data-testid="viewer-back">← Files</button>{url && <span><a className="link" href={url} target="_blank" rel="noopener">Open</a><a className="link" href={url} download={base(path)}>Download</a></span>}</div>
+      <div className="fl-head">
+        <button className="link" onClick={mode === "history" ? read : onBack} data-testid="viewer-back">← {mode === "history" ? "File" : "Files"}</button>
+        {(mode === "read" || (mode === "edit" && !file)) && <span>
+          {file?.kind === "text" && file.size <= MAX_TEXT && <button className="link" onClick={() => setMode("edit")} data-testid="file-edit">Edit</button>}
+          <button className="link" onClick={() => setMode("history")} data-testid="file-history">History</button>
+          {url && <><a className="link" href={url} target="_blank" rel="noopener">Open</a><a className="link" href={url} download={base(path)}>Download</a></>}
+        </span>}
+      </div>
       <h3>{base(path)}</h3>
-      {!file || !url ? <p className="muted">This file is gone.</p>
-        : file.kind === "image" || file.kind === "video" || file.kind === "audio" || file.kind === "pdf" ? <Media file={file} url={url} />
-        : <Text file={file} url={url} />}
+      {mode === "history" ? <History project={project} path={path} at={file?.at ?? 0} onRestored={read} />
+        : !file || !url ? <p className="muted">This file is gone. History can restore it.</p>
+        : mode === "edit" ? <Editor project={project} path={path} url={url} draftKey={key} onDone={read} />
+        : <Contents file={file} url={url} />}
     </div>
   );
 }
 
-function Media({ file, url, lazy = false }: { file: ProjectFile; url: string; lazy?: boolean }) {
+const Contents = ({ file, url }: { file: Pick<ProjectFile, "path" | "kind" | "size">; url: string }) =>
+  file.kind === "image" || file.kind === "video" || file.kind === "audio" || file.kind === "pdf" ? <Media file={file} url={url} /> : <Text file={file} url={url} />;
+
+const readText = async (url: string): Promise<string> => {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("This file cannot be read.");
+  return (await r.text()).replace(/\r\n/g, "\n");
+};
+
+/** The plain-text editor for `.txt` (D37). If the file changed meanwhile, saving asks first; the other version stays in History. */
+function Editor({ project, path, url, draftKey, onDone }: { project: string; path: string; url: string; draftKey: string; onDone: () => void }) {
+  const [draft, setDraft] = useState(unsaved.get(draftKey) ?? null);
+  const [error, setError] = useState("");
+  const [over, setOver] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const keep = (d: { text: string; base: string }) => { if (d.text === d.base) unsaved.delete(draftKey); else unsaved.set(draftKey, d); setDraft(d); };
+  useEffect(() => {
+    if (draft) return;
+    let on = true;
+    readText(url).then((t) => { if (on) setDraft({ text: t, base: t }); }, (e: Error) => { if (on) setError(e.message); });
+    return () => { on = false; };
+  }, []);
+  const close = () => { unsaved.delete(draftKey); onDone(); };
+  const save = async () => {
+    if (!draft) return;
+    setBusy(true);
+    setError("");
+    try { await api.writeFile(project, path, draft.text, draft.base); close(); } catch (e) {
+      setError((e as Error).message);
+      if (e instanceof ApiError && e.status === 409) {
+        // Take the newer text as the base, so that a second press saves over exactly what is there now.
+        const now = await readText(`${url}&now=${Date.now()}`).catch(() => null);
+        if (now !== null) { keep({ text: draft.text, base: now }); setOver(true); }
+      }
+      setBusy(false);
+    }
+  };
+  if (!draft) return <p className="muted">{error || "Loading…"}</p>;
+  return (
+    <div className="editor">
+      <textarea aria-label={`Text of ${base(path)}`} value={draft.text} disabled={busy} onChange={(e) => keep({ ...draft, text: e.target.value })} data-testid="file-text" />
+      {over ? <p role="alert" data-testid="file-changed">This file changed while you were editing. Save over it? The other version stays in History.</p> : error && <p role="alert">{error}</p>}
+      <div className="fl-acts"><button className="primary" disabled={busy || draft.text === draft.base} onClick={() => void save()} data-testid="file-save">{over ? "Save over it" : "Save"}</button><button disabled={busy} onClick={close}>{draft.text === draft.base ? "Cancel" : "Discard changes"}</button></div>
+    </div>
+  );
+}
+
+/** Every commit that changed the file. Pick one to see it, then restore it; a restore is a new version on top. */
+function History({ project, path, at, onRestored }: { project: string; path: string; at: number; onRestored: () => void }) {
+  const [list, setList] = useState<FileHistory | null>(null);
+  const [picked, setPicked] = useState<FileVersion | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let on = true;
+    api.fileHistory(project, path).then((h) => { if (on) setList(h); }, (e: Error) => { if (on) setError(e.message); });
+    return () => { on = false; };
+  }, [project, path, at]);
+  const restore = async (v: FileVersion) => {
+    setBusy(true);
+    setError("");
+    try { await api.restoreFile(project, path, v.commit); onRestored(); } catch (e) { setError((e as Error).message); setBusy(false); }
+  };
+  if (!list) return <p className="muted">{error || "Loading…"}</p>;
+  if (picked) {
+    const url = versionUrl(project, path, picked.commit);
+    return <>
+      <div className="fl-head"><button className="link" onClick={() => { setPicked(null); setError(""); }} data-testid="versions-back">← Versions</button><small className="muted">{new Date(picked.at).toLocaleString()} · {picked.by}</small></div>
+      {picked.current ? <p className="muted">This is what the file holds now.</p> : <div className="fl-acts"><button className="primary" disabled={busy} onClick={() => void restore(picked)} data-testid="restore">Restore this version</button></div>}
+      {error && <p role="alert">{error}</p>}
+      <Contents file={{ path, kind: list.kind, size: 0 }} url={url} />
+    </>;
+  }
+  return (
+    <div data-testid="versions">
+      {!list.versions.length && <p className="muted">No history yet. It starts a moment after the file's first save.</p>}
+      {list.versions.map((v) => (
+        <button key={v.commit} className="fl-ver" disabled={v.gone} onClick={() => setPicked(v)} data-testid="version">
+          <span>{new Date(v.at).toLocaleString()} · {v.by}{v.current && " · now"}</span><small className="muted">{v.gone ? "Deleted" : v.message}</small>
+        </button>
+      ))}
+      {list.more && <p className="muted">Only the newest {list.versions.length} versions are listed.</p>}
+    </div>
+  );
+}
+
+function Media({ file, url, lazy = false }: { file: Pick<ProjectFile, "path" | "kind">; url: string; lazy?: boolean }) {
   const name = base(file.path);
   if (file.kind === "image") return <img src={url} alt={name} loading={lazy ? "lazy" : undefined} />;
   if (file.kind === "video") return <video src={url} controls playsInline preload="metadata" aria-label={name} />;
@@ -89,8 +189,8 @@ function Media({ file, url, lazy = false }: { file: ProjectFile; url: string; la
   return <span className="ph"><Icon kind={file.kind} /></span>;
 }
 
-/** Markdown in the dashboard theme, `.txt` to read, anything else as it is. Read-only. */
-function Text({ file, url }: { file: ProjectFile; url: string }) {
+/** Markdown in the dashboard theme, `.txt` to read, anything else as it is. */
+function Text({ file, url }: { file: Pick<ProjectFile, "kind" | "size">; url: string }) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState(file.size > MAX_TEXT ? "Too large to show here." : "");
   useEffect(() => {
@@ -98,7 +198,7 @@ function Text({ file, url }: { file: ProjectFile; url: string }) {
     let on = true;
     fetch(url).then((r) => { if (!r.ok) throw new Error("This file cannot be read."); return r.text(); }).then((t) => {
       if (!on) return;
-      if (t.includes("\0")) setError("Not a text file."); else { setText(t); setError(""); }
+      if (t.includes("\0")) setError("Not a text file."); else if (t.length > MAX_TEXT) setError("Too large to show here."); else { setText(t); setError(""); }
     }, (e: Error) => { if (on) setError(e.message); });
     return () => { on = false; };
   }, [url]);

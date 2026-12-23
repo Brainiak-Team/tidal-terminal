@@ -5,7 +5,7 @@ import type { HeaderProject } from "../../../server/switch-api.ts";
 import type { SwitchState } from "../../../server/switches.ts";
 import type { ProjectChat } from "../../../server/chats.ts";
 import type { PanelView, SlotView } from "../../../server/panel.ts";
-import type { FileKind, FileList, ProjectFile } from "../../../server/files.ts";
+import type { FileHistory, FileKind, FileList, FileVersion, ProjectFile } from "../../../server/files.ts";
 import type { GuestCall } from "../../../server/guests.ts";
 
 /** 0.4.0 P4: a chat's guest calls and who a tag may name. */
@@ -15,14 +15,16 @@ export interface GuestView { calls: GuestCall[]; eligible: string[] }
 export interface SidebarChat extends ProjectChat { frozen: boolean; lastMessageAt: number }
 export interface SidebarData { order: string[]; archivedProjects: string[]; chats: SidebarChat[]; seen: Record<string, number> }
 
-export type { FileKind, FileList, ProjectFile, PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
+export type { FileHistory, FileVersion, FileKind, FileList, ProjectFile, PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
 /** A message as the chat shows it: from history, or `local`, a send history does not hold yet (D1). */
 export type ChatMessage = Message & { local?: boolean };
 
+/** A refusal from the server, with its HTTP status. */
+export class ApiError extends Error { status: number; constructor(message: string, status: number) { super(message); this.status = status; } }
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error ?? body.message ?? res.statusText);
+  if (!res.ok) throw new ApiError(body.error ?? body.message ?? res.statusText, res.status);
   return body as T;
 }
 const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -42,6 +44,9 @@ export const api = {
   setSlot: (project: string, file: string, change: { title?: string; featured?: boolean; locked?: boolean }) => call<PanelView>(slotPath(project, file), json("PUT", change)),
   tick: (project: string, file: string, index: number, text: string, done: boolean) => call<PanelView>(`${slotPath(project, file)}/tick`, json("POST", { index, text, done })),
   files: (project: string) => call<FileList>(`/api/projects/${encodeURIComponent(project)}/files`),
+  fileHistory: (project: string, path: string) => call<FileHistory>(`/api/projects/${encodeURIComponent(project)}/file/history?path=${encodeURIComponent(path)}`),
+  restoreFile: (project: string, path: string, commit: string) => call<unknown>(`/api/projects/${encodeURIComponent(project)}/file/restore`, json("POST", { path, commit })),
+  writeFile: (project: string, path: string, text: string, base: string) => call<unknown>(`/api/projects/${encodeURIComponent(project)}/file`, json("PUT", { path, text, base })),
   saveToProject: (project: string, identity: string, file: MessageFile) => call<{ path: string }>(`/api/projects/${encodeURIComponent(project)}/attachments`, json("POST", { identity, file: file.id, name: file.name })),
   promote: (project: string, category: string, slots: string[]) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/promote`, json("POST", { category, slots })),
   tickSpec: (project: string, line: number, text: string, done: boolean) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/spec/tick`, json("POST", { line, text, done })),
@@ -97,6 +102,7 @@ export const api = {
 };
 
 export const projectFileUrl = (project: string, path: string, at: number): string => `/api/projects/${encodeURIComponent(project)}/file?path=${encodeURIComponent(path)}&v=${at}`;
+export const versionUrl = (project: string, path: string, commit: string): string => `/api/projects/${encodeURIComponent(project)}/file/version?path=${encodeURIComponent(path)}&commit=${commit}`;
 export function fileUrl(identity: string, file: MessageFile): string {
   return `/api/identities/${encodeURIComponent(identity)}/files/${encodeURIComponent(file.id)}?mime=${encodeURIComponent(file.mime)}&name=${encodeURIComponent(file.name)}`;
 }

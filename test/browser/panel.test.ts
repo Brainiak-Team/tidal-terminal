@@ -211,6 +211,46 @@ describe("project panel (0.5.0)", () => {
     await phone.close();
   });
 
+  it("text editor and history: edit, a change underneath, save over it, restore the first version", async () => {
+    const page = await open(1440, 1000);
+    const file = join(store.root, "Tidal Terminal", "log.txt");
+    writeFileSync(file, "First line.\n");
+    store.commitAll("Obsidian", { name: "Obsidian", email: "o@localhost" });
+    panel.agentCommit("alleniak", ["Tidal Terminal/log.txt"]);
+    await page.click('[data-testid="tab-files"]');
+    const press = (id: string, text = "") => page.waitForFunction((i, t) => {
+      const el = [...document.querySelectorAll<HTMLButtonElement>(`[data-testid="${i}"]`)].find((e) => (e.textContent ?? "").includes(t) && !e.disabled);
+      el?.click();
+      return !!el;
+    }, {}, id, text);
+    await press("file", "log.txt");
+    await press("file-edit");
+    await page.waitForSelector('[data-testid="file-text"]');
+    expect(await page.$eval('[data-testid="file-save"]', (e) => (e as HTMLButtonElement).disabled)).toBe(true);
+    await page.type('[data-testid="file-text"]', "Mine. ");
+    // Leaving keeps the text; the file changes meanwhile.
+    await press("viewer-back");
+    writeFileSync(file, "Theirs.\n");
+    await press("file", "log.txt");
+    expect(await page.$eval('[data-testid="file-text"]', (e) => (e as HTMLTextAreaElement).value)).toContain("Mine. ");
+    await press("file-save");
+    await page.waitForSelector('[data-testid="file-changed"]');
+    expect(readFileSync(file, "utf8")).toBe("Theirs.\n");
+    await page.screenshot({ path: `${OUT}/editor.png` });
+    await press("file-save", "Save over it");
+    await until(() => readFileSync(file, "utf8").includes("Mine. "), 5000, "saved");
+    await press("file-history");
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="version"]').length === 3);
+    await page.screenshot({ path: `${OUT}/history.png` });
+    await page.$$eval('[data-testid="version"]', (v) => (v[2] as HTMLElement).click());
+    await page.waitForFunction(() => document.querySelector(".viewer .reading")?.textContent?.includes("First line."));
+    await page.screenshot({ path: `${OUT}/version.png` });
+    await press("restore");
+    await until(() => readFileSync(file, "utf8") === "First line.\n", 5000, "restored");
+    await page.waitForFunction(() => document.querySelector(".viewer .reading")?.textContent === "First line.\n");
+    await page.close();
+  });
+
   it("files: save from chat, shelf, tiles, feed, viewer; a page in the folder stays text", async () => {
     const page = await open(1440, 1000);
     const root = join(store.root, "Tidal Terminal");

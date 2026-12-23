@@ -96,3 +96,101 @@ describe("project files (0.5.0 part 3)", () => {
     expect(() => u.files.save("TT", u.chat, "a.txt")).toThrow(/not a folder/);
   });
 });
+
+describe("file history, restore and the text editor (0.5.0 part 5)", () => {
+  const url = (s: string) => `/api/projects/TT/file${s}`;
+  async function kept() {
+    const s = await setup();
+    const save = (path: string, text: string | Buffer, by = "Obsidian") => { s.put(path, text); s.store.commitAll(`Change ${path}`, { name: by, email: "x@localhost" }); };
+    const history = async (path: string) => (await s.app.inject({ url: url(`/history?path=${encodeURIComponent(path)}`) })).json();
+    const version = (path: string, commit: string) => s.app.inject({ url: url(`/version?path=${encodeURIComponent(path)}&commit=${commit}`) });
+    const restore = (path: string, commit: string) => s.app.inject({ method: "POST", url: url("/restore"), payload: { path, commit } });
+    const edit = (path: string, text: string, base: string) => s.app.inject({ method: "PUT", url: url(""), payload: { path, text, base } });
+    const read = (path: string) => readFileSync(s.at(path), "utf8");
+    return { ...s, save, history, version, restore, edit, read };
+  }
+
+  it("lists each change to that file only, with who made it, and serves the old text", async () => {
+    const s = await kept();
+    s.save("notes/a[1].txt", "one"); s.save("notes/a1.txt", "other"); s.save("notes/a[1].txt", "two", "regalis");
+    const { versions, more } = await s.history("notes/a[1].txt");
+    expect(more).toBe(false);
+    expect(versions.map((v: { by: string; current: boolean; gone: boolean }) => [v.by, v.current, v.gone])).toEqual([["regalis", true, false], ["Obsidian", false, false]]);
+    const old = await s.version("notes/a[1].txt", versions[1].commit);
+    expect([old.body, old.headers["content-type"], old.headers["content-security-policy"]]).toEqual(["one", "text/plain; charset=utf-8", "sandbox"]);
+    s.put("notes/a[1].txt", "not committed yet");
+    expect((await s.history("notes/a[1].txt")).versions.some((v: { current: boolean }) => v.current)).toBe(false);
+  });
+
+  it("restores as a new commit, keeps an uncommitted edit in the history, and announces it", async () => {
+    const s = await kept();
+    s.save("a.txt", "one"); s.save("a.txt", "two");
+    const first = (await s.history("a.txt")).versions[1].commit, head = s.store.head()!;
+    s.put("a.txt", "three, uncommitted");
+    expect((await s.restore("a.txt", first)).statusCode).toBe(200);
+    expect(s.read("a.txt")).toBe("one");
+    expect(s.git("merge-base", "--is-ancestor", head, "HEAD")).toBe("");
+    const { versions } = await s.history("a.txt");
+    expect(versions.map((v: { by: string }) => v.by)).toEqual(["Mainiak", "Obsidian", "Obsidian", "Obsidian"]);
+    expect((await s.version("a.txt", versions[1].commit)).body).toBe("three, uncommitted");
+    expect(s.counts()).toEqual([1, 1]);
+    expect((await s.restore("a.txt", first)).json().message).toMatch(/already reads/);
+  });
+
+  it("brings back a deleted file, byte for byte, in a folder that is gone too", async () => {
+    const s = await kept();
+    const bytes = Buffer.from([0x89, 0x50, 0, 255, 13, 10]);
+    s.save("pics/x.png", bytes);
+    s.git("rm", "-rq", "TT/pics"); s.git("-c", "user.name=x", "-c", "user.email=x@localhost", "commit", "-qm", "gone");
+    expect(existsSync(s.at("pics"))).toBe(false);
+    const { versions } = await s.history("pics/x.png");
+    expect(versions.map((v: { gone: boolean }) => v.gone)).toEqual([true, false]);
+    expect((await s.version("pics/x.png", versions[0].commit)).statusCode).toBe(400);
+    expect((await s.restore("pics/x.png", versions[1].commit)).statusCode).toBe(200);
+    expect(readFileSync(s.at("pics/x.png")).equals(bytes)).toBe(true);
+  });
+
+  it("reaches nothing outside the project, and no version that is not one", async () => {
+    const s = await kept();
+    s.save("a.txt", "one");
+    const head = s.store.head()!, update = s.store.list().find((p) => p.name === "Fix")!.path.slice("TT/".length);
+    symlinkSync("/etc", s.at("folder"));
+    for (const p of ["", "../TT/a.txt", `${update}/_project.md`, "folder/hostname", ".git/config", "never.txt"]) {
+      expect((await s.app.inject({ url: url(`/history?path=${encodeURIComponent(p)}`) })).statusCode, p).toBe(400);
+      expect((await s.version(p, head)).statusCode, p).toBe(400);
+      expect((await s.restore(p, head)).statusCode, p).toBe(400);
+    }
+    for (const c of ["", "HEAD", "--all", "0".repeat(40)]) expect((await s.version("a.txt", c)).statusCode, c).toBe(400);
+  });
+
+  it("will not restore a project record that is none", async () => {
+    const s = await kept();
+    const good = s.read("_project.md");
+    s.save("_project.md", "no frontmatter"); s.save("_project.md", good);
+    const { versions } = await s.history("_project.md");
+    expect((await s.restore("_project.md", versions[1].commit)).json().message).toMatch(/would disappear/);
+    expect(s.read("_project.md")).toBe(good);
+  });
+
+  it("saves .txt only; a file changed meanwhile answers 409 and stays as it is", async () => {
+    const s = await kept();
+    s.save("a.txt", "one"); s.save("b.md", "one");
+    expect((await s.edit("a.txt", "two", "one")).statusCode).toBe(200);
+    expect(s.read("a.txt")).toBe("two");
+    expect((await s.history("a.txt")).versions[0]).toMatchObject({ by: "Mainiak", current: true });
+    expect(s.git("status", "--porcelain")).toBe("");
+    expect((await s.edit("a.txt", "three", "one")).statusCode).toBe(409);
+    expect(s.read("a.txt")).toBe("two");
+    expect((await s.edit("b.md", "two", "one")).statusCode).toBe(400);
+    expect((await s.edit("none.txt", "x", "")).statusCode).toBe(400);
+  });
+
+  it("keeps CRLF and the byte order mark, and leaves a file alone that is not UTF-8", async () => {
+    const s = await kept();
+    s.save("w.txt", "\uFEFFa\r\nb\r\n"); s.save("latin.txt", Buffer.from([0x63, 0xe9]));
+    expect((await s.edit("w.txt", "a\nb\nc\n", "a\nb\n")).statusCode).toBe(200);
+    expect(s.read("w.txt")).toBe("\uFEFFa\r\nb\r\nc\r\n");
+    expect((await s.edit("latin.txt", "x", "c\uFFFD")).json().message).toMatch(/not UTF-8/);
+    expect(readFileSync(s.at("latin.txt"))).toEqual(Buffer.from([0x63, 0xe9]));
+  });
+});

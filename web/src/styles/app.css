@@ -418,5 +418,11 @@ button.badge{border:0;cursor:pointer;font-family:inherit;line-height:inherit;col
 .fl-row{display:flex;align-items:center;gap:10px;min-height:34px;padding:4px 6px;border-radius:8px;background:none;text-align:left;font-size:13px;color:var(--ink)}.fl-row .fi{color:var(--muted)}.fl-row span{flex:1;min-width:0;overflow-wrap:anywhere}
 @media (hover:hover){.fl-row:hover{background:var(--raise)}}
 @media (pointer:coarse){.fl-row,.fl-head .link{min-height:44px}.fl-head a.link{display:flex;align-items:center}}
+.editor{display:flex;flex-direction:column;gap:10px;flex:1}
+.editor textarea{flex:1;min-height:320px;resize:vertical;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--raise);color:var(--ink);font:14px/1.6 var(--sans)}
+.app.compact .editor textarea{font-size:16px}
+.fl-acts{display:flex;align-items:center;gap:8px}.fl-acts .primary{background:var(--ink);color:var(--ground)}
+.fl-ver{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;min-height:44px;padding:8px 10px;border-radius:8px;background:none;text-align:left;font-size:13px;color:var(--ink)}.fl-ver small{overflow-wrap:anywhere}
+@media (hover:hover){.fl-ver:hover:enabled{background:var(--raise)}}
 .reading{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.6}
 .link.save,.saved{display:block;font-size:12px;margin-top:4px}.saved{color:var(--muted)}
