@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { MAINIAK_AUTHOR } from "./mirrors.ts";
 import { PANEL_DIR, slotFile, validSlotFile } from "./panel-path.ts";
 import { RECORD, type Project, type ProjectStore } from "./projects.ts";
-import { carriedSection, CATEGORIES, LEAD, newSpec, parseSpec, SPEC_FILE, specLabel, tickSpec, type Category, type SpecDoc } from "./spec-doc.ts";
+import { BUILDS, carriedSection, isCategory, LEAD, newSpec, parseSpec, SPEC_FILE, specLabel, tickSpec, type Category, type SpecDoc } from "./spec-doc.ts";
 import type { Db } from "./state.ts";
 
 /**
@@ -272,7 +272,7 @@ export class PanelStore extends EventEmitter {
   promote(name: string, category: unknown, carry: unknown): void {
     const p = this.project(name);
     if (this.category(name)) throw new PanelError(`"${name}" is already promoted`);
-    if (!CATEGORIES.includes(category as Category)) throw new PanelError(`the category must be one of: ${CATEGORIES.join(", ")}`);
+    if (!isCategory(category)) throw new PanelError(`the category must be one of: ${BUILDS.New.join(", ")} (new build), or ${BUILDS.Existing.join(", ")} (existing build)`);
     const files = this.files(p);
     if (!Array.isArray(carry) || !carry.every((f) => typeof f === "string" && files.includes(f))) throw new PanelError("the slots changed; look again");
     const path = join(this.projects.root, p.path, SPEC_FILE);

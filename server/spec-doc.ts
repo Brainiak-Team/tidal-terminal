@@ -7,10 +7,17 @@
 export const SPEC_FILE = "spec.md";
 
 /** What a project is promoted to, and the document that goes with it (PRD Step 15). */
-export const CATEGORIES = ["Patch", "Prototype", "Refinement", "Tool / Feature", "Platform"] as const;
-export type Category = (typeof CATEGORIES)[number];
+export const BUILDS = {
+  New: ["Prototype", "Tool", "Platform"],
+  Existing: ["Patch", "Refinement", "Feature", "Extensive Build"],
+} as const;
+/** Two separate gradients: a build is new, or changes something that exists. Never shown as one list. */
+export type Build = keyof typeof BUILDS;
+export type Category = (typeof BUILDS)[Build][number];
+const isNew = (c: unknown): boolean => (BUILDS.New as readonly unknown[]).includes(c);
+export const isCategory = (c: unknown): c is Category => isNew(c) || (BUILDS.Existing as readonly unknown[]).includes(c);
 export const LEAD = "alleniak";
-export const specLabel = (c: Category): string => `${c === "Platform" ? "PRD" : "Spec"} · ${c}`;
+export const specLabel = (c: Category): string => `${isNew(c) ? "PRD" : "Spec"} · ${c}`;
 
 export interface RoadStep { text: string; done: boolean; current: boolean }
 export interface SpecSection { number: string; title: string; from: number; to: number; meta: string }
@@ -86,7 +93,7 @@ export function parseSpec(text: string): SpecDoc {
       if (next) next.current = true;
       if (steps.length) roadmap = steps;
     }
-    if (/^decisions?\b/i.test(title)) {
+    if (/^(cross-part )?decisions?\b/i.test(title)) {
       const rows = body.filter((l) => /^\s*\|\s*\**D\d+/.test(l)).map((l) => {
         const [id, what = "", source = "", date = ""] = cells(l);
         const link = /\[\[(?:[^\]|#]*)#\^([\w-]+)(?:\|([^\]]+))?\]\]/.exec(source);
@@ -126,22 +133,26 @@ export function carriedSection(slots: Carried[]): string {
   return `## Carried from panel\n\n${parts.join("\n\n")}\n`;
 }
 
+const SIMPLE_PRD = ["Overview & Objectives", "### Objectives", "Problem Statement", "Technical Scope", "### In Scope", "### Out of Scope", "Designs", "Open Questions & Risks", "Success Metrics"];
+/** The headings of the approved templates, in their order. A platform also gets the roadmap its strip is drawn from. */
 const SECTIONS: Record<Category, string[]> = {
-  Patch: ["Problem", "Fix", "Tests"],
-  Prototype: ["Overview & Objectives", "Questions", "Decisions", "Roadmap", "Tests"],
-  Refinement: ["Overview & Objectives", "Current State", "Changes", "Questions", "Decisions", "Roadmap", "Tests"],
-  "Tool / Feature": ["Overview & Objectives", "Problem Statement", "Questions", "Decisions", "Technical Scope", "Roadmap", "Detailed Steps", "Designs", "Risks", "Tests"],
-  Platform: ["Overview & Objectives", "Problem Statement", "Current State", "Map", "Questions", "Decisions", "Technical Scope", "Architecture", "Roadmap", "Detailed Steps", "Designs", "Risks", "Success Metrics", "Tests"],
+  Prototype: SIMPLE_PRD,
+  Tool: SIMPLE_PRD,
+  Platform: ["Overview & Objectives", "### Objectives", "Problem Statement", "Technical Scope", "### In Scope", "### Out of Scope", "Technical Details", "Project Phases", "Roadmap", "Detailed Steps", "Designs", "Open Questions & Risks", "Success Metrics"],
+  Patch: ["What's broken", "The fix", "What it touches", "Questions", "Tests", "Seal", "Mainiak's notes"],
+  Refinement: ["Summary", "Scope", "Current state", "Map", "Questions", "Decisions", "What changes", "Design", "Technical", "Tests", "Seal", "Mainiak's notes"],
+  Feature: ["Summary", "Scope", "Current state", "Map", "Questions", "Decisions", "How it behaves", "Design", "Technical", "Tests", "Seal", "Mainiak's notes"],
+  "Extensive Build": ["Summary", "Scope", "Current state", "Map", "Parts", "Cross-part questions", "Cross-part decisions", "Release readiness", "Seal", "Mainiak's notes"],
 };
 
-/** A new spec: details table, the profile's empty sections, and what the panel carried. */
+/** A new spec or PRD: details table, the category's empty sections, and what the panel carried. */
 export function newSpec(name: string, category: Category, date: string, carried: string): string {
   const row = (k: string, v: string) => `> | **${k}** | ${v} |`;
   return [
-    "---", "type: spec", `title: ${JSON.stringify(name)}`, `category: ${category}`, "version: 0.1.0", "status: draft", `created: ${date}`, "---", "",
+    "---", `type: ${isNew(category) ? "prd" : "spec"}`, `title: ${JSON.stringify(name)}`, `category: ${category}`, "version: 0.1.0", "status: draft", `created: ${date}`, "---", "",
     `# ${name}`, "",
     "> [!abstract] Details", "> | | |", "> |---|---|", row("Category", category), row("Status", "Draft"), row("Phase", "**Intake** → Survey → Mapping → Interrogation → Design → Seal"), row("Questions", "0 open · 0 answered"), row("Branch", "none"), row("Lead", LEAD), "",
     ...(carried ? [carried] : []),
-    ...SECTIONS[category].flatMap((s, i) => [s === "Roadmap" ? "## Roadmap" : `## ${i + 1} · ${s}`, ""]),
+    ...SECTIONS[category].flatMap((s, i) => [s.startsWith("#") ? s : isNew(category) ? `## ${s}` : `## ${i + 1} · ${s}`, ""]),
   ].join("\n");
 }

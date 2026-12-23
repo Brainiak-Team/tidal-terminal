@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PanelStore } from "../../server/panel.ts";
 import { ProjectStore } from "../../server/projects.ts";
-import { CATEGORIES, carriedSection, newSpec, parseSpec, tickSpec } from "../../server/spec-doc.ts";
+import { BUILDS, carriedSection, newSpec, parseSpec, specLabel, tickSpec } from "../../server/spec-doc.ts";
 import { openDb } from "../../server/state.ts";
 import { Doc } from "../../web/src/lib/doc.tsx";
 import { tempHome } from "./helpers.ts";
@@ -57,11 +57,17 @@ describe("parseSpec (0.5.0 part 2)", () => {
     for (const t of ["", "## ", "|||\n|-|\n", "```\n## x", "\r\n## A\r\n- [ ] b\r\n"]) expect(() => parseSpec(t)).not.toThrow();
   });
   it("every category's new spec parses, with its skeleton", () => {
-    for (const c of CATEGORIES) {
+    for (const c of [...BUILDS.New, ...BUILDS.Existing]) {
       const d = parseSpec(newSpec("TT", c, "2026-12-22", ""));
       expect(d.sections.length).toBeGreaterThan(2);
       expect(d.version).toBe("0.1.0");
     }
+  });
+  it("new builds start from a PRD, existing ones from a numbered spec", () => {
+    const titles = (c: Parameters<typeof newSpec>[1]) => parseSpec(newSpec("TT", c, "2026-12-22", "")).sections.map((s) => s.number + s.title);
+    expect(titles("Tool")).toEqual(["Overview & Objectives", "Problem Statement", "Technical Scope", "Designs", "Open Questions & Risks", "Success Metrics"]);
+    expect(titles("Patch").slice(0, 2)).toEqual(["1What's broken", "2The fix"]);
+    expect(["Tool", "Feature"].map((c) => specLabel(c as "Tool"))).toEqual(["PRD · Tool", "Spec · Feature"]);
   });
   it("a section holding only a code block is not empty", () => {
     expect(parseSpec("## Map\n\n```\na -> b\n```\n\n## Risks\n").sections.map((x) => x.meta)).toEqual(["", "empty"]);
@@ -76,7 +82,7 @@ describe("parseSpec (0.5.0 part 2)", () => {
     const c = carriedSection([{ title: "N", kind: "note", body: "# Big\n\n```sh\n# comment" }]);
     expect(c).toContain("#### Big");
     expect(c).toContain("\n# comment\n```\n");
-    expect(parseSpec(newSpec("TT", "Patch", "2026-12-22", c)).sections.map((x) => x.title)).toContain("Problem");
+    expect(parseSpec(newSpec("TT", "Patch", "2026-12-22", c)).sections.map((x) => x.title)).toContain("What's broken");
   });
   it("ticks only the line that still says what was pressed, never inside a fence", () => {
     const at = SPEC.split("\n").indexOf("- [ ] two"), fence = SPEC.split("\n").indexOf("- [ ] not a box");
@@ -125,6 +131,7 @@ describe("promotion", () => {
     const s = setup();
     s.put("a.md", "Alpha"); s.put("b.md", "Beta");
     expect(() => s.panel.promote("TT", "Novel", [])).toThrow(/category/);
+    expect(() => s.panel.promote("TT", "Tool / Feature", [])).toThrow(/category/);
     expect(() => s.panel.promote("TT", "Platform", ["../x.md"])).toThrow(/slots changed/);
     s.panel.promote("TT", "Platform", ["a.md"]);
     const spec = readFileSync(s.at("spec.md"), "utf8");

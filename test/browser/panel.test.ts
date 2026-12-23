@@ -149,6 +149,12 @@ describe("project panel (0.5.0)", () => {
     await page.waitForSelector(`${row} .menu-list button`);
     await page.$$eval(`${row} .menu-list button`, (b) => (b.find((e) => e.textContent === "Promote…") as HTMLElement).click());
     await page.waitForSelector(".carry input");
+    expect(await page.$('[data-testid="promote-category"]')).toBeNull();
+    const offered = () => page.$$eval('[data-testid="promote-category"] option:not([disabled])', (o) => o.map((e) => e.textContent));
+    await page.click('[data-testid="promote-Existing"]');
+    expect(await offered()).toEqual(["Patch", "Refinement", "Feature", "Extensive Build"]);
+    await page.click('[data-testid="promote-New"]');
+    expect(await offered()).toEqual(["Prototype", "Tool", "Platform"]);
     await page.select('[data-testid="promote-category"]', "Platform");
     await page.screenshot({ path: `${OUT}/promote.png` });
     await page.click('[data-testid="promote-go"]');
