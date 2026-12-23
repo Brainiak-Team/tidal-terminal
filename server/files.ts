@@ -6,7 +6,7 @@ import { MAINIAK_AUTHOR } from "./mirrors.ts";
 import { OBSIDIAN_AUTHOR, parseRecord, RECORD, type Project, type ProjectStore } from "./projects.ts";
 
 /** Project files (0.5.0, PRD D37): what the Files tab lists and opens, Save to project, the `.txt` editor, history and restore (D59). */
-export const ATTACHMENTS = "attachments", MAX_LISTED = 2000, MAX_SAVED = 50 * 1024 * 1024, MAX_TEXT = 1_000_000, MAX_VERSIONS = 200;
+export const ATTACHMENTS = "attachments", MAX_LISTED = 2000, MAX_SAVED = 50 * 1024 * 1024, MAX_TEXT = 1_000_000, MAX_VERSIONS = 200, MAX_DELETED = 200;
 
 export type FileKind = "markdown" | "text" | "image" | "video" | "audio" | "pdf" | "other";
 export interface ProjectFile { path: string; size: number; at: number; kind: FileKind }
@@ -14,6 +14,9 @@ export interface FileList { files: ProjectFile[]; /** More files exist than are 
 /** One commit that changed a file. */
 export interface FileVersion { commit: string; at: number; by: string; message: string; /** The commit deleted it. */ gone: boolean; /** The file holds this now. */ current: boolean }
 export interface FileHistory { kind: FileKind; versions: FileVersion[]; /** Older ones exist than are listed. */ more: boolean }
+/** `at` and `by` are empty for a deletion git has not recorded yet. */
+export interface DeletedFile { path: string; kind: FileKind; at: number | null; by: string }
+export interface DeletedList { files: DeletedFile[]; /** Older ones exist than are listed. */ more: boolean }
 export class FileError extends Error {}
 /** The file is not what the editor opened: 409, so the page can ask before saving over it. */
 export class FileChanged extends FileError {}
@@ -75,9 +78,12 @@ export class ProjectFiles {
   /** Like `resolve`, for a file that may be deleted by now. What exists of the way to it must still be real folders. */
   private locate(name: string, path: unknown): { full: string; repo: string; path: string; there: boolean } {
     const p = this.project(name);
+    return this.find(p, this.nested(p), path);
+  }
+
+  private find(p: Project, others: Set<string>, path: unknown): { full: string; repo: string; path: string; there: boolean } {
     const parts = typeof path === "string" ? path.split("/") : [];
     if (!parts.length || parts.some((s) => !s || s.startsWith(".") || s.includes("\\") || s.includes("\0"))) throw new FileError("no such file");
-    const others = this.nested(p);
     let full = join(this.projects.root, p.path), there = true;
     parts.forEach((s, i) => {
       full = join(full, s);
@@ -108,6 +114,30 @@ export class ProjectFiles {
     }
     if (!versions.length && !f.there) throw new FileError("no such file");
     return { kind: kindOf(f.path), versions: versions.slice(0, MAX_VERSIONS), more: versions.length > MAX_VERSIONS };
+  }
+
+  /** Files git remembers that are gone from the project, last deleted first. A file moved unchanged within the project is not one. */
+  deleted(name: string): DeletedList {
+    const p = this.project(name), others = this.nested(p);
+    const files: DeletedFile[] = [], seen = new Set<string>();
+    if (!this.projects.head()) return { files, more: false };
+    const add = (repo: string, at: number | null, by: string) => {
+      const path = repo.slice(p.path.length + 1);
+      if (seen.has(path)) return;
+      seen.add(path);
+      if (path.split("/").includes("node_modules")) return;
+      try { if (!this.find(p, others, path).there) files.push({ path, kind: kindOf(path), at, by }); } catch { /* a hidden file, or an update's */ }
+    };
+    // A deletion waits a few minutes for its commit.
+    for (const f of this.projects.git(["--literal-pathspecs", "ls-files", "-z", "--deleted", "--", p.path]).split("\0")) if (f) add(f, null, "");
+    const out = this.projects.git(["--literal-pathspecs", "log", "-z", "-M100%", "--diff-filter=D", "--raw", "--no-abbrev", "--format=%x01%an%x1f%ct%x00", "--", p.path]).split("\0");
+    let by = "", at = 0;
+    for (let i = 0; i < out.length && files.length <= MAX_DELETED; i++) {
+      const t = out[i].trim();
+      if (t.startsWith("\x01")) { const [a, c] = t.slice(1).split("\x1f"); by = a; at = Number(c) * 1000; }
+      else if (t.startsWith(":")) { const file = out[++i]; if (t.startsWith(":100")) add(file, at, by); } // links are left out
+    }
+    return { files: files.slice(0, MAX_DELETED), more: files.length > MAX_DELETED };
   }
 
   /** The file as it was after one commit. Only regular files: a link in an old commit is not followed or shown. */
@@ -242,6 +272,7 @@ export function registerFileRoutes(app: FastifyInstance, files: ProjectFiles, ch
   };
   type P = { Params: { project: string } };
   app.get<P>("/api/projects/:project/files", async (req) => run(() => files.list(req.params.project)));
+  app.get<P>("/api/projects/:project/files/deleted", async (req) => run(() => files.deleted(req.params.project)));
   app.get<P & { Querystring: { path?: string } }>("/api/projects/:project/file", async (req, reply) => {
     const path = run(() => files.resolve(req.params.project, req.query.path));
     return sendFile(req, reply, path, typeOf(path), { name: basename(path), inline: true, cache: "private, no-cache" });

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Server } from "node:http";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
@@ -248,6 +248,29 @@ describe("project panel (0.5.0)", () => {
     await press("restore");
     await until(() => readFileSync(file, "utf8") === "First line.\n", 5000, "restored");
     await page.waitForFunction(() => document.querySelector(".viewer .reading")?.textContent === "First line.\n");
+    await page.close();
+  });
+
+  it("deleted files: listed, shown, restored", async () => {
+    const page = await open(1440, 1000);
+    const file = join(store.root, "Tidal Terminal", "gone.txt");
+    writeFileSync(file, "Still here.\n");
+    store.commitAll("Obsidian", { name: "Obsidian", email: "o@localhost" });
+    rmSync(file);
+    store.commitAll("Obsidian", { name: "Obsidian", email: "o@localhost" });
+    await page.click('[data-testid="tab-files"]');
+    await page.waitForSelector('[data-testid="deleted-files"]');
+    await page.click('[data-testid="deleted-files"]');
+    const row = await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="deleted-file"]')].find((e) => e.textContent?.includes("gone.txt")));
+    await page.screenshot({ path: `${OUT}/deleted.png` });
+    await row.asElement()!.evaluate((e) => (e as unknown as HTMLElement).click());
+    await page.waitForFunction(() => document.querySelector(".viewer .reading")?.textContent === "Still here.\n");
+    await page.screenshot({ path: `${OUT}/deleted-view.png` });
+    await page.click('[data-testid="restore"]');
+    await until(() => existsSync(file) && readFileSync(file, "utf8") === "Still here.\n", 5000, "restored");
+    await page.waitForSelector('[data-testid="file-edit"]');
+    await page.click('[data-testid="viewer-back"]');
+    await page.waitForFunction(() => document.querySelector('[data-testid="deleted"]')?.textContent?.includes("Loading") === false && !document.body.textContent?.includes("gone.txt"));
     await page.close();
   });
 

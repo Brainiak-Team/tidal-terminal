@@ -1,5 +1,5 @@
 import Fastify from "fastify";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -161,6 +161,35 @@ describe("file history, restore and the text editor (0.5.0 part 5)", () => {
       expect((await s.restore(p, head)).statusCode, p).toBe(400);
     }
     for (const c of ["", "HEAD", "--all", "0".repeat(40)]) expect((await s.version("a.txt", c)).statusCode, c).toBe(400);
+  });
+
+  it("lists deleted files, last first, until they are back; not moves, links, hidden files or an update's", async () => {
+    const s = await setup();
+    const update = s.store.list().find((p) => p.name === "Fix")!.path.slice("TT/".length);
+    const commit = (m: string) => s.store.commitAll(m, { name: "Obsidian", email: "o@localhost" });
+    const deleted = async () => (await s.app.inject({ url: "/api/projects/TT/files/deleted" })).json();
+    expect(await deleted()).toEqual({ files: [], more: false });
+    const odd = 'notes/é "b" [1].txt';
+    for (const f of ["a.txt", odd, "moved.txt", "back.txt", ".hidden/x.md", `${update}/x.txt`, "node_modules/y.txt"]) s.put(f, `text of ${f}`);
+    symlinkSync("/etc/hostname", s.at("link.txt"));
+    commit("one");
+    for (const f of ["a.txt", "link.txt", "back.txt", ".hidden/x.md", `${update}/x.txt`, "node_modules/y.txt"]) rmSync(s.at(f));
+    renameSync(s.at("moved.txt"), s.at("notes/moved.txt"));
+    commit("two");
+    s.put("back.txt", "again");
+    rmSync(s.at(odd)); // no commit yet
+    const got = await deleted();
+    expect(got.files.map((f: { path: string }) => f.path)).toEqual([odd, "a.txt"]);
+    expect(got.files[0]).toMatchObject({ kind: "text", at: null, by: "" });
+    expect(got.files[1]).toMatchObject({ by: "Obsidian", at: expect.any(Number) });
+    for (const f of [odd, "a.txt"]) {
+      const { versions } = (await s.app.inject({ url: `/api/projects/TT/file/history?path=${encodeURIComponent(f)}` })).json();
+      const r = await s.app.inject({ method: "POST", url: "/api/projects/TT/file/restore", payload: { path: f, commit: versions.find((v: { gone: boolean }) => !v.gone).commit } });
+      expect(r.statusCode, r.body).toBe(200);
+      expect(readFileSync(s.at(f), "utf8")).toBe(`text of ${f}`);
+    }
+    expect((await deleted()).files).toEqual([]);
+    expect((await s.app.inject({ url: "/api/projects/Nope/files/deleted" })).statusCode).toBe(400);
   });
 
   it("will not restore a project record that is none", async () => {

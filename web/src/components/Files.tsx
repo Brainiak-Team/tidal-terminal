@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api, ApiError, projectFileUrl, versionUrl, type FileHistory, type FileVersion, type FileKind, type FileList, type ProjectFile } from "../lib/api.ts";
+import { api, ApiError, projectFileUrl, versionUrl, type DeletedList, type FileHistory, type FileVersion, type FileKind, type FileList, type ProjectFile } from "../lib/api.ts";
 import { Doc } from "../lib/doc.tsx";
 import { AudioPlayer, size } from "./Message.tsx";
 
@@ -34,9 +34,11 @@ export function Shelf({ list, onOpen }: { list: FileList | null; onOpen: () => v
 export function FilesTab({ project, list }: { project: string; list: FileList | null }) {
   const [path, setPath] = useState<string | null>(null);
   const [feed, setFeed] = useState(false);
+  const [bin, setBin] = useState(false);
   if (!list) return <div className="pn-slots"><p className="empty label">loading</p></div>;
   const open = path === null ? null : list.files.find((f) => f.path === path);
-  if (path !== null) return <Viewer key={path} project={project} path={path} file={open ?? null} onBack={() => setPath(null)} />;
+  if (path !== null) return <Viewer key={path} project={project} path={path} file={open ?? null} deleted={bin} onBack={() => setPath(null)} />;
+  if (bin) return <Deleted project={project} list={list} onPick={setPath} onBack={() => setBin(false)} />;
   const shelf = list.files.filter(attached).sort((a, b) => b.at - a.at);
   const folders = new Map<string, ProjectFile[]>();
   for (const f of list.files) { const dir = f.path.slice(0, Math.max(0, f.path.length - base(f.path).length - 1)); folders.set(dir, [...(folders.get(dir) ?? []), f]); }
@@ -63,6 +65,33 @@ export function FilesTab({ project, list }: { project: string; list: FileList | 
         {!list.files.length && <p className="empty label">no files yet</p>}
         {list.more && <p className="muted">Only the first {list.files.length} files are listed.</p>}
       </section>
+      <button className="fl-row" onClick={() => setBin(true)} data-testid="deleted-files"><span className="muted">Deleted files</span><small className="muted" aria-hidden="true">→</small></button>
+    </div>
+  );
+}
+
+/** Files that are gone but still in git. A press shows the last version, with Restore. */
+function Deleted({ project, list, onPick, onBack }: { project: string; list: FileList; onPick: (path: string) => void; onBack: () => void }) {
+  const [gone, setGone] = useState<DeletedList | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let on = true;
+    api.deletedFiles(project).then((d) => { if (on) { setGone(d); setError(""); } }, (e: Error) => { if (on) setError(e.message); });
+    return () => { on = false; };
+  }, [project, list]);
+  return (
+    <div className="pn-slots files" data-testid="deleted">
+      <div className="fl-head"><button className="link" onClick={onBack} data-testid="deleted-back">← Files</button></div>
+      <h3>Deleted files</h3>
+      {error ? <p role="alert">{error}</p> : !gone ? <p className="muted">Loading…</p> : <div>
+        {!gone.files.length && <p className="muted">Nothing deleted.</p>}
+        {gone.files.map((f) => (
+          <button key={f.path} className="fl-ver" onClick={() => onPick(f.path)} data-testid="deleted-file">
+            <span>{f.path}</span><small className="muted">{f.at === null ? "Deleted in the last few minutes" : `Deleted ${new Date(f.at).toLocaleString()} · ${f.by}`}</small>
+          </button>
+        ))}
+        {gone.more && <p className="muted">Only the last {gone.files.length} are listed.</p>}
+      </div>}
     </div>
   );
 }
@@ -70,15 +99,17 @@ export function FilesTab({ project, list }: { project: string; list: FileList | 
 /** Unsaved text, by file, so that leaving the editor (or the chat) does not lose it. Gone on a reload. */
 const unsaved = new Map<string, { text: string; base: string }>();
 
-function Viewer({ project, path, file, onBack }: { project: string; path: string; file: ProjectFile | null; onBack: () => void }) {
+function Viewer({ project, path, file, deleted, onBack }: { project: string; path: string; file: ProjectFile | null; /** Opened from the deleted files. */ deleted: boolean; onBack: () => void }) {
   const key = `${project}\n${path}`;
-  const [mode, setMode] = useState<"read" | "edit" | "history">(unsaved.has(key) ? "edit" : "read");
+  const [mode, setMode] = useState<"read" | "edit" | "history">(deleted ? "history" : unsaved.has(key) ? "edit" : "read");
+  const [restored, setRestored] = useState(false);
+  const up = mode !== "history" || (deleted && !file); // a deleted file has nothing to go back to but the list
   const url = file && projectFileUrl(project, path, file.at);
   const read = () => setMode("read");
   return (
     <div className="pn-slots viewer" data-testid="viewer">
       <div className="fl-head">
-        <button className="link" onClick={mode === "history" ? read : onBack} data-testid="viewer-back">← {mode === "history" ? "File" : "Files"}</button>
+        <button className="link" onClick={up ? onBack : read} data-testid="viewer-back">← {!up ? "File" : deleted ? "Deleted files" : "Files"}</button>
         {(mode === "read" || (mode === "edit" && !file)) && <span>
           {file?.kind === "text" && file.size <= MAX_TEXT && <button className="link" onClick={() => setMode("edit")} data-testid="file-edit">Edit</button>}
           <button className="link" onClick={() => setMode("history")} data-testid="file-history">History</button>
@@ -86,8 +117,8 @@ function Viewer({ project, path, file, onBack }: { project: string; path: string
         </span>}
       </div>
       <h3>{base(path)}</h3>
-      {mode === "history" ? <History project={project} path={path} at={file?.at ?? 0} onRestored={read} />
-        : !file || !url ? <p className="muted">This file is gone. History can restore it.</p>
+      {mode === "history" ? <History project={project} path={path} at={file?.at ?? 0} last={deleted} onRestored={() => { setRestored(true); read(); }} />
+        : !file || !url ? <p className="muted">{restored ? "Restored. Loading…" : "This file is gone. History can restore it."}</p>
         : mode === "edit" ? <Editor project={project} path={path} url={url} draftKey={key} onDone={read} />
         : <Contents file={file} url={url} />}
     </div>
@@ -142,14 +173,14 @@ function Editor({ project, path, url, draftKey, onDone }: { project: string; pat
 }
 
 /** Every commit that changed the file. Pick one to see it, then restore it; a restore is a new version on top. */
-function History({ project, path, at, onRestored }: { project: string; path: string; at: number; onRestored: () => void }) {
+function History({ project, path, at, last, onRestored }: { project: string; path: string; at: number; /** Open on the newest version there is to see. */ last: boolean; onRestored: () => void }) {
   const [list, setList] = useState<FileHistory | null>(null);
   const [picked, setPicked] = useState<FileVersion | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let on = true;
-    api.fileHistory(project, path).then((h) => { if (on) setList(h); }, (e: Error) => { if (on) setError(e.message); });
+    api.fileHistory(project, path).then((h) => { if (!on) return; setList(h); if (last && !list) setPicked(h.versions.find((v) => !v.gone) ?? null); }, (e: Error) => { if (on) setError(e.message); });
     return () => { on = false; };
   }, [project, path, at]);
   const restore = async (v: FileVersion) => {

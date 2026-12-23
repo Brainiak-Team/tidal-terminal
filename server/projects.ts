@@ -235,7 +235,7 @@ export class ProjectStore {
   }
 
   git(args: string[]): string {
-    return execFileSync("git", ["-C", this.root, "-c", "core.quotepath=off", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return execFileSync("git", ["-C", this.root, "-c", "core.quotepath=off", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 });
   }
 
   private commit(pathspec: string[], message: string, author: Author): void {
