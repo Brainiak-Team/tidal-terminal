@@ -224,3 +224,67 @@ describe("panel rules (0.5.0)", () => {
     } finally { s.done(); }
   });
 });
+
+describe("standing chat panels (0.5.0 part 4)", () => {
+  const own = (agent: string) => `_standing/${agent}/panel`;
+  function standing() {
+    const s = setup();
+    s.panel.standing = () => ["regalis", "picta"];
+    s.join("direct");
+    s.switches.add("TT", "picta"); s.mirrors.turnEnd("picta");
+    const write = (agent: string, path: string, text: string) => {
+      const to = join(s.mirrors.dir(agent), path);
+      mkdirSync(join(to, ".."), { recursive: true });
+      writeFileSync(to, text);
+      return s.mirrors.turnEnd(agent);
+    };
+    return { ...s, write };
+  }
+
+  it("a slot goes in at turn end, is drawn as that agent's panel, and reaches no other agent", () => {
+    const s = standing();
+    const path = `${own("regalis")}/questions.md`;
+    expect(s.write("regalis", path, slot("list", "- one")).committed).toEqual([path]);
+    expect(s.panel.view("standing:regalis").slots.map((x) => [x.file, x.changed])).toEqual([["questions.md", true]]);
+    expect(s.panel.view("standing:picta").slots).toEqual([]);
+    s.mirrors.turnEnd("picta");
+    expect(existsSync(join(s.mirrors.dir("picta"), "_standing/regalis"))).toBe(false);
+    // Mainiak's tick goes back out to the agent; another agent's folder of that name is not taken in.
+    s.write("regalis", `${own("regalis")}/todo.md`, slot("checklist", "- [ ] a"));
+    writeFileSync(join(s.store.root, own("regalis"), "todo.md"), slot("checklist", "- [x] a"));
+    s.store.commitAll("Obsidian", { name: "Obsidian", email: "o@localhost" });
+    s.mirrors.outside("regalis");
+    expect(readFileSync(join(s.mirrors.dir("regalis"), own("regalis"), "todo.md"), "utf8")).toContain("[x] a");
+    expect(s.write("picta", path, slot("list", "- forged")).committed).toEqual([]);
+    expect(readFileSync(join(s.store.root, path), "utf8")).toContain("- one");
+    s.done();
+  });
+
+  it("keeps slot files only, and tells the agent where", () => {
+    const s = standing();
+    for (const f of ["_standing/regalis/notes.md", "_standing/regalis/panel/a.txt", "_standing/x.md"]) expect(s.write("regalis", f, "x").committed, f).toEqual([]);
+    expect(existsSync(join(s.store.root, "_standing"))).toBe(false);
+    expect(readFileSync(join(s.mirrors.dir("regalis"), "_access.md"), "utf8")).toContain(`${own("regalis")}/`);
+    s.done();
+  });
+
+  it("is no project: not listed, not promoted, its name taken, unknown agents refused", () => {
+    const s = standing();
+    s.write("regalis", `${own("regalis")}/questions.md`, slot("list", "- one"));
+    expect(s.store.list().map((p) => p.name)).toEqual(["TT"]);
+    expect(() => s.panel.promote("standing:regalis", "Tool", [])).toThrow(/cannot be promoted/);
+    expect(() => s.store.create("_standing", { body: "x" })).toThrow();
+    expect(() => s.panel.view("standing:../TT")).toThrow(/no project/);
+    s.done();
+  });
+
+  it("a lock holds against the agent", () => {
+    const s = standing();
+    const path = `${own("regalis")}/questions.md`;
+    s.write("regalis", path, slot("list", "- one"));
+    s.panel.setFlags("standing:regalis", "questions.md", { locked: true });
+    s.write("regalis", path, slot("list", "- two"));
+    expect(readFileSync(join(s.store.root, path), "utf8")).toContain("- one");
+    s.done();
+  });
+});

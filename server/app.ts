@@ -12,6 +12,7 @@ import type { Bridge, IdentityStatus, Message } from "./ghostly/bridge.ts";
 import type { GhostlyEvent } from "./ghostly/client.ts";
 import { CHANNEL, type Metrics } from "./metrics.ts";
 import { Settings, type Db } from "./state.ts";
+import { standingName } from "./panel-path.ts";
 import { FakeStatus, Standing, type AgentView, type StatusSource } from "./standing.ts";
 import { registerSwitchRoutes, type SwitchDeps } from "./switch-api.ts";
 
@@ -150,6 +151,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const chat = panel && chats?.list().find((c) => c.id === event.chat);
       const state = chat ? held?.state(chat.project, chat.owner) : null;
       if (chat) panel.mainiakWrote(chat.project, chat.owner, state === "direct" || state === "approval");
+      // His standing chat with an agent, whose panel the agent can write once it has a mirror (its first project).
+      const own = chat ? undefined : config.standing.agents.find((a) => a.chat === event.chat);
+      if (own) panel?.mainiakWrote(standingName(own.id), own.id, !!held?.forAgent(own.id).size);
     }
     if (event.type === "message.delivery" && event.chat) {
       const at = typeof event.at === "number" ? event.at : Date.now();

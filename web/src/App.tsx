@@ -9,6 +9,7 @@ import { Approvals } from "./components/Approvals.tsx";
 import { SettingsPanel } from "./components/Settings.tsx";
 import { Strip } from "./components/Strip.tsx";
 import { api, openStream, type AgentView, type ChatMessage, type HeaderProject, type Message, type SidebarData, type ApprovalItem } from "./lib/api.ts";
+import { standingName } from "../../server/panel-path.ts";
 import { newPending, prune, withPending, type PendingSend } from "./lib/delivery.ts";
 import { statusLabel } from "./lib/glyphs.ts";
 import { useDeviceSettings, useLayout } from "./lib/settings.ts";
@@ -160,6 +161,8 @@ export function App() {
     try { await api.press(identity, m.chat, m.id, button); } catch (e) { setError((e as Error).message); }
   };
 
+  // A project chat shows its project's panel; a standing chat shows the agent's own (PRD D69), where projects are on.
+  const panelProps = projectChat ? { project: projectChat.project } : agent && projects ? { project: standingName(agent.id), agent, projects: projects.projects } : null;
   const closeDrawer = useCallback(() => setDrawer(false), []);
   const closePanel = useCallback(() => setPanelDrawer(false), []);
   const compact = layout === "compact";
@@ -173,7 +176,7 @@ export function App() {
   };
 
   return (
-    <div className={`app ${layout}${side || compact ? "" : " noside"}${projectChat && panel && !compact ? " haspanel" : ""}`}>
+    <div className={`app ${layout}${side || compact ? "" : " noside"}${panelProps && panel && !compact ? " haspanel" : ""}`}>
       {!compact && <Circuitry watch={`${agent?.id}/${side}/${agents.length}`} />}
       {!compact && <Strip agents={agents} current={agent?.id ?? null} onSelect={select} onReorder={reorder} />}
       {!compact && side && <Sidebar {...sideProps} />}
@@ -182,15 +185,15 @@ export function App() {
           agent={agent} identity={identity} messages={shown} loading={loading}
           compact={compact} touch={touch} sideOpen={side} returnSends={settings.returnSends} onSend={send} onRetry={(m) => void retry(m)}
           onMenu={() => setDrawer(true)} onToggleSide={() => setSide((s) => !s)}
-          onPanel={projectChat ? () => (compact ? setPanelDrawer(true) : setPanel((p) => !p)) : undefined} panelOpen={compact ? panelDrawer : panel}
+          onPanel={panelProps ? () => (compact ? setPanelDrawer(true) : setPanel((p) => !p)) : undefined} panelOpen={compact ? panelDrawer : panel}
           onAgents={() => setDrawer(true)} onChat={closeDrawer} onPress={press}
           project={projectChat ? { id: projectChat.id, name: projectChat.name, project: projectChat.project, frozen: projectChat.frozen, archived: projectChat.archived } : undefined}
         />
       ) : (
         <section className="chat"><div className="empty label">{live ? "no standing chats configured" : "connecting"}</div></section>
       )}
-      {projectChat && panel && !compact && <Panel project={projectChat.project} rev={panelRev} compact={false} onError={setError} onClose={closePanel} />}
-      {projectChat && compact && <Drawer right label="Panel" open={panelDrawer} onClose={closePanel}><Panel project={projectChat.project} rev={panelRev} compact onError={setError} onClose={closePanel} /></Drawer>}
+      {panelProps && panel && !compact && <Panel {...panelProps} rev={panelRev} compact={false} onError={setError} onClose={closePanel} />}
+      {panelProps && compact && <Drawer right label="Panel" open={panelDrawer} onClose={closePanel}><Panel {...panelProps} rev={panelRev} compact onError={setError} onClose={closePanel} /></Drawer>}
       {compact && (
         <Drawer open={drawer} onClose={closeDrawer}>
           <div className="dtop">

@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { MAINIAK_AUTHOR } from "./mirrors.ts";
-import { PANEL_DIR, slotFile, validSlotFile } from "./panel-path.ts";
+import { isStanding, PANEL_DIR, slotFile, standingProject, validSlotFile } from "./panel-path.ts";
 import { RECORD, type Project, type ProjectStore } from "./projects.ts";
 import { BUILDS, carriedSection, isCategory, LEAD, newSpec, parseSpec, SPEC_FILE, specLabel, tickSpec, type Category, type SpecDoc } from "./spec-doc.ts";
 import type { Db } from "./state.ts";
@@ -216,6 +216,8 @@ export class PanelStore extends EventEmitter {
   private readonly now: () => number;
   onWrite?: () => void;
   onNote?: (agent: string, text: string) => void;
+  /** Agents with a standing chat, each with a panel of its own (PRD D69). */
+  standing: () => string[] = () => [];
 
   constructor(db: Db, projects: ProjectStore, now: () => number = Date.now) {
     super();
@@ -271,6 +273,7 @@ export class PanelStore extends EventEmitter {
    */
   promote(name: string, category: unknown, carry: unknown): void {
     const p = this.project(name);
+    if (isStanding(name)) throw new PanelError("a standing chat cannot be promoted");
     if (this.category(name)) throw new PanelError(`"${name}" is already promoted`);
     if (!isCategory(category)) throw new PanelError(`the category must be one of: ${BUILDS.New.join(", ")} (new build), or ${BUILDS.Existing.join(", ")} (existing build)`);
     const files = this.files(p);
@@ -370,7 +373,7 @@ export class PanelStore extends EventEmitter {
   /** An agent's commit: marks its slots changed, restarts the reminder count, and says plainly what will not draw. */
   agentCommit(agent: string, files: string[]): void {
     let any = false;
-    for (const p of this.projects.list()) {
+    for (const p of this.all()) {
       if (files.some((f) => f.startsWith(`${p.path}/`))) any = true; // the spec, and the Files tab
       const mine = files.map((f) => slotFile(p, f)).filter((f): f is string => f !== null);
       if (!mine.length || this.nested(p)) continue;
@@ -387,8 +390,8 @@ export class PanelStore extends EventEmitter {
         if (i < 0) continue; // cleared
         this.db.prepare("UPDATE panel_slots SET updated_at = ?, updated_by = ?, changed_at = ? WHERE project = ? AND file = ?").run(at, agent, at, p.name, file);
         const parsed = this.read(p, file);
-        if (!parsed.ok) this.onNote?.(agent, `Panel slot ${p.name}/${PANEL_DIR}/${file} cannot be drawn: ${parsed.error}.`);
-        else if (i >= limit) this.onNote?.(agent, `Panel slot ${p.name}/${PANEL_DIR}/${file} is not shown: ${p.name} has ${limit} slots and they are all in use. Reuse or remove one.`);
+        if (!parsed.ok) this.onNote?.(agent, `Panel slot ${p.path}/${PANEL_DIR}/${file} cannot be drawn: ${parsed.error}.`);
+        else if (i >= limit) this.onNote?.(agent, `Panel slot ${p.path}/${PANEL_DIR}/${file} is not shown: the panel has ${limit} slots and they are all in use. Reuse or remove one.`);
       }
       this.db.prepare("INSERT INTO panel_settings (project, quiet) VALUES (?, 0) ON CONFLICT(project) DO UPDATE SET quiet = 0").run(p.name);
     }
@@ -397,17 +400,19 @@ export class PanelStore extends EventEmitter {
 
   /** Mainiak wrote in one of the project's chats: changed dots clear (D75); after ten quiet messages the agent is reminded. */
   mainiakWrote(name: string, agent: string, canWrite: boolean): void {
-    if (!this.projects.list().some((p) => p.name === name)) return;
+    if (!this.all().some((p) => p.name === name)) return;
     this.db.prepare("INSERT INTO panel_settings (project, seen_at, quiet) VALUES (?, ?, 1) ON CONFLICT(project) DO UPDATE SET seen_at = excluded.seen_at, quiet = quiet + 1").run(name, this.now());
     if (canWrite && !this.category(name) && this.settings(name).quiet >= NUDGE_AFTER) {
       this.db.prepare("UPDATE panel_settings SET quiet = 0 WHERE project = ?").run(name);
-      this.onNote?.(agent, `The ${name} panel has not changed in ${NUDGE_AFTER} messages. If this conversation changed something a slot shows, update that slot; otherwise carry on.`);
+      this.onNote?.(agent, `${isStanding(name) ? "Your standing chat's panel" : `The ${name} panel`} has not changed in ${NUDGE_AFTER} messages. If this conversation changed something a slot shows, update that slot; otherwise carry on.`);
     }
     this.emit("change");
   }
 
+  private all(): Project[] { return [...this.projects.list(), ...this.standing().map(standingProject)]; }
+
   private project(name: string): Project {
-    const p = this.projects.list().find((x) => x.name === name);
+    const p = this.all().find((x) => x.name === name);
     if (!p) throw new PanelError(`no project named "${name}"`);
     return p;
   }

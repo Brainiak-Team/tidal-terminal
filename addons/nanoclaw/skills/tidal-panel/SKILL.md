@@ -1,6 +1,6 @@
 ---
 name: tidal-panel
-description: Keep a Tidal Terminal project panel current. Use in any chat that belongs to a Tidal project (the project has a folder under /workspace/extra/projects) when a reply settles, finishes, blocks or changes something worth showing, or when asked to add, change or remove a slot.
+description: Keep a Tidal Terminal project panel current. Use in any chat that belongs to a Tidal project (the project has a folder under /workspace/extra/projects), and in your own one-to-one standing chat with the user in Tidal, when a reply settles, finishes, blocks or changes something worth showing, or when asked to add, change or remove a slot.
 ---
 
 # Project panel
@@ -8,6 +8,10 @@ description: Keep a Tidal Terminal project panel current. Use in any chat that b
 The panel beside a project chat is drawn from Markdown files you write. One file is one slot:
 
 `/workspace/extra/projects/<Project>/panel/<name>.md`
+
+Your standing chat (one-to-one, no project) has its own panel, seen by you and the user only. `_access.md` in
+`/workspace/extra/projects` names its folder: `_standing/<you>/panel/`. Use it for what that chat settles, not for a project's
+state. Only slot files are kept there.
 
 Write the file; the server draws it within seconds. Never write HTML.
 

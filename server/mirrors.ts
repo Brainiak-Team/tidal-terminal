@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { chmodLock, type MirrorLock } from "./mirror-lock.ts";
-import { slotFile } from "./panel-path.ts";
+import { isStanding, PANEL_DIR, slotFile, standingProject } from "./panel-path.ts";
 import type { Author, Project, ProjectStore } from "./projects.ts";
 import type { Db } from "./state.ts";
 import type { SwitchState, SwitchStore } from "./switches.ts";
@@ -113,7 +113,7 @@ export class Mirrors {
   turnEnd(agent: string): SyncResult {
     const result: SyncResult = { committed: [], queued: [], reset: [], copiedOut: [], cleared: [] };
     const held = this.held(agent);
-    const projects = this.store.list();
+    const projects = this.projects(agent);
     const tightened = new Set(this.switches.tightened(agent));
     this.unlockAll(agent, held);
 
@@ -290,13 +290,18 @@ export class Mirrors {
 
   // ── internals ──
 
+  /** Every project, and the folder behind this agent's own standing panel (PRD D69), which no other agent receives. */
+  private projects(agent: string): Project[] { return [...this.store.list(), standingProject(agent)]; }
+
   private held(agent: string): Map<string, Held> {
-    const projects = this.store.list();
+    const projects = this.projects(agent);
     const out = new Map<string, Held>();
     for (const [name, state] of this.switches.forAgent(agent)) {
       const project = projects.find((p) => p.name === name);
       if (project) out.set(name, { project, state });
     }
+    const own = standingProject(agent);
+    out.set(own.name, { project: own, state: "direct" });
     return out;
   }
 
@@ -340,7 +345,7 @@ export class Mirrors {
     const head = this.headBlobs();
     const clean: string[] = [];
     const conflicts = new Map<string, QueueFile[]>();
-    const projects = this.store.list();
+    const projects = this.projects(agent);
     for (const path of paths) {
       const rec = this.record(agent, path);
       const base = rec?.hash ?? null;
@@ -381,7 +386,7 @@ export class Mirrors {
   /** Copies the repo's committed state out to the agent's held projects (not Off). Pending or changed files are kept. */
   private copyOut(agent: string, held: Map<string, Held>, result: SyncResult): void {
     const head = this.headBlobs();
-    const projects = this.store.list();
+    const projects = this.projects(agent);
     const restoreRejected = this.db.prepare("SELECT id, files, note FROM queue_items WHERE agent = ? AND status = 'rejected'").all(agent) as Array<{ id: number; files: string; note: string | null }>;
     for (const r of restoreRejected) {
       const files = JSON.parse(r.files) as QueueFile[];
@@ -519,7 +524,7 @@ export class Mirrors {
   private lockAll(agent: string): void {
     const root = this.dir(agent);
     mkdirSync(root, { recursive: true });
-    const projects = this.store.list();
+    const projects = this.projects(agent);
     for (const [name, state] of this.switches.forAgent(agent)) {
       const p = projects.find((x) => x.name === name);
       if (!p || !LOCKED.has(state)) continue;
@@ -536,17 +541,20 @@ export class Mirrors {
   writeAccess(agent: string): void {
     const root = this.dir(agent);
     mkdirSync(root, { recursive: true });
-    const projects = this.store.list();
+    const projects = this.projects(agent);
     const rows = [...this.switches.forAgent(agent)].filter(([, st]) => st !== "off").map(([name, st]) => {
       const p = projects.find((x) => x.name === name);
       return p ? `| ${p.path} | ${STATE_TEXT[st]} |` : null;
     }).filter((r): r is string => r !== null);
+    const own = `${standingProject(agent).path}/${PANEL_DIR}/`;
     const text = [
       "# Project access",
       "",
       "Written by Tidal Terminal. Do not edit (this file is read-only).",
       "",
       rows.length ? "| Folder | Access |\n| --- | --- |\n" + rows.join("\n") : "No projects are shared with you.",
+      "",
+      `Your standing chat's panel: \`${own}\`, one Markdown file per slot. Nothing else in that folder is kept.`,
       "",
       "Direct: your edits are committed at the end of your turn. Approval: your edits wait for review. Read-only: edits are not kept.",
       "",
@@ -593,13 +601,13 @@ export class Mirrors {
   }
 }
 
-/** The deepest project whose folder holds `path` (updates win over their parent). */
+/** The deepest project whose folder holds `path` (updates win over their parent). A standing folder owns its slots, nothing else. */
 export function ownerOf(path: string, projects: Project[]): Project | undefined {
   let best: Project | undefined;
   for (const p of projects) {
     if (path.startsWith(`${p.path}/`) && (!best || p.path.length > best.path.length)) best = p;
   }
-  return best;
+  return best && isStanding(best.name) && slotFile(best, path) === null ? undefined : best;
 }
 
 /** Files under `dir`, relative, "/"-separated. Symlinks are skipped. */

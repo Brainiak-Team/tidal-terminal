@@ -43,6 +43,7 @@ beforeAll(async () => {
   const chats = new ChatStore(db, control, switches, store);
   await chats.create("Tidal Terminal", "alleniak", "Build");
   panel = new PanelStore(db, store);
+  panel.standing = () => ["alleniak"];
   bridge = new Bridge();
   bridge.add(new IdentityBridge("work", new ManagedDaemon({ bin: FAKE_BIN, home: t.home, profile: "work", backoffMs: 100 }), new Settings(db)));
   app = await buildApp({ config, db, bridge, metrics: new Metrics(db), status: new FakeStatus(), webDir: resolve(import.meta.dirname, "../../web/dist"), switches: { store, switches, chats, panel } });
@@ -181,6 +182,32 @@ describe("project panel (0.5.0)", () => {
     await phone.waitForSelector('[data-testid="spec"]');
     await new Promise((r) => setTimeout(r, 400));
     await phone.screenshot({ path: `${OUT}/spec-phone.png` });
+    await phone.close();
+  });
+
+  it("standing chat: the agent card heads its own panel, with no project tabs or files", async () => {
+    const page = await open(1440, 1000);
+    await page.evaluate(() => localStorage.setItem("tidal.agent", "alleniak"));
+    await page.reload({ waitUntil: "networkidle0" });
+    const own = join(store.root, "_standing", "alleniak", "panel");
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, "next.md"), "---\ntitle: Next steps\nkind: checklist\n---\n- [ ] Read the brief\n");
+    panel.agentCommit("alleniak", ["_standing/alleniak/panel/next.md"]);
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="slot"]').length === 1);
+    expect(await page.$eval('[data-testid="panel"]', (e) => e.getAttribute("aria-label"))).toBe("alleniak panel");
+    expect(await page.$eval('[data-testid="agent-projects"]', (e) => e.textContent)).toBe("Tidal Terminaldirect");
+    expect(await page.$$(".pn-tabs, [data-testid=shelf]")).toHaveLength(0);
+    await page.$eval('[data-testid="slot"] [role=checkbox]', (b) => (b as HTMLElement).click());
+    await until(() => readFileSync(join(own, "next.md"), "utf8").includes("- [x] Read"), 5000, "ticked");
+    await page.screenshot({ path: `${OUT}/standing.png` });
+    await page.close();
+    const phone = await open(390, 844, true);
+    await phone.evaluate(() => localStorage.setItem("tidal.agent", "alleniak"));
+    await phone.reload({ waitUntil: "networkidle0" });
+    await phone.click('[data-testid="panel-toggle"]');
+    await phone.waitForSelector('[data-testid="agent-projects"]');
+    await new Promise((r) => setTimeout(r, 400));
+    await phone.screenshot({ path: `${OUT}/standing-phone.png` });
     await phone.close();
   });
 

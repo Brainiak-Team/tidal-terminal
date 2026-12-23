@@ -396,6 +396,8 @@ button.badge{border:0;cursor:pointer;font-family:inherit;line-height:inherit;col
 .projects-panel .carry label{margin:0;display:flex;flex-direction:row;align-items:center;gap:8px;min-height:32px}.carry label span{flex:1}.carry input{width:auto}
 .builds{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:4px 18px}.builds legend{padding:0}.projects-panel .builds label{margin:0;display:flex;flex-direction:row;align-items:center;gap:8px;min-height:32px}.builds input{width:auto}
 /* 0.5.0 part 3: files */
+.pn-access{list-style:none;margin:0;padding:0 18px 12px;display:flex;flex-direction:column;gap:4px;font-size:13px}.pn-access li{display:flex;justify-content:space-between;gap:10px}.pn-access span{overflow-wrap:anywhere}
+.pn-head>.glyph{flex:none}.pn-head>.glyph+div{flex:1;min-width:0}
 .pn-tabs{display:flex;gap:4px;padding:0 14px 8px}
 .pn-tabs button{min-height:32px;padding:4px 14px;border-radius:999px;background:none;color:var(--ink-2);font-size:13px}.pn-tabs button[aria-pressed=true]{background:var(--raise);color:var(--ink);font-weight:600}
 .app.compact .pn-tabs button{min-height:44px}

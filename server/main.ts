@@ -71,6 +71,7 @@ if (config.projects.dir) {
   // 0.4.0 P2: header switches (D9) and agent mirrors (D1–D8), driven by turn ends and outside commits (D3, D15).
   switches = new SwitchStore(db, () => store.list());
   panel = new PanelStore(db, store);
+  panel.standing = () => config.standing.agents.map((a) => a.id);
   // 0.4.0 P3 D1: project chats, opened from the work identity, wired through NanoClaw.
   if (config.standing.identity) {
     const agentOf = (id: string) => config.standing.agents.find((a) => a.id === id);
