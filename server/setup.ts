@@ -39,8 +39,8 @@ export function cliMounts(group: (agent: string) => string | undefined, bin = "n
   };
 }
 
-/** How long after a failed request the next one goes out by itself (0.5.1). */
-const RETRY_MS = 5 * 60_000;
+/** How long after a request has failed (or gone unanswered) the next one goes out by itself (0.5.1). */
+export const RETRY_MS = 85_000;
 
 export type MountState = "none" | "requested" | "restart" | "ready";
 
@@ -92,11 +92,15 @@ export class MountSetup extends EventEmitter {
   private ask(agent: string): Promise<void> {
     const running = this.asking.get(agent);
     if (running) return running;
-    this.asked.set(agent, this.now());
     const p = (async () => {
       if (await this.control.has(agent)) this.set(agent, "ready"); // mounted earlier (by hand or a past add): no restart
       else { await this.control.request(agent, this.hostDir(agent)); this.set(agent, "requested"); }
-    })().finally(() => this.asking.delete(agent));
+    })().catch((err) => {
+      // Counted from the failure, not the start: a request that got no answer may still be in progress.
+      this.asked.set(agent, this.now());
+      setTimeout(() => void this.advanceAll(), RETRY_MS).unref();
+      throw err;
+    }).finally(() => this.asking.delete(agent));
     this.asking.set(agent, p);
     return p;
   }
