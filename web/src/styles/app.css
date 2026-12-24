@@ -9,6 +9,21 @@ button:disabled:hover{background:var(--raise)}
 .link:hover{background:none;color:var(--ink)}
 .empty{margin:auto;text-align:center}
 
+/* scroll bars (0.5.1): slim, shown while in use (lib/scrollbars.ts). Mouse screens only: phones have their own. */
+@property --sb{syntax:"<color>";inherits:true;initial-value:transparent}
+[data-sb]{--sb:transparent;transition:--sb .35s}
+[data-sb=on]{--sb:color-mix(in srgb,var(--signal) 45%,var(--line-hi))}
+@media (hover:hover) and (pointer:fine){
+  ::-webkit-scrollbar{width:9px;height:9px;background:transparent}
+  ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+  ::-webkit-scrollbar-button{display:none}
+  ::-webkit-scrollbar-thumb{background:transparent;border:2px solid transparent;border-radius:999px;background-clip:padding-box;min-height:36px}
+  [data-sb]::-webkit-scrollbar-thumb{background-color:var(--sb)}
+  .msgs::-webkit-scrollbar-track{margin-bottom:var(--sb-clear,0px)}
+  .chat:has(.composer.touch) .msgs{--sb-clear:var(--glow-h,0px)}
+  @supports not selector(::-webkit-scrollbar){*{scrollbar-width:thin;scrollbar-color:transparent transparent}[data-sb=on]{scrollbar-color:var(--sb) transparent}}
+}
+
 /* ---- laptop grid: strip | side | chat (Projects and Panel are hidden until release 2) ---- */
 .app{height:var(--view-h,100dvh);top:var(--view-top,0);position:relative}
 .app.wide{display:grid;grid-template-columns:76px 236px minmax(0,1fr);gap:10px;padding:10px}
@@ -29,7 +44,7 @@ button:disabled:hover{background:var(--raise)}
 
 /* strip (D22, D23, HTML 13) */
 .strip{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 0;overflow:auto}
-.strip .slot{display:flex;flex-direction:column;align-items:center;gap:6px}
+.strip .ag-cell{display:flex;flex-direction:column;align-items:center;gap:6px}
 .ag{display:flex;flex-direction:column;align-items:center;gap:5px;padding:7px 4px;border-radius:var(--rr);width:66px;background:none;touch-action:none;user-select:none}
 .ag:hover{background:color-mix(in srgb,var(--signal) 8%,transparent)}
 .ag small{font:10px var(--mono);color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis}

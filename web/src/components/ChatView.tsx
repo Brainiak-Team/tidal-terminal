@@ -52,6 +52,17 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
     return () => ro.disconnect();
   }, [touch, chatKey, project?.archived, project?.frozen]);
 
+  // 0.5.1: the list's scroll bar ends just above the corner glow, which reaches 70% of its radius (140px with a gap).
+  useLayoutEffect(() => {
+    const el = section.current, msgs = list.current;
+    if (touch || !el || !msgs || typeof ResizeObserver === "undefined") return;
+    const clear = () => msgs.style.setProperty("--sb-clear", `${Math.max(0, Math.ceil(140 - (el.getBoundingClientRect().bottom - msgs.getBoundingClientRect().bottom)))}px`);
+    const ro = new ResizeObserver(clear);
+    clear();
+    ro.observe(msgs);
+    return () => { ro.disconnect(); msgs.style.removeProperty("--sb-clear"); };
+  }, [touch]);
+
   const chosen = useMemo(() => {
     const out = new Map<string, string>();
     for (const m of messages) {
