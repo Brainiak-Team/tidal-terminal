@@ -43,4 +43,22 @@ describe("mount setup (0.4.0 P2 D12, D13)", () => {
     expect(f.calls).toEqual(["request regalis /m/regalis", "restart regalis", "request lignorum /m/lignorum", "restart lignorum"]);
     await expect(s.restartNow("lignorum")).rejects.toThrow(/no restart/);
   });
+
+  it("0.5.1: a failed request goes out again by itself, five minutes apart, once at a time", async () => {
+    const f = fake();
+    let down = true, clock = 0;
+    const ask = f.control.request;
+    f.control.request = async (a, dir) => { await ask(a, dir); if (down) throw new Error("no"); };
+    const s = new MountSetup(openDb(":memory:"), f.control, new FakeStatus(), (a) => `/m/${a}`, () => clock);
+    s.wanted = () => ["regalis"];
+    await expect(s.ensure("regalis")).rejects.toThrow("no");
+    await s.advanceAll();
+    expect(f.calls).toHaveLength(1);
+    down = false;
+    clock += 5 * 60_000;
+    await Promise.all([s.advanceAll(), s.advanceAll()]);
+    expect(f.calls).toHaveLength(2);
+    expect(s.state("regalis")).toBe("requested");
+    s.wanted = () => [];
+  });
 });

@@ -39,6 +39,9 @@ export function cliMounts(group: (agent: string) => string | undefined, bin = "n
   };
 }
 
+/** How long after a failed request the next one goes out by itself (0.5.1). */
+const RETRY_MS = 5 * 60_000;
+
 export type MountState = "none" | "requested" | "restart" | "ready";
 
 /**
@@ -53,6 +56,10 @@ export class MountSetup extends EventEmitter {
   private readonly hostDir: (agent: string) => string;
   private readonly now: () => number;
   onError?: (err: unknown) => void;
+  /** Agents switched on for any project: one with no mount state had its request fail, and is asked for again (0.5.1). */
+  wanted: () => string[] = () => [];
+  private readonly asked = new Map<string, number>();
+  private readonly asking = new Map<string, Promise<void>>();
 
   constructor(db: Db, control: MountControl, status: StatusSource, hostDir: (agent: string) => string, now: () => number = Date.now) {
     super();
@@ -76,12 +83,22 @@ export class MountSetup extends EventEmitter {
   /** Called on "+": nothing if ready; otherwise check, request if missing, and move on as far as possible. */
   async ensure(agent: string): Promise<MountState> {
     if (this.state(agent) === "ready") return "ready";
-    if (this.state(agent) === "none") {
-      if (await this.control.has(agent)) this.set(agent, "ready"); // mounted earlier (by hand or a past add): no restart
-      else { await this.control.request(agent, this.hostDir(agent)); this.set(agent, "requested"); }
-    }
+    if (this.state(agent) === "none") await this.ask(agent);
     await this.advance(agent);
     return this.state(agent);
+  }
+
+  /** One request at a time per agent, so NanoClaw never gets two for one mount. */
+  private ask(agent: string): Promise<void> {
+    const running = this.asking.get(agent);
+    if (running) return running;
+    this.asked.set(agent, this.now());
+    const p = (async () => {
+      if (await this.control.has(agent)) this.set(agent, "ready"); // mounted earlier (by hand or a past add): no restart
+      else { await this.control.request(agent, this.hostDir(agent)); this.set(agent, "requested"); }
+    })().finally(() => this.asking.delete(agent));
+    this.asking.set(agent, p);
+    return p;
   }
 
   /** "Restart now" (D13): cuts a turn in progress off. */
@@ -94,6 +111,10 @@ export class MountSetup extends EventEmitter {
   /** Polled from the sweep and on status changes: approved mounts move to restart; idle agents restart. */
   async advanceAll(): Promise<void> {
     const rows = this.db.prepare("SELECT agent FROM agent_mounts WHERE state != 'ready'").all() as Array<{ agent: string }>;
+    const failed = this.wanted().filter((a) => this.state(a) === "none" && this.now() - (this.asked.get(a) ?? -Infinity) >= RETRY_MS);
+    for (const agent of failed) {
+      try { await this.ask(agent); } catch (err) { this.onError?.(err); }
+    }
     for (const r of rows) {
       try { await this.advance(r.agent); } catch (err) { this.onError?.(err); }
     }
