@@ -246,6 +246,9 @@ button:disabled:hover{background:var(--raise)}
 .ph-switch{border:1px solid var(--line);border-radius:var(--rr);padding:8px;display:flex;flex-direction:column;gap:6px;min-width:150px}
 .ph-agent{font-family:var(--mono,monospace)}
 .ph-setup{color:var(--ink-2);font-size:13px;max-width:200px}
+.ph-failed{display:flex;flex-direction:column;align-items:flex-start;gap:6px;font-size:13px;color:var(--ink)}
+.ph-failed span{display:flex;align-items:center;gap:6px}
+.ph-failed .alert-tri,.gear-alert{color:var(--danger,#c44)}
 .ph-error{color:var(--danger,#c44);font-size:13px}
 .ph-confirm{border:1px solid var(--line);border-radius:var(--rr);padding:12px;display:flex;flex-direction:column;gap:8px;background:var(--ground)}
 .ph-confirm p{margin:0;font-size:13px}
@@ -268,6 +271,7 @@ button:disabled:hover{background:var(--raise)}
 .tree .menu-list.up{top:auto;bottom:26px}
 .tree .gear{position:relative}
 .tree .gear-dot{position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:var(--signal)}
+.tree .gear-alert{position:absolute;top:-1px;right:-1px;line-height:0}
 .tree .menu-list button{background:none;text-align:left;padding:6px 10px;border-radius:6px;color:var(--ink)}
 .tree .menu-list button:hover{background:var(--raise)}
 .tree details.arch summary{font-size:11.5px;padding:4px 8px;cursor:pointer}

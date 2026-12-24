@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { api, type AgentView, type HeaderProject, type SidebarChat, type SidebarData, type ApprovalItem } from "../lib/api.ts";
 import { statusLabel } from "../lib/glyphs.ts";
 import { Glyph } from "./Glyph.tsx";
+import { AlertTriangle } from "./AlertTriangle.tsx";
 import { ProjectHeader } from "./ProjectHeader.tsx";
 import { Promote } from "./Promote.tsx";
 
@@ -96,6 +97,7 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
     </div>
   );
 
+  const failedIn = (p: string) => projects.find((x) => x.name === p)?.switches.some((s) => s.mount === "failed" && s.state !== "off") ?? false;
   const projectRow = (p: string, update = false, isArchived = false) => {
     const r = rollup(p);
     const open = !folded[p];
@@ -109,7 +111,7 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
             <span className="caret">{open ? "▾" : "▸"}</span><span className="pc-name">{p}</span>{profile && <span className="tag" title={profile}>{profile.split(" ")[0]}</span>}
             {!open && r.unread && <i className="dot" aria-label="unread" />}{!open && r.waiting && <i className="wait" aria-label="waiting">…</i>}
           </button>
-          {!isArchived && <button className="ib gear" title="Agents and access" aria-label={`Switches for ${p}`} onClick={() => setDialog({ kind: "switches", project: p })} data-testid={`gear-${p}`}>⚙{approvals.some((i) => i.project === p) && <i className="gear-dot" aria-label="approvals waiting" data-testid={`gear-dot-${p}`} />}</button>}
+          {!isArchived && <button className="ib gear" title="Agents and access" aria-label={`Switches for ${p}`} onClick={() => setDialog({ kind: "switches", project: p })} data-testid={`gear-${p}`}>⚙{failedIn(p) ? <i className="gear-alert" role="img" aria-label="an agent failed to connect" data-testid={`gear-alert-${p}`}><AlertTriangle size={12} /></i> : approvals.some((i) => i.project === p) && <i className="gear-dot" aria-label="approvals waiting" data-testid={`gear-dot-${p}`} />}</button>}
           <Menu items={isArchived
             ? [["Unarchive", () => flip(`p:${p}`, false, () => api.projectAction(p, "unarchive"))], ["Delete…", () => void askDelete(p)]]
             : [["New chat…", () => setDialog({ kind: "new-chat", project: p })], ["Rename…", () => setDialog({ kind: "rename-project", project: p })],

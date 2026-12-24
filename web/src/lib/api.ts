@@ -99,6 +99,7 @@ export const api = {
   renameProject: (project: string, name: string) => call<SidebarData>(`/api/projects/${encodeURIComponent(project)}/name`, json("PUT", { name })),
   deleteImpact: (project: string) => call<{ updates: string[]; chats: string[] }>(`/api/projects/${encodeURIComponent(project)}/delete-impact`),
   deleteProject: (project: string, confirm: string) => call<SidebarData>(`/api/projects/${encodeURIComponent(project)}`, json("DELETE", { confirm })),
+  connect: (agent: string) => call<{ projects: HeaderProject[] }>(`/api/agents/${encodeURIComponent(agent)}/connect`, json("POST", {})),
   restartNow: (agent: string) => call<{ projects: HeaderProject[] }>(`/api/agents/${encodeURIComponent(agent)}/restart-now`, json("POST", {})),
 };
 

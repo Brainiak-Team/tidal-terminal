@@ -29,6 +29,9 @@ let t: ReturnType<typeof tempHome>, app: FastifyInstance, bridge: Bridge, proxy:
 let switches: SwitchStore;
 let chats: ChatStore;
 let guests: GuestStore;
+let setup: MountSetup;
+let clock = 0; // for the 1:25 between tries
+let refuse = false;
 let db: ReturnType<typeof openDb>;
 let mirrors: Mirrors;
 let pstore: ProjectStore;
@@ -53,7 +56,8 @@ beforeAll(async () => {
   store.create("Tidal Terminal", { body: "x" });
   store.create("0.4.0 Projects", { parent: "Tidal Terminal" });
   switches = new SwitchStore(db, () => store.list());
-  const setup = new MountSetup(db, { has: async (a) => mounted.has(a), request: async () => {}, restart: async () => {} }, status, (a) => `/m/${a}`);
+  setup = new MountSetup(db, { has: async (a) => mounted.has(a), request: async () => { if (refuse) throw new Error("refused: secret detail"); }, restart: async () => {} }, status, (a) => `/m/${a}`, () => Date.now() + clock);
+  setup.wanted = () => switches.list("Tidal Terminal").filter((s) => s.state !== "off").map((s) => s.agent);
   for (const a of ["alleniak", "regalis", "picta"]) { switches.add("Tidal Terminal", a); await setup.ensure(a); }
   switches.set("Tidal Terminal", "alleniak", "direct");
   switches.set("Tidal Terminal", "picta", "readonly");
@@ -335,6 +339,49 @@ describe("project header (0.4.0 P2 T11)", () => {
     expect(box.up).toBe(true);
     expect(box.bottom).toBeLessThanOrEqual(box.h);
     await page.screenshot({ path: `${OUT}/p3-menu-up.png` });
+    await page.close();
+  }, 60_000);
+
+  it("0.5.1: setting up shows on the agent's box; three failed tries show a triangle and Try now", async () => {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1280, height: 900 });
+    refuse = true;
+    mounted.delete("lignorum");
+    db.prepare("DELETE FROM agent_mounts WHERE agent = 'lignorum'").run();
+    if (switches.state("Tidal Terminal", "lignorum") !== null) switches.remove("Tidal Terminal", "lignorum");
+    await page.goto(base, { waitUntil: "networkidle0" });
+    const gear = '[data-testid="gear-Tidal Terminal"]', alert = '[data-testid="gear-alert-Tidal Terminal"]';
+    const box = '[data-testid="ph-lignorum"]', failed = '[data-testid="ph-failed-lignorum"]', settingUp = '[data-testid="ph-setup-lignorum"]';
+    await page.click(gear);
+    await page.click('[data-testid="ph-add"]');
+    await page.click('[data-testid="ph-pick-lignorum"]');
+    await page.waitForSelector(settingUp);
+    expect(await page.$(failed)).toBeNull();
+    expect(await page.$(".ph-error")).toBeNull();
+    const fail = async () => { clock += 85_000; await setup.advanceAll(); };
+    await fail();
+    expect(await page.$(alert)).toBeNull();
+    await fail();
+    await page.waitForSelector(failed);
+    await page.waitForSelector(alert);
+    expect(await text(page, box)).toContain("Failed to connect");
+    expect(await text(page, box)).not.toContain("refused");
+    await page.screenshot({ path: `${OUT}/051-failed.png` });
+    await page.$$eval("button", (els) => (els.find((e) => e.textContent === "Done") as HTMLElement).click());
+    await page.waitForSelector(failed, { hidden: true });
+    await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 4 });
+    await (await page.$('[data-testid="project-Tidal Terminal"] .prow'))!.screenshot({ path: `${OUT}/051-gear.png` });
+    await page.click(gear);
+    await page.waitForSelector(failed);
+    await page.click('[data-testid="ph-try-lignorum"]');
+    await page.waitForSelector(settingUp);
+    await page.waitForSelector(alert, { hidden: true });
+    await fail(); await fail();
+    await page.waitForSelector(failed);
+    refuse = false;
+    await page.click('[data-testid="ph-try-lignorum"]');
+    await until(async () => /waiting for approval/.test(await text(page, box) ?? ""), 5000, "requested");
+    expect(await page.$(alert)).toBeNull();
     await page.close();
   }, 60_000);
 });
