@@ -2,7 +2,10 @@ import type { Mirrors, QueueItem } from "./mirrors.ts";
 import type { FastifyInstance } from "fastify";
 import { ChatError, type ChatStore } from "./chats.ts";
 import { GuestError, type GuestStore } from "./guests.ts";
+import { registerPanelRoutes } from "./panel-api.ts";
+import type { PanelStore } from "./panel.ts";
 import { ProjectError, type ProjectStore } from "./projects.ts";
+import { specLabel } from "./spec-doc.ts";
 import type { MountSetup, MountState } from "./setup.ts";
 import type { StatusSource } from "./standing.ts";
 import { isState, SwitchError, type Switch, type SwitchStore } from "./switches.ts";
@@ -20,10 +23,12 @@ export interface SwitchDeps {
   guests?: GuestStore;
   /** 0.4.0 P5: the approval queue and conflicts. */
   mirrors?: Mirrors;
+  /** 0.5.0: project panels. */
+  panel?: PanelStore;
 }
 
 export interface HeaderSwitch extends Switch { mount: MountState; working: boolean }
-export interface HeaderProject { name: string; path: string; parent: string | null; switches: HeaderSwitch[] }
+export interface HeaderProject { name: string; path: string; parent: string | null; /** 0.5.0: set once promoted, e.g. "Spec · Patch". */ profile?: string; switches: HeaderSwitch[] }
 
 /** D11 frozen-chat flag for P3: an agent's chats in a project freeze while it is Off there or out of the header. */
 export function chatsFrozen(switches: SwitchStore, project: string, agent: string): boolean {
@@ -50,6 +55,7 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
     name: p.name,
     path: p.path,
     parent: p.parent ?? null,
+    ...(deps.panel?.category(p.name) ? { profile: specLabel(deps.panel.category(p.name)!) } : {}),
     switches: switches.list(p.name).map((s) => ({ ...s, mount: setup?.state(s.agent) ?? "ready", working: status.working(s.agent) })),
   }));
   const fail = (err: unknown) => {
@@ -63,12 +69,14 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
   app.get("/api/projects", async () => ({ projects: view(), agents: agents() }));
   if (chats) registerChatRoutes(app, chats, fail);
   if (chats && guests) registerGuestRoutes(app, chats, guests, fail);
+  if (deps.panel) registerPanelRoutes(app, deps.panel, changed);
   if (deps.mirrors) registerApprovalRoutes(app, deps.mirrors, changed);
   /** D8: a new project or update; it lands at the end of the order with no agents. */
   app.post<{ Body: { name?: unknown; parent?: unknown } }>("/api/projects", async (req) => run(() => {
     const parent = typeof req.body?.parent === "string" && req.body.parent ? store.list().find((p) => p.name === req.body.parent && !p.parent) : undefined;
     if (req.body?.parent && !parent) throw new ProjectError("an update goes under a top-level project");
-    store.create(typeof req.body?.name === "string" ? req.body.name : "", { parent: parent?.path });
+    const made = store.create(typeof req.body?.name === "string" ? req.body.name : "", { parent: parent?.path });
+    deps.panel?.forget(made.name);
   }));
 
   /** What a confirmation must name before Off or remove (D11, D14): owned chats and, for removal, child projects left. */

@@ -1,13 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { STANDING_DIR } from "./panel-path.ts";
 
 /**
  * Project store (0.4.0 P1). `Tidal Projects/` is its own git repo (PRD D38, D39); each project is a folder named by its
  * display name (P1 D4) holding `_project.md`, whose frontmatter is the record (P1 D1). Updates nest one level inside
  * their parent's folder (P1 D5). The server is the only git user; its own commits carry the author given here.
  */
-
 export const RECORD = "_project.md";
 export const SERVER_AUTHOR = { name: "Tidal Terminal", email: "tidal@localhost" };
 export const OBSIDIAN_AUTHOR = { name: "Obsidian", email: "obsidian@localhost" };
@@ -39,7 +39,7 @@ export function checkName(name: string): string | null {
   if (n.length > 120) return "the name is longer than 120 characters";
   if (/[/\\:*?"<>|\u0000-\u001f]/.test(n)) return "the name contains a path character (/ \\ : * ? \" < > |)";
   if (n.startsWith(".")) return "the name cannot start with a dot";
-  if (n === RECORD) return "the name is reserved";
+  if (n === RECORD || n.toLowerCase() === STANDING_DIR) return "the name is reserved";
   return null;
 }
 
@@ -104,6 +104,7 @@ export class ProjectStore {
     const tops = new Map<string, Project>();
     const children: Array<{ path: string; record: ProjectRecord; folderParent: string }> = [];
     for (const dir of this.folders("")) {
+      if (dir === STANDING_DIR) continue;
       const record = this.readRecord(dir);
       if (!record) continue;
       if (record.parent) { flagged.push({ path: dir, reason: `a top-level folder names parent "${record.parent}"; updates sit inside their parent's folder` }); continue; }
@@ -234,7 +235,7 @@ export class ProjectStore {
   }
 
   git(args: string[]): string {
-    return execFileSync("git", ["-C", this.root, "-c", "core.quotepath=off", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return execFileSync("git", ["-C", this.root, "-c", "core.quotepath=off", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 });
   }
 
   private commit(pathspec: string[], message: string, author: Author): void {

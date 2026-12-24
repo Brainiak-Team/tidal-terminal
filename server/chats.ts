@@ -250,7 +250,9 @@ export class ChatStore extends EventEmitter {
     const renamed = this.projects.rename(p.path, to);
     this.switches.renameProject(project, renamed.name);
     this.db.transaction(() => {
-      for (const t of ["project_chats", "sidebar_order", "archived_projects", "guest_channels", "guest_calls"]) {
+      // Rows that a project of the new name left when its folder was deleted by hand would block the move.
+      if (renamed.name !== project) for (const t of ["sidebar_order", "archived_projects", "panel_slots", "panel_settings"]) this.db.prepare(`DELETE FROM ${t} WHERE project = ?`).run(renamed.name);
+      for (const t of ["project_chats", "sidebar_order", "archived_projects", "guest_channels", "guest_calls", "panel_slots", "panel_settings"]) {
         this.db.prepare(`UPDATE ${t} SET project = ? WHERE project = ?`).run(renamed.name, project);
       }
     })();
@@ -279,6 +281,8 @@ export class ChatStore extends EventEmitter {
       for (const name of family) {
         this.db.prepare("DELETE FROM sidebar_order WHERE project = ?").run(name);
         this.db.prepare("DELETE FROM archived_projects WHERE project = ?").run(name);
+        this.db.prepare("DELETE FROM panel_slots WHERE project = ?").run(name);
+        this.db.prepare("DELETE FROM panel_settings WHERE project = ?").run(name);
       }
     })();
     this.changed();

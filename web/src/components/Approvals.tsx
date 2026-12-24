@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type ApprovalItem, type MergeView } from "../lib/api.ts";
+import { projectLabel } from "../../../server/panel-path.ts";
 
 /** 0.4.0 P5: the global Approvals tab (D2): grouped by agent, project filter, conflicts first (D4). */
 export function Approvals({ items, project: initial = "", onItems, onClose, onError }: { items: ApprovalItem[]; project?: string; onItems: (i: ApprovalItem[]) => void; onClose: () => void; onError: (e: string) => void }) {
@@ -49,7 +50,7 @@ function Item({ item, run, onConflict }: { item: ApprovalItem; run: (fn: () => P
   const conflict = item.kind === "conflict";
   return (
     <div className={`ap-item${conflict ? " conflict" : ""}`} data-testid={`ap-item-${item.id}`}>
-      <div className="ap-meta">{conflict ? "⚠ Conflict" : item.reason === "ignore-file" ? "Ignore list" : "Turn"} · {item.project} · {new Date(item.at).toLocaleString()}</div>
+      <div className="ap-meta">{conflict ? "⚠ Conflict" : item.reason === "ignore-file" ? "Ignore list" : "Turn"} · {projectLabel(item.project)} · {new Date(item.at).toLocaleString()}</div>
       <ul>
         {item.files.map((f) => (
           <li key={f.path}>

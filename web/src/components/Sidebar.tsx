@@ -4,6 +4,7 @@ import { api, type AgentView, type HeaderProject, type SidebarChat, type Sidebar
 import { statusLabel } from "../lib/glyphs.ts";
 import { Glyph } from "./Glyph.tsx";
 import { ProjectHeader } from "./ProjectHeader.tsx";
+import { Promote } from "./Promote.tsx";
 
 
 type Dialog =
@@ -13,7 +14,8 @@ type Dialog =
   | { kind: "delete-project"; project: string; updates: string[]; chats: string[] }
   | { kind: "rename-chat"; chat: SidebarChat }
   | { kind: "delete-chat"; chat: SidebarChat }
-  | { kind: "switches"; project: string };
+  | { kind: "switches"; project: string }
+  | { kind: "promote"; project: string };
 
 /**
  * 0.4.0 P3 sidebar (mockup 1): standing chats, then projects in Mainiak's drag order (D3). A project row folds; inside
@@ -81,19 +83,21 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
   const projectRow = (p: string, update = false, isArchived = false) => {
     const r = rollup(p);
     const open = !folded[p];
+    const profile = projects.find((x) => x.name === p)?.profile;
     return (
       <div key={p} className={`proj${update ? " upd" : ""}`} draggable={!update && !isArchived} onDragStart={(e) => { e.dataTransfer?.setData("text/plain", p); setDragging(p); }} onDragEnd={() => setDragging(null)}
         onContextMenu={(e) => e.preventDefault()}
         onDragOver={(e) => { if (!update && dragging) e.preventDefault(); }} onDrop={() => drop(p)} data-testid={`project-${p}`}>
         <div className="c prow">
           <button className="nm" onClick={() => fold(p)} aria-expanded={open}>
-            <span className="caret">{open ? "▾" : "▸"}</span><span className="pc-name">{p}</span>
+            <span className="caret">{open ? "▾" : "▸"}</span><span className="pc-name">{p}</span>{profile && <span className="tag" title={profile}>{profile.split(" ")[0]}</span>}
             {!open && r.unread && <i className="dot" aria-label="unread" />}{!open && r.waiting && <i className="wait" aria-label="waiting">…</i>}
           </button>
           {!isArchived && <button className="ib gear" title="Agents and access" aria-label={`Switches for ${p}`} onClick={() => setDialog({ kind: "switches", project: p })} data-testid={`gear-${p}`}>⚙{approvals.some((i) => i.project === p) && <i className="gear-dot" aria-label="approvals waiting" data-testid={`gear-dot-${p}`} />}</button>}
           <Menu items={isArchived
             ? [["Unarchive", () => void run(() => api.projectAction(p, "unarchive"))], ["Delete…", () => void askDelete(p)]]
             : [["New chat…", () => setDialog({ kind: "new-chat", project: p })], ["Rename…", () => setDialog({ kind: "rename-project", project: p })],
+               ...(projects.find((x) => x.name === p)?.profile ? [] : [["Promote…", () => setDialog({ kind: "promote", project: p })] as [string, () => void]]),
                ...(update ? [] : [
                  ...(order.indexOf(p) > 0 ? [["Move up", () => move(p, -1)] as [string, () => void]] : []),
                  ...(order.indexOf(p) >= 0 && order.indexOf(p) < order.length - 1 ? [["Move down", () => move(p, 1)] as [string, () => void]] : []),
@@ -130,7 +134,7 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
         </>}
       </div>
       <div className="foot">{foot}</div>
-      {dialog && <SidebarDialog dialog={dialog} projects={projects} allAgents={allAgents} onClose={() => setDialog(null)} run={run} onProjects={onProjects} approvals={approvals} onApprovals={onApprovals && ((p: string) => { setDialog(null); onApprovals(p); })} />}
+      {dialog && <SidebarDialog onError={onError} dialog={dialog} projects={projects} allAgents={allAgents} onClose={() => setDialog(null)} run={run} onProjects={onProjects} approvals={approvals} onApprovals={onApprovals && ((p: string) => { setDialog(null); onApprovals(p); })} />}
     </aside>
   );
 }
@@ -156,8 +160,8 @@ function Menu({ items }: { items: Array<[string, () => void]> }) {
 }
 
 /** D2, D4, D8 dialogs: new chat (named here), new project, renames, typed deletes, and the switch header (D25 = A). */
-function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, onProjects, approvals, onApprovals }: {
-  dialog: Dialog; projects: HeaderProject[]; allAgents: string[]; onClose: () => void;
+function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, onProjects, approvals, onApprovals, onError }: {
+  onError: (e: string) => void; dialog: Dialog; projects: HeaderProject[]; allAgents: string[]; onClose: () => void;
   run: (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => Promise<boolean>; onProjects: (p: HeaderProject[]) => void; approvals: ApprovalItem[]; onApprovals?: (project: string) => void;
 }) {
   const header = "project" in d ? projects.find((p) => p.name === d.project) : undefined;
@@ -214,11 +218,11 @@ function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, onProject
   }
   return createPortal(
     <><div className="scrim top" onClick={onClose} /><div className="settings projects-panel" role="dialog" aria-label="Project dialog" data-testid="project-dialog" data-kind={d.kind}>
-      {body}
+      {d.kind === "promote" ? <Promote project={d.project} header={header} onClose={onClose} onError={onError} /> : <>{body}
       <div className="ph-actions">
         <button onClick={onClose} data-testid="dialog-close">{action ? "Cancel" : "Done"}</button>
         {action && <button className={action[0] === "Delete" ? "danger" : "primary"} disabled={action[2] || busy} onClick={action[1]} data-testid="dialog-go">{busy ? "Working…" : action[0]}</button>}
-      </div>
+      </div></>}
     </div></>,
     document.body,
   );
