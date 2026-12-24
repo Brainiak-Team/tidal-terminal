@@ -76,7 +76,7 @@ function Limit({ view, onSet }: { view: PanelView; onSet: (n: number) => void })
   return (
     <footer className="pn-foot">
       <span className="muted">{view.slots.length} of {view.limit} slots</span>
-      <button className="ib" aria-label="One slot fewer" data-testid="slot-fewer" disabled={view.limit <= 1} onClick={() => onSet(view.limit - 1)}>−</button>
+      <button className="ib" aria-label="One slot fewer" data-testid="slot-fewer" disabled={view.limit <= Math.max(1, view.slots.length)} onClick={() => onSet(view.limit - 1)}>−</button>
       <button className="ib" aria-label="One slot more" data-testid="slot-more" disabled={view.limit >= view.maxSlots} onClick={() => onSet(view.limit + 1)}>+</button>
     </footer>
   );
