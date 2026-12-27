@@ -202,8 +202,8 @@ export function App() {
     try { await api.press(identity, m.chat, m.id, button); } catch (e) { setError((e as Error).message); }
   };
 
-  // A project chat shows its project's panel; a standing chat shows the agent's own (PRD D69), where projects are on.
-  const panelProps = projectChat ? { project: projectChat.project } : agent && projects ? { project: standingName(agent.id), agent, projects: projects.projects } : null;
+  // A project chat shows its project's panel; a standing chat shows the agent's own (PRD D69), where projects are on and the agent has one.
+  const panelProps = projectChat ? { project: projectChat.project } : agent?.panel && projects ? { project: standingName(agent.id), agent, projects: projects.projects } : null;
   const closeDrawer = useCallback(() => setDrawer(false), []);
   const closePanel = useCallback(() => setPanelDrawer(false), []);
   const compact = layout === "compact";

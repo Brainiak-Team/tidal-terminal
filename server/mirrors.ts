@@ -16,7 +16,7 @@ import type { SwitchState, SwitchStore } from "./switches.ts";
  * wrote (`mirror_files`, git blob ids) and is the only git user.
  *
  * Sync runs at turn boundaries (D3): `turnEnd` takes the agent's changes in, then copies outside changes out;
- * `outside` copies out to idle agents at once. Changed files go by the state of the project that owns them (the
+ * `outside` copies out to idle agents at once, and `slots` takes finished panel slots in while the agent works. Changed files go by the state of the project that owns them (the
  * deepest project folder holding the file): Direct commits under the agent's name, Approval becomes a queue item and
  * stays in the mirror (D7), Read-only and Off reset from the repo (D5 backstop). A project with a tightening flip not
  * yet handled sends its changes to the queue whatever its state (D6). Ignored files never sync in (D4).
@@ -74,6 +74,9 @@ export const MAINIAK_AUTHOR = { name: "Mainiak", email: "mainiak@tidal.local" };
 export function agentAuthor(agent: string): Author {
   return { name: agent, email: `${agent}@tidal.local` };
 }
+
+/** 0.5.2: how long a slot file must rest before it is taken in mid-turn, so a half-written one is not. */
+export const SLOT_SETTLE_MS = 500;
 
 const LOCKED: ReadonlySet<SwitchState> = new Set(["readonly", "off"]);
 
@@ -184,6 +187,40 @@ export class Mirrors {
     const heldPaths = this.items(agent).filter((i) => i.status === "open" && i.kind === "conflict").flatMap((i) => i.files.map((f) => f.path));
     if (heldPaths.length) this.note(agent, `Held: ${heldPaths.join(", ")} changed in the project while you edited. Your version is kept here and the project keeps its own until Mainiak resolves the conflict.`);
     this.lockAll(agent);
+    return result;
+  }
+
+  /**
+   * 0.5.2: panel slots written during a turn come in without waiting for its end, so a progress slot moves while the
+   * agent works. Only plain cases: a slot written in full (untouched for `SLOT_SETTLE_MS`), unlocked, in a project the
+   * agent may write to, and unchanged in the repo. Everything else, deletions included, waits for `turnEnd`. Nothing is
+   * copied out and no lock moves, so the agent's other files are not touched while it works.
+   */
+  slots(agent: string): SyncResult {
+    const result: SyncResult = { committed: [], queued: [], reset: [], copiedOut: [], cleared: [] };
+    const tightened = new Set(this.switches.tightened(agent));
+    const ready: string[] = [];
+    for (const [name, { project, state }] of this.held(agent)) {
+      if ((state !== "direct" && state !== "approval") || tightened.has(name) || this.hasSlots?.(name) === false) continue;
+      const dir = join(this.dir(agent), project.path, PANEL_DIR);
+      if (!existsSync(dir)) continue;
+      for (const file of readdirSync(dir)) {
+        const path = `${project.path}/${PANEL_DIR}/${file}`;
+        if (slotFile(project, path) === null || this.slotLocked?.(name, file)) continue;
+        const stat = lstatSync(join(dir, file));
+        if (!stat.isFile() || this.now() - stat.mtimeMs < SLOT_SETTLE_MS) continue;
+        const rec = this.record(agent, path);
+        const base = rec?.hash ?? null;
+        if (rec && rec.pending !== null) continue;
+        if (this.mirrorBlob(agent, path) === base || (this.workingBlob(path) ?? null) !== base) continue;
+        ready.push(path);
+      }
+    }
+    if (!ready.length) return result;
+    const head = this.headBlobs();
+    const ignored = this.ignored(ready);
+    const clean = ready.filter((path) => !ignored.has(path) && (head.get(path) ?? null) === (this.record(agent, path)?.hash ?? null));
+    if (clean.length) this.commitDirect(agent, clean, result);
     return result;
   }
 

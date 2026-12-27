@@ -1,5 +1,5 @@
 /**
- * Placeholder blob glyphs (D68: identity only, one blob per agent, some soft, some angular) and the status light
+ * Placeholder blob glyphs (D68: identity only, one blob per agent, all soft with a haze since 0.5.2) and the status light
  * shapes (D21, amended by 0.4.0 P1 D9). Ported from the mockups' tt.js. Shape tells the state; colour never alone (D50).
  */
 export type Light = "idle" | "working" | "waiting" | "blockage";
@@ -14,12 +14,13 @@ export const pulseDelay = () => `${-(performance.now() % PULSE_EPOCH_MS)}ms`;
 type Term = [k: number, amp: number, phase: number];
 /** [lobe terms, points, soft, haze] — the same table as the wireframes. */
 const TABLE: Record<string, [Term[], number, boolean, boolean]> = {
-  pa: [[[3, 0.16, 0], [5, 0.06, 1]], 40, true, true],
-  al: [[[3, 0.28, 0.5], [7, 0.1, 0]], 7, false, false],
-  re: [[[2, 0.22, 0.3], [4, 0.08, 2]], 40, true, false],
-  pi: [[[5, 0.2, 0]], 40, true, true],
-  li: [[[4, 0.18, 1], [9, 0.12, 0]], 9, false, false],
+  pa: [[[3, 0.2, 3.14], [6, 0.05, 0]], 40, true, true],
+  al: [[[1, 0.14, 0.6], [4, 0.17, 1.2]], 40, true, true],
+  re: [[[2, 0.24, 0.7], [3, 0.06, 0]], 40, true, true],
+  pi: [[[5, 0.17, 0], [1, 0.05, 1]], 40, true, true],
+  li: [[[4, 0.13, 3.14], [8, 0.04, 0]], 40, true, true],
   cr: [[[2, 0.12, 1], [6, 0.1, 0.4]], 40, true, true],
+  ka: [[[8, 0.15, 0], [2, 0.09, 3.14]], 40, true, true],
 };
 export const GLYPHS = Object.keys(TABLE);
 

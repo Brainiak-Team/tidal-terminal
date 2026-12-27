@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import type { WebSocket } from "ws";
-import type { Config } from "./config.ts";
+import { nanoAgents, type Config } from "./config.ts";
 import { ProjectFiles, registerFileRoutes, sendFile } from "./files.ts";
 import { installGate } from "./gate.ts";
 import type { Bridge, IdentityStatus, Message } from "./ghostly/bridge.ts";
@@ -176,7 +176,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const state = chat ? held?.state(chat.project, chat.owner) : null;
       if (chat) panel.mainiakWrote(chat.project, chat.owner, state === "direct" || state === "approval");
       // His standing chat with an agent, whose panel the agent can write once it has a mirror (its first project).
-      const own = chat ? undefined : config.standing.agents.find((a) => a.chat === event.chat);
+      const own = chat ? undefined : nanoAgents(config.standing.agents).find((a) => a.chat === event.chat);
       if (own) panel?.mainiakWrote(standingName(own.id), own.id, !!held?.forAgent(own.id).size);
     }
     if (event.type === "message.delivery" && event.chat) {
@@ -307,7 +307,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     let queued: NodeJS.Timeout | null = null;
     // A flip can move several projects at once; one nudge, then the page refetches.
     const changed = () => { if (!queued) queued = setTimeout(() => { queued = null; broadcast({ type: "projects" }); }, 50); };
-    registerSwitchRoutes(app, deps.switches, status, () => config.standing.agents.map((a) => a.id), changed);
+    registerSwitchRoutes(app, deps.switches, status, () => nanoAgents(config.standing.agents).map((a) => a.id), changed);
     const held = new ProjectFiles(deps.switches.store), panel = deps.switches.panel;
     held.onWrite = () => panel?.onWrite?.(); // out to the agents' folders, like any change of Mainiak's
     registerFileRoutes(app, held, chatFile, changed);
