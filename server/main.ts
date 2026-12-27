@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildApp } from "./app.ts";
-import { loadConfig } from "./config.ts";
+import { loadConfig, nanoAgents } from "./config.ts";
 import { Bridge, IdentityBridge } from "./ghostly/bridge.ts";
 import { ManagedDaemon } from "./ghostly/daemon.ts";
 import { Metrics } from "./metrics.ts";
@@ -19,7 +19,8 @@ import { SyncDriver } from "./sync.ts";
 import { cliMounts, MountSetup } from "./setup.ts";
 import { RelayServer } from "./relay.ts";
 import { SessionStatus } from "./nanoclaw.ts";
-import { RelayStatus } from "./standing.ts";
+import { HermesStatus, SplitStatus } from "./hermes.ts";
+import { RelayStatus, type StatusSource } from "./standing.ts";
 import { openDb, Settings } from "./state.ts";
 
 const config = loadConfig();
@@ -37,15 +38,24 @@ const relayed = new Set(config.ghostly.identities.filter((i) => i.relay).map((i)
 const relay = relayed.size ? new RelayServer(bridge, relayed, config.relay.socket, metrics) : null;
 
 // 0.4.0 P1 D8, D12–D14: with NanoClaw's sessions folder configured, its own state replaces relay inference.
-let status: RelayStatus | SessionStatus;
+// 0.5.2: agents in Hermes have their own source and take no part in anything NanoClaw's.
+const nano = nanoAgents(config.standing.agents);
+const stops: Array<() => void> = [];
+let status: StatusSource;
 if (config.sessions.dir) {
-  const sessions = new SessionStatus(config.standing.agents, config.sessions.dir);
+  const sessions = new SessionStatus(nano, config.sessions.dir);
   sessions.onError = (err) => console.warn("nanoclaw status:", err instanceof Error ? err.message : err);
   status = sessions;
+  stops.push(() => sessions.stop());
 } else {
-  const relayStatus = new RelayStatus(config.standing.agents, relayed);
+  const relayStatus = new RelayStatus(nano, relayed);
   relay?.on("subscription", (identity: string, up: boolean) => relayStatus.subscription(identity, up));
   status = relayStatus;
+}
+if (nano.length < config.standing.agents.length) {
+  const hermes = new HermesStatus(config.standing.agents);
+  status = new SplitStatus(status, hermes);
+  stops.push(() => hermes.stop());
 }
 
 // 0.4.0 P1: the projects folder, its Obsidian watcher (D6) and the Tidal Terminal pointer record (D2, D17).
@@ -71,10 +81,10 @@ if (config.projects.dir) {
   // 0.4.0 P2: header switches (D9) and agent mirrors (D1–D8), driven by turn ends and outside commits (D3, D15).
   switches = new SwitchStore(db, () => store.list());
   panel = new PanelStore(db, store);
-  panel.standing = () => config.standing.agents.map((a) => a.id);
+  panel.standing = () => nano.map((a) => a.id);
   // 0.4.0 P3 D1: project chats, opened from the work identity, wired through NanoClaw.
   if (config.standing.identity) {
-    const agentOf = (id: string) => config.standing.agents.find((a) => a.id === id);
+    const agentOf = (id: string) => nano.find((a) => a.id === id);
     const control = ghostlyChats(bridge, config.standing.identity, (a) => agentOf(a)?.identity, (a) => agentOf(a)?.group, config.chats);
     chats = new ChatStore(db, control, switches, store);
     chats.working = (agent) => status.working(agent);
@@ -82,7 +92,7 @@ if (config.projects.dir) {
     const work = config.standing.identity;
     guests = new GuestStore({
       db, control: control.guests(), switches, chats, work,
-      projects: () => store.list().map((p) => p.name), agents: () => config.standing.agents.map((a) => a.id),
+      projects: () => store.list().map((p) => p.name), agents: () => nano.map((a) => a.id),
       contextLength: () => config.guests.contextLength,
     });
     const g = guests;
@@ -98,7 +108,7 @@ if (config.projects.dir) {
     if (!sock) console.warn("mirrors: mirrors.lockSocket is null, so locks are chmod only and an agent can undo them (dev only)");
     else if (!existsSync(sock)) console.warn(`mirrors: lock service socket ${sock} is missing; locking will fail until it is installed`);
     mirrors = new Mirrors(config.mirrors.dir, db, store, switches, Date.now, sock ? socketLock(sock) : undefined);
-    sync = new SyncDriver(mirrors, switches, status, () => config.standing.agents.map((a) => a.id), { hold: (fn) => w.hold(fn) });
+    sync = new SyncDriver(mirrors, switches, status, () => nano.map((a) => a.id), { hold: (fn) => w.hold(fn) });
     sync.onError = (err) => console.warn("mirrors:", err instanceof Error ? err.message : err);
     // 0.5.0: agents write slots through their mirrors; Mainiak's own changes go out like any outside commit.
     const slots = panel, held = mirrors;
@@ -111,7 +121,7 @@ if (config.projects.dir) {
     sync.start();
     // D12–D13: first-add mount through ncl, restart at turn end; approval is polled every minute.
     const m = mirrors;
-    setup = new MountSetup(db, cliMounts((agent) => config.standing.agents.find((a) => a.id === agent)?.group), status, (agent) => m.dir(agent));
+    setup = new MountSetup(db, cliMounts((agent) => nano.find((a) => a.id === agent)?.group), status, (agent) => m.dir(agent));
     const on = switches;
     setup.wanted = () => [...new Set(store.list().flatMap((p) => on.list(p.name)).filter((s) => s.state !== "off").map((s) => s.agent))];
     setup.onError = (err) => console.warn("mount setup:", err instanceof Error ? err.message : err);
@@ -128,7 +138,7 @@ const weekly = setInterval(() => {
   const last = settings.get<number>("metrics.lastNote") ?? 0;
   if (Date.now() - last < WEEK) return;
   const extra = config.sessions.dir
-    ? nanoSection(config.standing.agents, config.sessions.dir, config.sessions.transcripts, (err) => console.warn("nanoclaw metrics:", err instanceof Error ? err.message : err))
+    ? nanoSection(nano, config.sessions.dir, config.sessions.transcripts, (err) => console.warn("nanoclaw metrics:", err instanceof Error ? err.message : err))
     : undefined;
   const file = metrics.writeWeeklyNote(config.metrics.noteDir, Date.now(), config.standing.identity, extra);
   settings.set("metrics.lastNote", Date.now());
@@ -143,7 +153,7 @@ const shutdown = async (signal: string) => {
   app.log.info({ signal }, "stopping");
   clearInterval(weekly);
   await relay?.close();
-  if (status instanceof SessionStatus) status.stop();
+  for (const stop of stops) stop();
   if (setupPoll) clearInterval(setupPoll);
   if (sweep) clearInterval(sweep);
   sync?.stop();

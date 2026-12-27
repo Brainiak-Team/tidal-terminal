@@ -15,7 +15,7 @@ export interface IdentityConfig {
 export interface AgentConfig {
   /** Short name, as the strip shows it ("alleniak"). */
   id: string;
-  /** Placeholder glyph code from the design set (D68): pa, al, re, pi, li, cr. */
+  /** Placeholder glyph code from the design set (D68): pa, al, re, pi, li, cr, ka. */
   glyph: string;
   /** The standing chat: a chat id of the work identity. */
   chat: string;
@@ -23,7 +23,12 @@ export interface AgentConfig {
   identity?: string;
   /** 0.4.0 P1 D13: the agent's NanoClaw agent group id; its sessions sit under `<sessions.dir>/<group>/`. */
   group?: string;
+  /** 0.5.2: the agent runs in Hermes instead of NanoClaw: its Hermes home folder, read for its light. Chat only: no projects, panel or mirror. */
+  hermes?: string;
 }
+
+/** The agents that run in NanoClaw: the ones with projects, panels, mirrors and guest channels. */
+export const nanoAgents = (agents: readonly AgentConfig[]): AgentConfig[] => agents.filter((a) => !a.hermes);
 
 export interface Config {
   /** Address the server listens on. Tailscale Serve proxies to it, so it stays on loopback (D5). */
@@ -138,6 +143,11 @@ export function resolveConfig(raw: Partial<Config>, base: string): Config {
     if (!agent.chat) throw new Error(`config: agent "${agent.id}" needs its standing chat`);
     if (agent.group !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(agent.group)) throw new Error(`config: agent "${agent.id}" group "${agent.group}" must be a NanoClaw agent group id`);
     if (agent.identity && !ids.has(agent.identity)) throw new Error(`config: agent "${agent.id}" names identity "${agent.identity}", which is not one of ghostly.identities`);
+    if (agent.hermes !== undefined) {
+      if (!agent.hermes || typeof agent.hermes !== "string") throw new Error(`config: agent "${agent.id}" hermes must be a folder`);
+      if (agent.group !== undefined) throw new Error(`config: agent "${agent.id}" runs in NanoClaw (group) or in Hermes (hermes), not both`);
+      agent.hermes = resolve(base, agent.hermes);
+    }
     agents.add(agent.id);
   }
   if (standing.agents.length && !standing.identity) throw new Error("config: standing.agents need standing.identity");

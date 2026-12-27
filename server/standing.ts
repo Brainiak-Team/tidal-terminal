@@ -109,7 +109,7 @@ export class RelayStatus extends EventEmitter implements StatusSource {
   }
 }
 
-export interface AgentView { id: string; glyph: string; chat: string; light: Light; state: GlyphState; waiting: string | null; unread: boolean }
+export interface AgentView { id: string; glyph: string; chat: string; light: Light; state: GlyphState; waiting: string | null; unread: boolean; /** Has a panel: agents in NanoClaw (0.5.2). */ panel: boolean }
 
 const ORDER_KEY = "strip.order";
 /** P1 D9 unread: per agent, the timestamp of the newest message Mainiak has seen in the standing chat. */
@@ -206,7 +206,7 @@ export class Standing extends EventEmitter {
   agents(): AgentView[] {
     return this.order().map((id) => {
       const agent = this.agent(id)!;
-      return { id, glyph: agent.glyph, chat: agent.chat, light: this.light(agent), state: this.state(agent), waiting: this.waiting.get(id) ?? null, unread: this.unread(id) };
+      return { id, glyph: agent.glyph, chat: agent.chat, light: this.light(agent), state: this.state(agent), waiting: this.waiting.get(id) ?? null, unread: this.unread(id), panel: !agent.hermes };
     });
   }
 
