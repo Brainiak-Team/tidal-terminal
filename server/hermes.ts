@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentConfig } from "./config.ts";
 import type { Message } from "./ghostly/bridge.ts";
-import type { StatusSource } from "./standing.ts";
+import type { Sent } from "./sessions.ts";
+import type { BusyChats, StatusSource } from "./standing.ts";
 
 /**
  * 0.5.2: the state of an agent that runs in Hermes instead of NanoClaw. Hermes's gateway keeps `gateway_state.json` in
@@ -123,6 +124,7 @@ export class SplitStatus extends EventEmitter implements StatusSource {
     this.nano = nano;
     this.hermes = hermes;
     for (const s of [nano, hermes]) s.on("change", () => this.emit("change"));
+    nano.on("scheduled", (agent: string, chat: string | null) => this.emit("scheduled", agent, chat));
   }
 
   private of(agent: string): StatusSource { return this.hermes.has(agent) ? this.hermes : this.nano; }
@@ -130,6 +132,8 @@ export class SplitStatus extends EventEmitter implements StatusSource {
   blocked(agent: string): boolean { return !!this.of(agent).blocked?.(agent); }
   down(agent: string): boolean { return !!this.of(agent).down?.(agent); }
   asleep(agent: string): boolean { return !!this.of(agent).asleep?.(agent); }
+  busyIn(agent: string): BusyChats { const s = this.of(agent); return s.busyIn?.(agent) ?? { standing: s.working(agent), chats: [] }; }
+  scheduled(agent: string, chat: string | null): Sent[] { return this.of(agent).scheduled?.(agent, chat) ?? []; }
   watch(delta: 1 | -1): void { this.nano.watch?.(delta); this.hermes.watch(delta); }
   take(agent: string, messages: readonly Message[]): void { this.of(agent).take?.(agent, messages); }
 }

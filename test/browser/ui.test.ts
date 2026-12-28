@@ -50,6 +50,7 @@ let raw: DaemonConnection;
 let proxy: Server;
 let browser: Browser;
 let base = "";
+const status = new FakeStatus();
 const card = { kind: "buttons" as const, id: "ask-1", buttons: [{ id: "a", label: "A · Seal (rec.)" }, { id: "b", label: "B · Hold" }, { id: "o", label: "Other" }] };
 
 const receive = (chat: string, text: string, extra: object = {}) => raw.call<{ messageId: string }>("test.receive", { chat, text, ...extra });
@@ -83,7 +84,7 @@ beforeAll(async () => {
   bridge = new Bridge();
   const daemon = new ManagedDaemon({ bin: FAKE_BIN, home: t.home, profile: "work", backoffMs: 100 });
   bridge.add(new IdentityBridge("work", daemon, new Settings(db)));
-  app = await buildApp({ config, db, bridge, metrics: new Metrics(db), status: new FakeStatus(), webDir: WEB });
+  app = await buildApp({ config, db, bridge, metrics: new Metrics(db), status, webDir: WEB });
   await app.listen({ host: "127.0.0.1", port: 0 });
   await bridge.start();
   await until(() => bridge.status()[0].connected, 10_000, "connected");
@@ -877,6 +878,89 @@ describe("1.0.0 drafts (item 21)", () => {
 });
 
 // Last: it stops the daemon.
+describe("1.0.0 items 6, 9, 11, 15: the reply box, typing, the task mark, sounds", () => {
+  const heard = (page: Page) => page.evaluate(() => (window as unknown as { heard: string[] }).heard);
+  const listen = (page: Page) => page.evaluate(() => { const w = window as unknown as { heard: string[] }; w.heard = []; addEventListener("tidal:sound", (e) => w.heard.push((e as CustomEvent).detail)); });
+  const say = async (page: Page, text: string) => { await page.focus(".composer textarea"); await page.keyboard.type(text); await page.keyboard.press("Enter"); };
+  const go = async (page: Page, agent: string) => { await page.click(`.strip .ag[data-agent="${agent}"]`); await page.waitForFunction((id) => document.querySelector(".chat .bar b")?.textContent === `# ${id}`, {}, agent); };
+
+  it("laptop: the box glows in that chat only, the reply takes its place and types; both sounds play", async () => {
+    const page = await open({ width: 1280, height: 800 });
+    await go(page, "crispatus");
+    await listen(page);
+    await say(page, "status?");
+    await working("crispatus", true);
+    await page.waitForSelector("[data-testid=reply-box]:not(.leaving)");
+    expect(await page.$eval(".msgs-in", (e) => e.lastElementChild!.getAttribute("data-testid"))).toBe("reply-box");
+    expect(await page.$eval("[data-testid=reply-box] i", (e) => getComputedStyle(e).animationIterationCount)).toBe("infinite");
+    await pause(1300);
+    await shot(page, "reply-box-dark");
+    await go(page, "lignorum");
+    expect(await page.$("[data-testid=reply-box]")).toBeNull();
+    await go(page, "crispatus");
+    await page.waitForSelector("[data-testid=reply-box]");
+    const words = Array.from({ length: 120 }, (_, i) => `word${i}`).join(" ");
+    await receive("c5", words);
+    await page.waitForSelector(".m[data-typing]");
+    expect(await page.$("[data-testid=reply-box]")).toBeNull();
+    const part = await page.$eval(".m[data-typing] .md", (e) => e.textContent!.length);
+    expect(part).toBeLessThan(words.length);
+    await page.waitForFunction((w) => !document.querySelector(".m[data-typing]") && [...document.querySelectorAll(".md")].at(-1)?.textContent === w, { timeout: 5000 }, words);
+    expect(await heard(page)).toEqual(["send", "reply"]);
+    await working("crispatus", false);
+  }, 30_000);
+
+  it("a turn that ends without a message fades the box out", async () => {
+    const page = await open({ width: 1280, height: 800, theme: "light" });
+    await go(page, "crispatus");
+    await say(page, "nothing to say");
+    await working("crispatus", true);
+    await page.waitForSelector("[data-testid=reply-box]:not(.leaving)");
+    await pause(1300);
+    await shot(page, "reply-box-light");
+    await working("crispatus", false);
+    await page.waitForSelector("[data-testid=reply-box].leaving");
+    await page.waitForFunction(() => !document.querySelector("[data-testid=reply-box]"), { timeout: 3000 });
+  }, 20_000);
+
+  it("reduced motion: the box is still and a reply shows at once; the switches silence each sound", async () => {
+    const page = await open({ width: 1280, height: 800, motion: "reduce" });
+    await go(page, "crispatus");
+    await page.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Settings")!.click());
+    await page.waitForSelector("[data-testid=sound-send]");
+    await shot(page, "settings-sounds");
+    await page.click("[data-testid=sound-send]"); await page.click("[data-testid=sound-reply]");
+    await page.click(".settings .done");
+    await listen(page);
+    await say(page, "quiet");
+    await working("crispatus", true);
+    await page.waitForSelector("[data-testid=reply-box]");
+    expect(await page.$eval("[data-testid=reply-box] i", (e) => getComputedStyle(e).animationName)).toBe("none");
+    await receive("c5", "silent answer in several words that would have typed");
+    await page.waitForFunction(() => [...document.querySelectorAll(".md")].at(-1)?.textContent?.startsWith("silent answer"));
+    expect(await page.$eval(".msg-wrap:last-of-type .md", (e) => e.textContent)).toBe("silent answer in several words that would have typed");
+    await pause(300);
+    expect(await heard(page)).toEqual([]);
+    await working("crispatus", false);
+  }, 20_000);
+
+  it("phone: a scheduled task's message is marked, a live reply is not", async () => {
+    const { messageId } = await receive("c4", "Morning report: all quiet.");
+    await receive("c4", "A live reply.");
+    status.sent.set("lignorum", [{ id: messageId, chat: "", from: 0, to: 0, task: true }]);
+    const page = await open({ width: 412, height: 880, touch: true });
+    await choose(page, "lignorum");
+    await page.waitForSelector("[data-testid=scheduled]");
+    expect(await page.$$eval("[data-testid=scheduled]", (e) => e.map((x) => x.closest(".m")!.getAttribute("data-id")))).toEqual([messageId]);
+    await say(page, "next");
+    await page.waitForSelector("[data-testid=switcher]");
+    await working("lignorum", true);
+    await pause(500);
+    await shot(page, "phone-scheduled");
+    await working("lignorum", false);
+  }, 20_000);
+});
+
 describe("T15 down lights", () => {
   it("all agents show down when the work identity is away", async () => {
     const page = await open({ width: 1440, height: 900 });

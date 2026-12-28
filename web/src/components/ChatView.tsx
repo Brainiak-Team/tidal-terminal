@@ -4,17 +4,19 @@ import { connecting, LATE_MS, latestPulse, seenBy } from "../lib/delivery.ts";
 import type { CornerRule } from "../lib/corner.ts";
 import { beginnings, markOf } from "../lib/marks.ts";
 import { LINGER_MS } from "../lib/scrollbars.ts";
+import { boxFrom } from "../lib/reveal.ts";
 import { statusLabel } from "../lib/glyphs.ts";
 import { Composer } from "./Composer.tsx";
 import { Glyph } from "./Glyph.tsx";
 import { MessageView } from "./Message.tsx";
+import { ReplyBox } from "./ReplyBox.tsx";
 import { SendPulse } from "./SendPulse.tsx";
 
 /**
  * A standing chat (D17, D24). Header: the agent card only, glyph, light and state (D2). Messages live from the
  * stream; cards answered here or anywhere show the chosen button (D4).
  */
-export function ChatView({ agent, identity, messages, loading, compact, touch, sideOpen, returnSends, corner, onMenu, onToggleSide, onAgents, onChat, onPress, onSend, onVoice, onRetry, onDiscard, project, onPanel, panelOpen, behind }: {
+export function ChatView({ agent, identity, messages, loading, compact, touch, sideOpen, returnSends, corner, onMenu, onToggleSide, onAgents, onChat, onPress, onSend, onVoice, onRetry, onDiscard, project, onPanel, panelOpen, behind, fresh }: {
   agent: AgentView; identity: string; messages: ChatMessage[]; loading: boolean; compact: boolean; touch: boolean; sideOpen: boolean;
   /** 0.4.0 P3: a project chat. Frozen (owner Off or out, D11) and archived chats (D2) are readable, with no composer. */
   project?: { id: string; name: string; /** Shown under the name. */ under: string; project: string; frozen: boolean; archived: boolean };
@@ -23,6 +25,8 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
   onPanel?: () => void; panelOpen?: boolean;
   /** 1.0.0: said above the text box when the agent's copy of his files may be behind. */
   behind?: string | null;
+  /** 1.0.0 item 6: messages that arrived here just now and have not typed themselves in yet. */
+  fresh?: Set<string>;
   onMenu: () => void; onToggleSide: () => void; onAgents: () => void; onChat: () => void; onPress: (m: Message, button: string) => Promise<void>;
   onSend: (text: string) => void; onRetry: (m: ChatMessage) => void;
   onVoice: (note: Blob, name: string) => void; onDiscard: (m: ChatMessage) => void;
@@ -131,6 +135,16 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
     return () => clearTimeout(t);
   }, [joining, messages[0]?.id]);
 
+  // 1.0.0 item 11: the box where the reply will land, in the chats the agent works in now.
+  const busy = !!agent.busy?.includes(agent.chat) && !project?.archived && !project?.frozen;
+  const from = useMemo(() => boxFrom(messages, (id) => chosen.has(id)), [messages, chosen]);
+  const waits = busy && from !== null && from > Date.now();
+  useEffect(() => {
+    if (!waits) return;
+    const t = setTimeout(() => again((n) => n + 1), from! - Date.now() + 50);
+    return () => clearTimeout(t);
+  }, [waits, from]);
+
   // 1.0.0 item 27: where a voice note began, while it records and once it is sent.
   const [began, setBegan] = useState<number | null>(null);
   const starts = useMemo(() => beginnings(messages, began), [messages, began]);
@@ -175,11 +189,12 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
         {!loading && !messages.length && <div className="empty label">no messages yet</div>}
         {messages.map((m) => (
           <div key={m.id} className="msg-wrap">
-            <MessageView message={m} identity={identity} agent={agent.id} glyph={agent.glyph} isSeen={isSeen} chosen={chosen.get(m.id) ?? null} onPress={onPress} onRetry={onRetry} onDiscard={onDiscard} project={project && !project.archived ? project.project : undefined} />
+            <MessageView message={m} identity={identity} agent={agent.id} glyph={agent.glyph} isSeen={isSeen} chosen={chosen.get(m.id) ?? null} onPress={onPress} onRetry={onRetry} onDiscard={onDiscard} project={project && !project.archived ? project.project : undefined} fresh={fresh?.has(m.id)} onTyped={() => fresh?.delete(m.id)} />
             {starts.has(m.id) && <div className="voice-mark" data-testid="voice-mark">{starts.get(m.id) === "now" ? "your voice note began here" : "a voice note began here"}</div>}
             {guests && <GuestNotes view={guests} message={m.id} acting={acting} onAct={guestAct} />}
           </div>
         ))}
+        <ReplyBox key={chatKey} on={busy && from !== null && !waits} replied={from !== 0} agent={agent.id} glyph={agent.glyph} />
         </div>
       </div>
       {touch && <div className="own-bar" ref={ownBar} aria-hidden="true" data-testid="own-bar" />}

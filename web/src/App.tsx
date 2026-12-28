@@ -14,6 +14,8 @@ import { landed, newPending, pendingVoice, prune, withPending, type PendingSend 
 import { behindText, type Behind } from "./lib/behind.ts";
 import { outbox } from "./lib/outbox.ts";
 import { statusLabel } from "./lib/glyphs.ts";
+import { arrivals } from "./lib/reveal.ts";
+import { play, readySounds } from "./lib/sounds.ts";
 import { useDeviceSettings, useLayout } from "./lib/settings.ts";
 
 const LAST = "tidal.agent";
@@ -23,7 +25,7 @@ const LAST = "tidal.agent";
  * of standing chats, chat. Phone and tablet portrait: the chat full screen, agents in a button-opened drawer.
  */
 export function App() {
-  const [settings, setSettings] = useDeviceSettings();
+  const [settings, setSettings, reduce] = useDeviceSettings();
   const { layout, touch } = useLayout();
   const [identity, setIdentity] = useState<string | null>(null);
   const [agents, setAgents] = useState<AgentView[]>([]);
@@ -61,11 +63,22 @@ export function App() {
   // Counts what the stream brought per chat, so a slower history answer never replaces newer messages.
   const streamed = useRef<Record<string, number>>({});
 
+  // 1.0.0 items 6 and 15: what a new message is measured against, and what the page looks like when it comes.
+  const now = useRef({ chats, key: null as string | null, sound: true, reduce: false });
+  const opened = useRef(Date.now());
+  const fresh = useRef(new Set<string>());
+  useEffect(readySounds, []);
+
   useEffect(() => openStream((m) => {
     if (m.type === "agents") { setIdentity(m.identity); setAgents(m.agents); }
     if (m.type === "projects") { loadProjects(); setPanelRev((n) => n + 1); }
     if (m.type === "chat") {
       const k = `${m.identity}/${m.chat}`;
+      const came = arrivals(now.current.chats[k], m.messages, opened.current);
+      now.current.chats = { ...now.current.chats, [k]: m.messages }; // a second delivery may come before the next render
+      // A voice note being recorded would record the sound.
+      if (came.length && now.current.sound && !document.querySelector(".rec")) play("reply");
+      if (k === now.current.key && !now.current.reduce && document.visibilityState === "visible") for (const x of came) fresh.current.add(x.id);
       streamed.current[k] = (streamed.current[k] ?? 0) + 1;
       setChats((c) => ({ ...c, [k]: m.messages }));
     }
@@ -82,6 +95,8 @@ export function App() {
   // 1.0.0 item 18: an update's one chat goes by the update's name.
   const above = projectChat && sidebar?.chats.filter((c) => c.project === projectChat.project).length === 1 ? projects?.projects.find((p) => p.name === projectChat.project)?.parent ?? null : null;
   const key = identity && agent ? `${identity}/${agent.chat}` : null;
+
+  now.current = { chats, key, sound: settings.soundReply, reduce };
 
   const [visible, setVisible] = useState(() => document.visibilityState === "visible");
   // Loaded on opening a chat, and again whenever the stream or the page comes back.
@@ -153,6 +168,7 @@ export function App() {
     if (!identity || !agent || !key) return;
     const p = newPending(text, chats[key] ?? []);
     setPending((all) => ({ ...all, [key]: [...(all[key] ?? []), p] }));
+    if (settings.soundSend) play("send");
     void post(key, identity, agent.chat, p);
   };
 
@@ -162,6 +178,7 @@ export function App() {
     const id = identity, chat = agent.chat, k = key;
     const p = pendingVoice(`note-${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`}`, name, note, URL.createObjectURL(note));
     setPending((all) => ({ ...all, [k]: [...(all[k] ?? []), p] }));
+    if (settings.soundSend) play("send");
     await outbox.put({ id: p.localId, identity: id, chat, name, note }).catch(() => {});
     void post(k, id, chat, p);
   };
@@ -237,6 +254,7 @@ export function App() {
           agent={agent} identity={identity} messages={shown} loading={loading}
           compact={compact} touch={touch} sideOpen={side} returnSends={settings.returnSends} corner={settings.corner} onSend={send} onRetry={(m) => void retry(m)} onVoice={(n, name) => void sendVoice(n, name)} onDiscard={discard}
           onMenu={() => setDrawer(true)} onToggleSide={() => setSide((s) => !s)}
+          fresh={fresh.current}
           onPanel={panelProps ? () => (compact ? setPanelDrawer(true) : setPanel((p) => !p)) : undefined} panelOpen={compact ? panelDrawer : panel}
           onAgents={() => setDrawer(true)} onChat={closeDrawer} onPress={press}
           behind={behindText(behind, agent.id, projectChat ? [projectChat.project] : (projects?.projects ?? []).filter((p) => p.switches.some((s) => s.agent === agent.id && s.state !== "off")).map((p) => p.name))}

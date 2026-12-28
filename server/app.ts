@@ -14,6 +14,7 @@ import { bare } from "./guests.ts";
 import type { CommitOnSend } from "./commit-on-send.ts";
 import type { GhostlyEvent } from "./ghostly/client.ts";
 import { CHANNEL, type Metrics } from "./metrics.ts";
+import { isSent } from "./sessions.ts";
 import { Settings, type Db } from "./state.ts";
 import { standingName } from "./panel-path.ts";
 import { FakeStatus, Standing, type AgentView, type StatusSource } from "./standing.ts";
@@ -77,6 +78,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(fastifyWebsocket);
   const status = deps.status ?? new FakeStatus();
   const standing = new Standing(config.standing, bridge, new Settings(db), status);
+  // 1.0.0 items 9 and 11: which of Mainiak's chats an agent's own chat id means, and back.
+  const projectChats = () => deps.switches?.chats?.list() ?? [];
+  standing.chatOf = (agent, agentChat) => projectChats().find((c) => c.owner === agent && c.agentChat === agentChat)?.id;
+  const marked = (identity: string, chat: string, messages: Message[]): Message[] => {
+    if (identity !== standing.identity || !status.scheduled) return messages;
+    const agent = config.standing.agents.find((a) => a.chat === chat);
+    const own = agent ? undefined : projectChats().find((c) => c.id === chat);
+    const sent = agent ? status.scheduled(agent.id, null) : own ? status.scheduled(own.owner, own.agentChat) : [];
+    return sent.length ? messages.map((m) => (m.from !== "me" && sent.some((s) => isSent(s, m)) ? { ...m, scheduled: true } : m)) : messages;
+  };
   const agentsMessage = (): StreamMessage => ({ type: "agents", identity: standing.identity, agents: standing.agents() });
 
   const clients = new Set<WebSocket>();
@@ -107,7 +118,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       try {
         const messages = await bridge.get(identity).history(chat, HISTORY).then(shown);
         standing.take(identity, chat, messages);
-        broadcast({ type: "chat", identity, chat, messages });
+        broadcast({ type: "chat", identity, chat, messages: marked(identity, chat, messages) });
       } catch (error) {
         app.log.warn({ identity, chat, err: (error as Error).message }, "history refresh failed");
       }
@@ -118,6 +129,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const onStatus = () => broadcast({ type: "status", identities: bridge.status() });
   const onAgents = () => broadcast(agentsMessage());
   standing.on("change", onAgents);
+  // The message often arrives before NanoClaw records its delivery: the chat is sent again once the task's mark is known.
+  const onScheduled = (agent: string, agentChat: string | null) => {
+    const chat = agentChat === null ? standing.agent(agent)?.chat : standing.chatOf(agent, agentChat);
+    if (chat && standing.identity) refresh(standing.identity, chat);
+  };
+  status.on("scheduled", onScheduled);
   // The standing chats are read again whenever the work identity (re)connects: a card may have come meanwhile.
   const onConnect = (identity: string, s: IdentityStatus) => {
     standing.changed();
@@ -210,6 +227,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     bridge.off("event", onEvent);
     bridge.off("status", onConnect);
     standing.off("change", onAgents);
+    status.off("scheduled", onScheduled);
     clearInterval(heartbeat);
     for (const t of pending.values()) clearTimeout(t);
     for (const t of otherTimers) clearTimeout(t);
@@ -223,7 +241,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   app.get<{ Params: { id: string; chat: string }; Querystring: { limit?: string } }>("/api/identities/:id/chats/:chat/history", async (req) => {
     const limit = Math.min(500, Math.max(1, Number(req.query.limit ?? 50) || 50));
-    return { messages: shown(await bridge.get(req.params.id).history(req.params.chat, limit)) };
+    return { messages: marked(req.params.id, req.params.chat, shown(await bridge.get(req.params.id).history(req.params.chat, limit))) };
   });
 
   app.post<{ Params: { id: string; chat: string }; Body: { text?: unknown } }>("/api/identities/:id/chats/:chat/send", async (req, reply) => {
