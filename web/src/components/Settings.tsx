@@ -1,4 +1,5 @@
 import { Window } from "./Window.tsx";
+import { CORNER_RULES, type CornerRule } from "../lib/corner.ts";
 import type { DeviceSettings } from "../lib/settings.ts";
 
 /** This device only: theme and reduced motion (release 1), and on touch screens "Return sends" (D8). */
@@ -27,6 +28,16 @@ export function SettingsPanel({ settings, touch, onChange, onClose }: { settings
           <span>Return sends<small>With a keyboard attached: Return sends, Shift+Return adds a line</small></span>
           <input type="checkbox" role="switch" className="tog" checked={settings.returnSends} onChange={(e) => onChange({ returnSends: e.target.checked })} data-testid="return-sends" />
         </label>
+      )}
+      {/* Item 27: here only until one rule is chosen. */}
+      {touch && (
+        <fieldset data-testid="corner-rules">
+          <legend>Corner while a voice note records (experiment)</legend>
+          <select value={settings.corner} aria-label="Corner rule" onChange={(e) => onChange({ corner: e.target.value as CornerRule })}>
+            {CORNER_RULES.map((r) => <option key={r.id} value={r.id}>{r.id} · {r.name}</option>)}
+          </select>
+          <p className="muted">{CORNER_RULES.find((r) => r.id === settings.corner)?.says} Swipe down discards the voice note only while the box is empty.</p>
+        </fieldset>
       )}
     </Window>
   );

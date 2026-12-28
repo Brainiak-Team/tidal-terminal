@@ -1,3 +1,5 @@
+import type { Mark } from "./marks.ts";
+
 /**
  * Voice notes waiting for the server (0.5.1): a take is written to this device before it is sent and removed only
  * once the server has it, so a failed send, a chat switch or a closed page never loses it.
@@ -34,7 +36,8 @@ export const outbox = {
 };
 
 /** 1.0.0 item 21: a recording not sent yet, one per chat; `id` is "<identity>/<chat>". */
-export interface DraftNote { id: string; note: Blob; ms: number }
+export interface DraftNote { id: string; note: Blob; ms: number; /** Where in the conversation it began and ended (item 27). */ place?: Place }
+export interface Place { t: number; from: Mark | null; /** Set once he stopped speaking: paused, held or left. */ to?: Mark | null }
 
 // One at a time and in order: a chat opened again right after it was left waits for the note still being written.
 let queue: Promise<unknown> = Promise.resolve();

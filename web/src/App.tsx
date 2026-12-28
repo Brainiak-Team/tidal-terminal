@@ -235,7 +235,7 @@ export function App() {
       {agent && identity ? (
         <ChatView
           agent={agent} identity={identity} messages={shown} loading={loading}
-          compact={compact} touch={touch} sideOpen={side} returnSends={settings.returnSends} onSend={send} onRetry={(m) => void retry(m)} onVoice={(n, name) => void sendVoice(n, name)} onDiscard={discard}
+          compact={compact} touch={touch} sideOpen={side} returnSends={settings.returnSends} corner={settings.corner} onSend={send} onRetry={(m) => void retry(m)} onVoice={(n, name) => void sendVoice(n, name)} onDiscard={discard}
           onMenu={() => setDrawer(true)} onToggleSide={() => setSide((s) => !s)}
           onPanel={panelProps ? () => (compact ? setPanelDrawer(true) : setPanel((p) => !p)) : undefined} panelOpen={compact ? panelDrawer : panel}
           onAgents={() => setDrawer(true)} onChat={closeDrawer} onPress={press}

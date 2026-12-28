@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { spoken, voiceStep, type Voice, type VoiceEvent } from "./gesture.ts";
-import { draftNotes } from "./outbox.ts";
+import { noteName, type Mark } from "./marks.ts";
+import { draftNotes, type Place } from "./outbox.ts";
 
 /** `recorder` is absent on a note kept from an earlier visit; `soFar` is what is recorded up to now. */
 interface Take { recorder?: MediaRecorder; stream?: MediaStream; done: Promise<Blob>; soFar: () => Blob }
@@ -33,7 +34,7 @@ async function close(t: Take): Promise<Blob> {
  * to the chat, which keeps it until the server has it (0.5.1). Lifting a finger has no event at all, so it can never stop a note.
  * Leaving the chat stops the note and keeps it on this device under `draft`, where it waits to be sent or discarded (1.0.0 item 21).
  */
-export function useVoice(draft: string, deliver: (note: Blob, name: string) => void) {
+export function useVoice(draft: string, deliver: (note: Blob, name: string) => void, newest: () => Mark | null) {
   const [voice, setVoice] = useState<Voice>({ mode: "off" });
   const [now, setNow] = useState(() => Date.now());
   const [error, setError] = useState<string | null>(null);
@@ -43,18 +44,28 @@ export function useVoice(draft: string, deliver: (note: Blob, name: string) => v
   const send = useRef(deliver);
   send.current = deliver;
 
+  // Item 27: the newest message when it began, and when he stopped speaking.
+  const place = useRef<Place | null>(null);
+  const where = useRef(newest);
+  where.current = newest;
+  const [began, setBegan] = useState<number | null>(null);
+
   const finish = async (keep: boolean) => {
-    const pending = take.current;
+    const pending = take.current, p = place.current, to = p?.to !== undefined ? p.to : where.current();
     take.current = null;
+    place.current = null;
+    setBegan(null);
     const t = await pending;
     if (!t) return;
     const blob = await close(t);
-    if (keep && blob.size) send.current(blob, `voice-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${extension(blob.type)}`);
+    if (keep && blob.size) send.current(blob, noteName(p?.t ?? Date.now(), p?.from ?? null, p ? to : null, extension(blob.type)));
     draftNotes.remove(draft).catch(() => {});
   };
 
   const begin = () => {
     setError(null);
+    place.current = { t: Date.now(), from: where.current() };
+    setBegan(place.current.t);
     take.current = (async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -69,6 +80,8 @@ export function useVoice(draft: string, deliver: (note: Blob, name: string) => v
         setError(`microphone: ${(e as Error).message}`);
         state.current = { mode: "off" };
         setVoice(state.current);
+        place.current = null;
+        setBegan(null);
         return null;
       }
     })();
@@ -80,6 +93,8 @@ export function useVoice(draft: string, deliver: (note: Blob, name: string) => v
     setVoice(next);
     setNow(Date.now());
     if (effect === "record") begin();
+    if ((effect === "pause" || effect === "stop") && place.current) place.current.to = where.current();
+    if (effect === "resume" && place.current) delete place.current.to;
     if (effect === "pause") void take.current?.then((t) => { if (t?.recorder?.state === "recording") t.recorder.pause(); });
     if (effect === "resume") void take.current?.then((t) => { if (t?.recorder?.state === "paused") t.recorder.resume(); });
     // At the limit the recorder stops but keeps its take, waiting for a swipe (D10).
@@ -102,6 +117,8 @@ export function useVoice(draft: string, deliver: (note: Blob, name: string) => v
     draftNotes.get(draft).then((n) => {
       if (gone || !n || state.current.mode !== "off") return;
       take.current = Promise.resolve({ done: Promise.resolve(n.note), soFar: () => n.note });
+      place.current = n.place ?? null;
+      setBegan(n.place?.t ?? null);
       state.current = { mode: "held", ms: n.ms };
       setVoice(state.current);
     }, () => { /* no storage on this device */ }).finally(() => { loaded.current = true; });
@@ -110,12 +127,13 @@ export function useVoice(draft: string, deliver: (note: Blob, name: string) => v
 
   // Written to this device while it records, when it pauses, and when the page is put away.
   const save = useCallback(() => {
-    const pending = take.current, ms = spoken(state.current, Date.now());
+    const pending = take.current, ms = spoken(state.current, Date.now()), p = place.current;
     if (!pending) return;
+    const kept = p ? { ...p, to: p.to !== undefined ? p.to : where.current() } : undefined;
     draftNotes.put(async () => {
       const t = await pending;
       const note = t?.recorder && take.current === pending ? (t.recorder.state === "inactive" ? await t.done : t.soFar()) : null;
-      return note?.size ? { id: draft, note, ms } : null;
+      return note?.size ? { id: draft, note, ms, place: kept } : null;
     }).catch(() => {});
   }, [draft]);
   useEffect(() => {
@@ -128,19 +146,20 @@ export function useVoice(draft: string, deliver: (note: Blob, name: string) => v
   }, [voice.mode, save]);
 
   useEffect(() => () => {
-    const pending = take.current, ms = spoken(state.current, Date.now());
+    const pending = take.current, ms = spoken(state.current, Date.now()), p = place.current;
     take.current = null;
     if (!pending || state.current.mode === "off") return;
+    const kept = p ? { ...p, to: p.to !== undefined ? p.to : where.current() } : undefined;
     draftNotes.put(async () => {
       const t = await pending;
       if (!t?.recorder) return null; // it came from here
       const note = await close(t);
-      return note.size ? { id: draft, note, ms } : null;
+      return note.size ? { id: draft, note, ms, place: kept } : null;
     }).catch(() => {});
   }, [draft]);
 
   return {
-    voice, elapsed: spoken(voice, now), error,
+    voice, elapsed: spoken(voice, now), error, /** When the note in hand began. */ began,
     start: () => { if (loaded.current) dispatch("start"); },
     pause: () => dispatch("pause"), send: () => dispatch("send"), discard: () => dispatch("discard"),
   };

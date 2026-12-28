@@ -141,6 +141,22 @@ button:disabled:hover{background:var(--raise)}
 :is(.held,.paused) .rec-dot{animation:none;border-radius:2px}
 @keyframes blink{50%{opacity:.35}}
 [data-motion=reduce] .rec-dot{animation:none}
+.rec-time{white-space:nowrap}
+.rec-btn.paused .rec-dot{background:none;border-radius:0;border:solid var(--l-down);border-width:0 3px;height:10px}
+/* 1.0.0 item 8: while a note records its box fills left to right as the limit nears, and a pulse travels the same way */
+.compose.talk{position:relative}
+.compose.talk>*{position:relative}
+.compose.talk>.talk-fill{position:absolute;inset:0;border-radius:inherit;overflow:hidden;pointer-events:none}
+.talk-fill::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,color-mix(in srgb,var(--l-down) 10%,transparent),color-mix(in srgb,var(--l-down) 26%,transparent) 60%,color-mix(in srgb,var(--l-down) 62%,transparent));clip-path:inset(0 calc(100% - var(--p)*100%) 0 0)}
+.talk-fill i{position:absolute;top:0;bottom:0;left:0;width:34%;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--l-down) 26%,transparent),transparent);animation:talk 2.4s linear infinite}
+@keyframes talk{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
+.compose:is(.paused,.held) .talk-fill i{animation-play-state:paused}
+[data-motion=reduce] .talk-fill i{display:none}
+/* item 27: where a note began and was finished */
+.voice-mark{display:flex;align-items:center;gap:10px;margin:10px 0 2px;font:11px var(--mono);color:var(--muted)}
+.voice-mark::before,.voice-mark::after{content:"";flex:1;height:1px;background:var(--line-hi)}
+.note-marks{display:flex;flex-direction:column;gap:2px;margin:5px 4px 0 0;font-size:12px;line-height:1.35;color:var(--muted);max-width:340px;align-items:inherit;text-align:inherit}
+.settings select{width:100%;font:14px var(--sans);color:var(--ink);background:var(--raise);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
 
 /* ---- compact: phone and tablet portrait (D47, HTML 20) ---- */
 .app.compact{display:flex;flex-direction:column}
@@ -165,7 +181,9 @@ button:disabled:hover{background:var(--raise)}
 @keyframes sp0{50%{filter:brightness(1.6)}}@keyframes sp1{50%{filter:brightness(1.6)}}
 [data-motion=reduce] .sw{animation:none!important}
 .sw.rec{background:radial-gradient(circle closest-side at 50% 50%,color-mix(in srgb,var(--l-down) 55%,transparent) 0,color-mix(in srgb,var(--l-down) 26%,transparent) 30%,color-mix(in srgb,var(--l-down) 8%,transparent) 50%,transparent 70%)}
-.composer.touch>.rec-time{position:absolute;z-index:3;right:14px;bottom:calc(var(--composer-h,80px) + 8px);padding:5px 11px;border-radius:999px;background:var(--panel);box-shadow:var(--soft);pointer-events:none;font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap}
+.composer.touch .rec-btn.rec{padding:0 12px;border-radius:999px;font-size:13px;font-weight:600;-webkit-touch-callout:none;-webkit-user-select:none;flex:none}
+.compose .send-text{width:34px;height:38px;color:var(--ground)}
+@media (max-width:430px){.composer.touch .compose.talk .attach{display:none}.composer.touch .compose.talk{padding-left:16px}}
 /* on wide touch screens (tablet landscape) the glow sits in the chat pane's corner */
 .app.wide .composer.touch .sw{right:-190px;bottom:-190px}
 .radial{position:fixed;inset:0;z-index:40;pointer-events:none}

@@ -1,13 +1,14 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import type { CornerRule } from "./corner.ts";
 
 /** Per-device settings (§9): kept in this browser only, so the phone and the laptop can differ. */
 export type Theme = "dark" | "light";
 export type Motion = "system" | "reduce" | "full";
 /** `returnSends` (D8): with a keyboard on a touch screen, Return sends and Shift+Return makes a line. */
-export interface DeviceSettings { theme: Theme; motion: Motion; returnSends: boolean }
+export interface DeviceSettings { theme: Theme; motion: Motion; returnSends: boolean; /** Item 27's experiments: what the corner does while a voice note records. */ corner: CornerRule }
 
 const KEY = "tidal.device";
-const DEFAULTS: DeviceSettings = { theme: "dark", motion: "system", returnSends: false };
+const DEFAULTS: DeviceSettings = { theme: "dark", motion: "system", returnSends: false, corner: "0" };
 
 function read(): DeviceSettings {
   try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { return DEFAULTS; }

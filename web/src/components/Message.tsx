@@ -3,6 +3,7 @@ import { api, fileUrl, type ChatMessage, type Message, type MessageFile, type Re
 import { deliveryLook, reactionRow } from "../lib/delivery.ts";
 import { Glyph } from "./Glyph.tsx";
 import { clock } from "../lib/gesture.ts";
+import { readMarks } from "../lib/marks.ts";
 import { Markdown } from "../lib/markdown.tsx";
 
 /** One message in a standing chat: text as Markdown, a card's buttons, a file as picture, player or tile (D4, D7, D11). */
@@ -36,6 +37,7 @@ export function MessageView({ message, identity, agent, glyph, isSeen = () => fa
   // A file message's text is usually just its name; show it only when it says something more.
   const text = message.audio ? "" : file && (message.text === file.name || !message.text.trim()) ? "" : message.text;
   const look = mine ? deliveryLook(message.delivery) : deliveryLook(null);
+  const marks = message.audio || file?.voice ? readMarks(message.audio?.name ?? file!.name) : null;
   const rx = reactionRow(message, isSeen);
   const hasRx = (rx.seen && !!glyph) || rx.emoji.length > 0;
   return (
@@ -57,6 +59,7 @@ export function MessageView({ message, identity, agent, glyph, isSeen = () => fa
           </div>
         )}
       </div>
+      {marks && <div className="note-marks" data-testid="note-marks"><span>began {marks.began}</span><span>finished {marks.finished}</span></div>}
       {look.label && (look.cls === "failed"
         ? <div className="state-row">
             {message.audio && <button className="state" onClick={() => onDiscard?.(message)} data-testid="discard-note"><u>discard</u></button>}

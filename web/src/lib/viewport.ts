@@ -21,3 +21,11 @@ export function followViewport(): () => void {
   vv.addEventListener("scroll", fit);
   return () => { vv.removeEventListener("resize", fit); vv.removeEventListener("scroll", fit); };
 }
+
+let tallest = { w: 0, h: 0 };
+/** Is the on-screen keyboard up for this field? Android can close it and leave the field focused, so the height counts too. */
+export function keyboardOpen(field: HTMLElement | null): boolean {
+  const vv = window.visualViewport, h = vv?.height ?? innerHeight, w = vv?.width ?? innerWidth;
+  if (w !== tallest.w || h > tallest.h) tallest = { w, h: w === tallest.w ? h : Math.max(h, screen.width === w ? screen.height * 0.8 : h) };
+  return !!field && document.activeElement === field && h < tallest.h - 120;
+}

@@ -56,6 +56,18 @@ const receive = (chat: string, text: string, extra: object = {}) => raw.call<{ m
 const history = async (chat: string) => (await app.inject({ url: `/api/identities/work/chats/${chat}/history`, headers: H })).json().messages as Message[];
 const working = (agent: string, on: boolean, flag = "working") => app.inject({ method: "POST", url: "/api/dev/working", headers: H, payload: { agent, working: on, flag } });
 
+/** Starts a voice note from the corner; the finger is still down when it returns. */
+const recordNote = async (page: Page) => {
+  const sw = (await (await page.$("[data-testid=switcher]"))!.boundingBox())!;
+  const x = sw.x + sw.width * 0.32, y = sw.y + sw.height * 0.32;
+  await page.mouse.move(x, y); await page.mouse.down();
+  await page.waitForSelector(".radial");
+  await page.mouse.move(x - 70, y, { steps: 4 });
+  await page.waitForSelector("[data-testid=switcher].rec", { timeout: 3000 });
+  await pause(1200);
+  return { x: x - 70, y };
+};
+
 beforeAll(async () => {
   mkdirSync(OUT, { recursive: true });
   t = tempHome("work");
@@ -579,17 +591,6 @@ describe("0.5.1 repairs", () => {
     const m = document.querySelector(".chat .msgs")!;
     return { gap: m.scrollHeight - m.clientHeight - m.scrollTop, last: [...document.querySelectorAll(".msgs .m")].at(-1)!.getBoundingClientRect().bottom, pill: document.querySelector(".compose")!.getBoundingClientRect().top };
   });
-  const recordNote = async (page: Page) => {
-    const sw = (await (await page.$("[data-testid=switcher]"))!.boundingBox())!;
-    const x = sw.x + sw.width * 0.32, y = sw.y + sw.height * 0.32;
-    await page.mouse.move(x, y); await page.mouse.down();
-    await page.waitForSelector(".radial");
-    await page.mouse.move(x - 70, y, { steps: 4 });
-    await page.waitForSelector("[data-testid=switcher].rec", { timeout: 3000 });
-    await pause(1200);
-    return { x: x - 70, y };
-  };
-
   it("phone: a long chat opens at its end, sending jumps to it, the other device sees it, and sides are clear", async () => {
     for (let i = 0; i < 40; i++) await receive("c4", `Line ${i}. ${"Shell logic holds. ".repeat(1 + (i % 6))}`);
     const page = await open({ width: 390, height: 844, touch: true });
@@ -630,10 +631,11 @@ describe("0.5.1 repairs", () => {
     const page = await open({ width: 320, height: 568, touch: true });
     await choose(page, "crispatus");
     const at = await recordNote(page);
-    const time = await page.$eval(".rec-time", (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: innerWidth, h: innerHeight, sw: document.querySelector(".compose")!.getBoundingClientRect().top }; });
+    const time = await page.$eval(".rec-time", (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: innerWidth, h: innerHeight, in: document.querySelector(".compose")!.getBoundingClientRect().toJSON() as DOMRect, box: document.querySelector(".compose textarea")!.getBoundingClientRect().width }; });
     await shot(page, "051-recording-small");
+    expect(time.box).toBeGreaterThan(80); // Room to type while it records.
     expect(time.l).toBeGreaterThanOrEqual(0); expect(time.r).toBeLessThanOrEqual(time.w);
-    expect(time.t).toBeGreaterThan(0); expect(time.b).toBeLessThanOrEqual(time.sw);
+    expect(time.t).toBeGreaterThanOrEqual(time.in.top); expect(time.b).toBeLessThanOrEqual(time.in.bottom);
     await page.mouse.move(at.x, at.y - 90, { steps: 6 }); await page.mouse.up();
     await until(async () => (await history("c5")).some((m) => m.file?.voice), 8000, "voice note sent from the same hold");
   });
@@ -678,6 +680,72 @@ describe("0.5.1 repairs", () => {
     const inner = await page.$$eval(".drawer-wrap.open .grid, .drawer-wrap.open .tree", (els) => els.map((e) => e.scrollHeight - e.clientHeight));
     for (const n of inner) expect(n).toBeLessThanOrEqual(1);
     await shot(page, "051-drawer");
+  });
+});
+
+describe("1.0.0 talking while chatting (items 8, 25, 27)", () => {
+  it("phone: text goes back and forth while a note records; the box fills, the corner sends what the box holds, the note says where it began and ended", async () => {
+    const page = await open({ width: 390, height: 844, touch: true });
+    await choose(page, "regalis");
+    await receive("c2", "the first question");
+    await page.waitForFunction(() => /the first question/.test(document.querySelector(".msgs")!.textContent!));
+    const at = await recordNote(page);
+    await page.mouse.up();
+    const swipe = async (dy: number) => { const cx = at.x + 70; await page.mouse.move(cx, at.y); await page.mouse.down(); await page.mouse.move(cx, at.y + dy, { steps: 5 }); await page.mouse.up(); };
+    const fill = () => page.$eval("[data-testid=talk-fill]", (e) => ({ p: Number(getComputedStyle(e).getPropertyValue("--p")), pulse: getComputedStyle(e.querySelector("i")!).animationPlayState }));
+    const first = await fill();
+    await page.type(".compose textarea", "an answer by text");
+    await swipe(-70);
+    await until(async () => (await history("c2")).some((m) => m.text === "an answer by text"), 5000, "the text sent");
+    expect(await page.$("[data-testid=switcher].recording")).not.toBeNull();
+    const later = await fill();
+    expect(later.p).toBeGreaterThan(first.p); expect(later.pulse).toBe("running");
+    await page.waitForSelector("[data-testid=voice-mark]");
+    // A slip downward with text in the box throws nothing away.
+    await page.type(".compose textarea", "x"); await swipe(70);
+    expect(await page.$("[data-testid=switcher].recording")).not.toBeNull();
+    await page.keyboard.press("Backspace");
+    await receive("c2", "and a second one");
+    await page.waitForFunction(() => /and a second one/.test(document.querySelector(".msgs")!.textContent!));
+    await shot(page, "100-talk");
+    const pill = (await (await page.$("[data-testid=record]"))!.boundingBox())!, x = pill.x + pill.width / 2, y = pill.y + pill.height / 2;
+    await page.mouse.click(x, y);
+    await page.waitForSelector(".compose.paused");
+    const still = await fill();
+    expect(still.pulse).toBe("paused");
+    await pause(700);
+    expect((await fill()).p).toBe(still.p);
+    // Pictured as it looks near the limit, in both themes.
+    await page.addStyleTag({ content: ".talk-fill{--p:.85!important}" });
+    await shot(page, "100-talk-paused");
+    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await shot(page, "100-talk-light");
+    // The pill sends the note even with text in the box.
+    await page.type(".compose textarea", "still here");
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y - 70, { steps: 5 }); await page.mouse.up();
+    const note = await until(async () => (await history("c2")).find((m) => / began /.test(m.file?.name ?? "")), 8000, "the note sent");
+    expect(note.file!.name).toMatch(/began after peer \(the first question\) finished after peer \(and a second one\)\./);
+    expect(await page.$eval(".compose textarea", (e) => (e as HTMLTextAreaElement).value)).toBe("still here");
+    await page.waitForFunction(() => /began after peer: “the first question”/.test([...document.querySelectorAll("[data-testid=note-marks]")].at(-1)?.textContent ?? ""));
+    await pause(400);
+    await shot(page, "100-talk-sent");
+    await swipe(-70);
+  });
+
+  it("phone: the corner rule is chosen in Settings, and holding asks where the rule asks", async () => {
+    const page = await open({ width: 390, height: 844, touch: true });
+    await page.evaluate(() => localStorage.setItem("tidal.device", JSON.stringify({ corner: "C" })));
+    await page.reload({ waitUntil: "networkidle0" });
+    await choose(page, "regalis");
+    const at = await recordNote(page);
+    await page.mouse.up();
+    await page.type(".compose textarea", "both together");
+    await page.mouse.move(at.x + 70, at.y); await page.mouse.down();
+    await page.waitForSelector(".radial [data-opt=both]");
+    await shot(page, "100-corner-ask");
+    await page.mouse.move(at.x + 70, at.y - 90, { steps: 5 }); await page.mouse.up();
+    await page.waitForSelector("[data-testid=switcher]:not(.rec)");
+    await until(async () => (await history("c2")).some((m) => m.text === "both together"), 5000, "the text sent");
   });
 });
 

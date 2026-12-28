@@ -128,7 +128,7 @@ describe("sync driver (0.4.0 P2 D3, D6, D15)", () => {
       expect(inRepo("panel/work.md")).toBeNull(); // Idle: not this pass's business.
       status.set("regalis", true);
       put("notes.md", "n");
-      put("panel/fresh.md", "half", 0);
+      put("panel/fresh.md", "half", -60); // Just written, however slow the machine is.
       locked.add("held.md");
       put("panel/held.md", "h");
       await d.slots();
