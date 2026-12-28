@@ -36,6 +36,8 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [drawer, setDrawer] = useState(false);
   const [side, setSide] = useState(true);
+  // 1.0.0 item 17: the agent whose chats the sidebar lists, after its glyph was held.
+  const [listed, setListed] = useState<string | null>(null);
   // 0.5.0: the project panel, beside the chat on a laptop and a right drawer on a phone.
   const [panel, setPanel] = useState(() => innerWidth >= 1180); // narrower, it starts hidden so the chat keeps its room
   const [panelDrawer, setPanelDrawer] = useState(false);
@@ -197,6 +199,10 @@ export function App() {
     setError(null);
   }, []);
 
+  // A press on a glyph: the agent's standing chat, and the sidebar back to the projects (D24).
+  const pressAgent = useCallback((id: string) => { setListed(null); select(id); }, [select]);
+  const holdAgent = useCallback((id: string) => { setListed(id); setSide(true); }, []);
+
   const reorder = (order: string[]) => {
     setAgents((list) => order.map((id) => list.find((a) => a.id === id)!).filter(Boolean));
     api.setOrder(order).catch((e: Error) => setError(e.message));
@@ -218,13 +224,13 @@ export function App() {
   const foot = <>{settingsButton}{approvalsButton}<span className="mono muted">{live ? "live" : "reconnecting"}</span></>;
   const sideProps = {
     agents, current: projectChat ? current : agent?.id ?? null, onSelect: select, projects: projects?.projects ?? [], allAgents: projects?.agents ?? [],
-    data: sidebar, onData: setSidebar, onProjects: (p: HeaderProject[]) => setProjects((x) => (x ? { ...x, projects: p } : x)), onError: setError, foot, approvals, onApprovals: (p: string) => setApprovalsOpen(p),
+    list: listed, onList: setListed, data: sidebar, onData: setSidebar, onProjects: (p: HeaderProject[]) => setProjects((x) => (x ? { ...x, projects: p } : x)), onError: setError, foot, approvals, onApprovals: (p: string) => setApprovalsOpen(p),
   };
 
   return (
     <div className={`app ${layout}${side || compact ? "" : " noside"}${panelProps && panel && !compact ? " haspanel" : ""}`}>
       {!compact && <Circuitry watch={`${agent?.id}/${side}/${agents.length}`} />}
-      {!compact && <Strip agents={agents} current={agent?.id ?? null} onSelect={select} onReorder={reorder} />}
+      {!compact && <Strip agents={agents} current={agent?.id ?? null} onSelect={pressAgent} onHold={holdAgent} onReorder={reorder} />}
       {!compact && side && <Sidebar {...sideProps} />}
       {agent && identity ? (
         <ChatView
@@ -248,8 +254,8 @@ export function App() {
             <span className="label">Agents</span>
             <button className="ib" onClick={closeDrawer} aria-label="Close" data-testid="drawer-close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg></button>
           </div>
-          <Strip agents={agents} current={agent?.id ?? null} onSelect={select} variant="grid" />
-          {projects ? <Sidebar {...sideProps} standing={false} /> : <div className="foot">{foot}</div>}
+          <Strip agents={agents} current={agent?.id ?? null} onSelect={pressAgent} onHold={holdAgent} variant="grid" />
+          {projects ? <Sidebar {...sideProps} /> : <div className="foot">{foot}</div>}
           </div>
         </Drawer>
       )}

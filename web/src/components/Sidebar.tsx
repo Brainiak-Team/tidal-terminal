@@ -1,6 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
 import { api, type AgentView, type HeaderProject, type SidebarChat, type SidebarData, type ApprovalItem } from "../lib/api.ts";
-import { statusLabel } from "../lib/glyphs.ts";
 import { Glyph } from "./Glyph.tsx";
 import { AlertTriangle } from "./AlertTriangle.tsx";
 import { ProjectHeader } from "./ProjectHeader.tsx";
@@ -26,14 +25,15 @@ type Dialog =
 type Result = SidebarData | { projects: HeaderProject[]; chat?: string; sidebar?: SidebarData };
 
 /**
- * 0.4.0 P3 sidebar (mockup 1): standing chats, then projects in Mainiak's drag order (D3). A project row folds; inside
+ * 0.4.0 P3 sidebar (mockup 1): projects in Mainiak's drag order (D3). A project row folds; inside
  * it, its chats by latest message, then its updates with theirs. Unread dots and the waiting mark roll up on a folded
  * row (D7). ⚙ opens the project's switch header (P2 D25 = A); the footer panel is retired.
+ * 1.0.0 item 17: standing chats open from the agent strip; `list` names an agent whose chats show here instead.
  */
-export function Sidebar({ agents, current, onSelect, projects, allAgents, data, onData, onProjects, onError, foot, standing = true, approvals = [], onApprovals }: {
+export function Sidebar({ agents, current, onSelect, projects, allAgents, data, onData, onProjects, onError, foot, list = null, onList, approvals = [], onApprovals }: {
   agents: AgentView[]; current: string | null; onSelect: (id: string) => void;
   projects: HeaderProject[]; allAgents: string[]; data: SidebarData | null; onData: (d: SidebarData) => void;
-  onProjects: (p: HeaderProject[]) => void; onError: (m: string) => void; foot: ReactNode; standing?: boolean; approvals?: ApprovalItem[]; onApprovals?: (project: string) => void;
+  onProjects: (p: HeaderProject[]) => void; onError: (m: string) => void; foot: ReactNode; /** The agent whose chats show instead of the projects (held in the strip). */ list?: string | null; onList: (agent: string | null) => void; approvals?: ApprovalItem[]; onApprovals?: (project: string) => void;
 }) {
   const [folded, setFolded] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem("tidal.folded") ?? "{}"); } catch { return {}; } });
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -101,11 +101,11 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
     void run(() => api.setSidebarOrder(next));
   };
 
-  const chatRow = (c: SidebarChat) => (
+  const chatRow = (c: SidebarChat, name = c.name, under = c.owner) => (
     <div key={c.id} className={`c pc${current === `pc:${c.id}` ? " on" : ""}${c.frozen ? " frozen" : ""}`} data-testid={`chat-${c.name}`}>
       <button className="nm" onClick={() => onSelect(`pc:${c.id}`)}>
         {unread(c) && <i className="dot" aria-label="unread" />}{waiting(c) && <i className="wait" aria-label="waiting">…</i>}
-        <span className="pc-name">{c.name}</span><small>{c.owner}{c.frozen ? " · frozen" : ""}</small>
+        <span className="pc-name">{name}</span><small>{under}{c.frozen ? " · frozen" : ""}</small>
       </button>
       <Menu items={c.archived
         ? [["Unarchive", () => flip(`c:${c.id}`, false, () => api.chatAction(c.id, "unarchive"))], ["Delete…", () => setDialog({ kind: "delete-chat", chat: c })]]
@@ -150,28 +150,50 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
         </div>
         {flat ? <div className="kids">{makingRows(p)}</div> : open && <div className="kids">
           {makingRows(p)}
-          {chatsOf(p).map(chatRow)}
+          {chatsOf(p).map((c) => chatRow(c))}
           {!update && updatesOf(p).map((u) => projectRow(u.name, true, isArchived))}
-          {chatsOf(p, true).length > 0 && <details className="arch"><summary className="muted">Archived chats ({chatsOf(p, true).length})</summary>{chatsOf(p, true).map(chatRow)}</details>}
+          {chatsOf(p, true).length > 0 && <details className="arch"><summary className="muted">Archived chats ({chatsOf(p, true).length})</summary>{chatsOf(p, true).map((c) => chatRow(c))}</details>}
         </div>}
       </div>
     );
   };
 
+  const dialogs = dialog && <SidebarDialog onError={onError} dialog={dialog} projects={projects} allAgents={allAgents} onClose={() => setDialog(null)} run={run} make={make} onProjects={onProjects} approvals={approvals} onApprovals={onApprovals && ((p: string) => { setDialog(null); onApprovals(p); })} />;
+
   const askDelete = async (p: string) => {
     try { setDialog({ kind: "delete-project", project: p, ...(await api.deleteImpact(p)) }); } catch (e) { onError((e as Error).message); }
   };
 
+  // Item 17: one agent's chats, its standing chat first, then its project chats by latest message.
+  const listed = list ? agentOf(list) : undefined;
+  if (listed) {
+    const own = (data?.chats ?? []).filter((c) => c.owner === listed.id && !(flips[`c:${c.id}`] ?? c.archived) && !archived.has(c.project) && !archived.has(projects.find((p) => p.name === c.project)?.parent ?? "")).sort((a, b) => b.lastMessageAt - a.lastMessageAt);
+    return (
+      <aside className="side" data-testid="agent-chats">
+        <div className="top list-top">
+          <button className="ib" aria-label="Back to projects" title="Back to projects" onClick={() => onList(null)} data-testid="list-back"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3L5 8l5 5" /></svg></button>
+          <Glyph code={listed.glyph} light={listed.light} state={listed.state} unread={false} size="sm" /><b>{listed.id}</b>
+        </div>
+        <div className="tree">
+          <div className={`c pc${current === listed.id ? " on" : ""}`}><button className="nm" onClick={() => onSelect(listed.id)} data-testid="list-standing">
+            {listed.unread && <i className="dot" aria-label="unread" />}<span className="pc-name">Standing chat</span>
+          </button></div>
+          {own.map((c) => {
+            const parent = projects.find((p) => p.name === c.project)?.parent;
+            // An update's one chat goes by the update's name (item 18).
+            return parent && data?.chats.filter((x) => x.project === c.project).length === 1 ? chatRow(c, c.project, parent) : chatRow(c, c.name, c.project);
+          })}
+          {own.length === 0 && <p className="muted none">No project chats.</p>}
+        </div>
+        <div className="foot">{foot}</div>
+        {dialogs}
+      </aside>
+    );
+  }
+
   return (
     <aside className="side">
-      {standing && <div className="top"><span className="label">Standing chats</span></div>}
       <div className="tree">
-        {standing && agents.map((a) => (
-          <button key={a.id} className={`c${a.id === current ? " on" : ""}`} onClick={() => onSelect(a.id)}>
-            <span className="nm"><Glyph code={a.glyph} light={a.light} state={a.state} unread={a.unread} size="sm" /># {a.id}</span>
-            <span>{statusLabel(a)}</span>
-          </button>
-        ))}
         <div className="top sub"><span className="label">Projects</span><button className="ib" aria-label="New project" title="New project" onClick={() => setDialog({ kind: "new-project" })} data-testid="new-project">+</button></div>
         {order.map((p) => projectRow(p))}
         {makingRows(null)}
@@ -181,7 +203,7 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
         </>}
       </div>
       <div className="foot">{foot}</div>
-      {dialog && <SidebarDialog onError={onError} dialog={dialog} projects={projects} allAgents={allAgents} onClose={() => setDialog(null)} run={run} make={make} onProjects={onProjects} approvals={approvals} onApprovals={onApprovals && ((p: string) => { setDialog(null); onApprovals(p); })} />}
+      {dialogs}
     </aside>
   );
 }

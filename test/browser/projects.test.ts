@@ -24,7 +24,7 @@ import { FAKE_BIN, tempHome, until } from "../unit/helpers.ts";
 const LOGIN = "mainiak@example.com";
 const WEB = resolve(import.meta.dirname, "../../web/dist");
 const OUT = resolve(import.meta.dirname, "../../test-output/p2");
-const AGENTS = ["alleniak", "regalis", "picta", "lignorum", "crispatus"];
+const AGENTS = ["alleniak", "regalis", "picta", "lignorum", "crispatus", "kaempferi"];
 let t: ReturnType<typeof tempHome>, app: FastifyInstance, bridge: Bridge, proxy: Server, browser: Browser, base: string;
 let switches: SwitchStore;
 let chats: ChatStore;
@@ -422,6 +422,66 @@ describe("project header (0.4.0 P2 T11)", () => {
     await phone.close();
   }, 30_000);
 
+  it("1.0.0 items 16, 17: the custodian stays last, apart; holding a glyph lists that agent's chats, a press returns", async () => {
+    const chat = await chats.create("Tidal Terminal", "alleniak", "Held list");
+    const id = chats.list().find((c) => c.name === "Held list")!.id;
+    expect(chat).toBeTruthy();
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => console.error("pageerror:", e));
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto(base, { waitUntil: "networkidle0" });
+    const order = () => page.$$eval(".strip .ag", (els) => els.map((e) => e.getAttribute("data-agent")));
+    const middle = async (sel: string) => { const r = (await (await page.$(sel))!.boundingBox())!; return [r.x + r.width / 2, r.y + r.height / 2] as const; };
+    const glyph = (a: string) => `.strip .ag[data-agent="${a}"]`;
+    expect((await order()).at(-1)).toBe("kaempferi");
+    const [kx, ky] = await middle(glyph("kaempferi"));
+    // Dragging another agent below her leaves her last; dragging her does nothing.
+    const [ax, ay] = await middle(glyph("alleniak"));
+    await page.mouse.move(ax, ay); await page.mouse.down(); await page.mouse.move(ax, ky + 20, { steps: 8 }); await page.mouse.up();
+    await until(async () => (await order()).at(-2) === "alleniak", 3000, "alleniak moved to the end of the others");
+    expect((await order()).at(-1)).toBe("kaempferi");
+    await page.mouse.move(kx, ky); await page.mouse.down(); await page.mouse.move(kx, 60, { steps: 8 }); await page.mouse.up();
+    expect((await order()).at(-1)).toBe("kaempferi");
+    // The sidebar lists only projects.
+    expect(await text(page, ".side")).not.toMatch(/standing|# regalis/i);
+    // Hold without moving: that agent's chats. Letting go opens nothing.
+    const before = await text(page, ".chat .bar b");
+    const hold = async (a: string) => { const [x, y] = await middle(glyph(a)); await page.mouse.move(x, y); await page.mouse.down(); await new Promise((r) => setTimeout(r, 650)); await page.mouse.up(); };
+    await hold("alleniak");
+    await page.waitForSelector('[data-testid="agent-chats"]');
+    expect(await text(page, ".chat .bar b")).toBe(before);
+    expect(await text(page, '[data-testid="agent-chats"]')).toMatch(/alleniak[\s\S]*Standing chat[\s\S]*Held list\s*Tidal Terminal/);
+    await page.screenshot({ path: `${OUT}/17-agent-chats.png` });
+    await page.click('[data-testid="chat-Held list"] .nm');
+    await page.waitForSelector('[aria-label="Project chat Held list"]');
+    await page.waitForSelector('[data-testid="agent-chats"]');
+    // Pressing the glyph, even from the agent's own project chat, opens the standing chat and brings the projects back.
+    await page.click(glyph("alleniak"));
+    await until(async () => (await text(page, ".chat .bar b")) === "# alleniak", 3000, "standing chat");
+    expect(await page.$('[data-testid="agent-chats"]')).toBeNull();
+    await page.waitForSelector('[data-testid="project-Tidal Terminal"]');
+    // The back arrow returns too, and the open chat stays.
+    await hold("picta");
+    await page.click('[data-testid="list-back"]');
+    expect(await text(page, ".chat .bar b")).toBe("# alleniak");
+    await page.close();
+    // Phone: the same in the drawer.
+    const phone = await browser.newPage();
+    await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    await phone.goto(base, { waitUntil: "networkidle0" });
+    await phone.$eval(".chat .bar button", (e) => (e as HTMLElement).click());
+    await phone.waitForSelector(".drawer-wrap.open .grid .apart");
+    await new Promise((r) => setTimeout(r, 350));
+    const r = (await (await phone.$('.grid .ag[data-agent="alleniak"]'))!.boundingBox())!;
+    const finger = await phone.touchscreen.touchStart(r.x + 40, r.y + 30);
+    await new Promise((done) => setTimeout(done, 650));
+    await finger.end();
+    await phone.waitForSelector('.drawer-wrap.open [data-testid="agent-chats"]');
+    await phone.screenshot({ path: `${OUT}/17-agent-chats-phone.png` });
+    await phone.close();
+    await chats.remove(id, "Held list");
+  }, 60_000);
+
   it("0.4.2: a row menu near the bottom of the screen opens upward and stays on screen", async () => {
     const page = await browser.newPage();
     page.on("pageerror", (e) => console.error("pageerror:", e));
@@ -429,6 +489,7 @@ describe("project header (0.4.0 P2 T11)", () => {
     await page.goto(base, { waitUntil: "networkidle0" });
     const row = '[data-testid="project-Tidal Terminal"]';
     await page.waitForSelector(row);
+    await page.addStyleTag({ content: ".tree{padding-top:320px}" }); // a row low on the screen, as in a long list
     const bottom = await page.$eval(`${row} .menu > .ib`, (e) => e.getBoundingClientRect().bottom);
     await page.setViewport({ width: 1280, height: Math.ceil(bottom) + 40 });
     await page.click(`${row} .menu > .ib`);
@@ -524,7 +585,7 @@ describe("project header (0.4.0 P2 T11)", () => {
       await page.setViewport({ width: 1280, height: 800 });
       await page.goto(base, { waitUntil: "networkidle0" });
       await page.waitForSelector(".strip .ag");
-      expect(await page.$$eval(".strip>div", (els) => els.map((e) => { const s = getComputedStyle(e); return [s.borderTopWidth, s.backgroundColor, s.padding].join(" "); }))).toEqual(AGENTS.map(() => "0px rgba(0, 0, 0, 0) 0px"));
+      expect(await page.$$eval(".strip>.ag-cell", (els) => els.map((e) => { const s = getComputedStyle(e); return [s.borderTopWidth, s.backgroundColor, s.padding].join(" "); }))).toEqual(AGENTS.map(() => "0px rgba(0, 0, 0, 0) 0px"));
       await page.addStyleTag({ content: ".msgs-in{min-height:3000px}" });
       await new Promise((r) => setTimeout(r, 1600));
       const area = await page.$eval(".msgs", (e) => { const r = e.getBoundingClientRect(); return { width: (e as HTMLElement).offsetWidth - e.clientWidth, x: r.right - 9, y: r.top, h: r.height, bottom: r.bottom, chat: e.closest(".chat")!.getBoundingClientRect().bottom, color: getComputedStyle(e).getPropertyValue("--sb") }; });

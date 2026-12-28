@@ -109,7 +109,10 @@ export class RelayStatus extends EventEmitter implements StatusSource {
   }
 }
 
-export interface AgentView { id: string; glyph: string; chat: string; light: Light; state: GlyphState; waiting: string | null; unread: boolean; /** Has a panel: agents in NanoClaw (0.5.2). */ panel: boolean }
+/** 1.0.0 item 16: the custodian looks after the agents instead of working in projects. Her glyph from the design set (D68) marks her. */
+const CUSTODIAN_GLYPH = "ka";
+
+export interface AgentView { /** Set apart at the end of the strip, never moved by a drag (item 16). */ apart?: boolean; id: string; glyph: string; chat: string; light: Light; state: GlyphState; waiting: string | null; unread: boolean; /** Has a panel: agents in NanoClaw (0.5.2). */ panel: boolean }
 
 const ORDER_KEY = "strip.order";
 /** P1 D9 unread: per agent, the timestamp of the newest message Mainiak has seen in the standing chat. */
@@ -148,11 +151,13 @@ export class Standing extends EventEmitter {
 
   agent(id: string): AgentConfig | undefined { return this.config.agents.find((a) => a.id === id); }
 
-  /** Mainiak's order: the saved one, without agents no longer configured, new agents at the end. */
+  /** Mainiak's order: the saved one, without agents no longer configured, new agents at the end, and the custodian after them all. */
   order(): string[] {
     const known = this.config.agents.map((a) => a.id);
     const saved = (this.settings.get<string[]>(ORDER_KEY) ?? []).filter((id) => known.includes(id));
-    return [...saved, ...known.filter((id) => !saved.includes(id))];
+    const all = [...saved, ...known.filter((id) => !saved.includes(id))];
+    const apart = (id: string) => this.agent(id)?.glyph === CUSTODIAN_GLYPH;
+    return [...all.filter((id) => !apart(id)), ...all.filter(apart)];
   }
 
   setOrder(order: unknown): string[] {
@@ -206,7 +211,7 @@ export class Standing extends EventEmitter {
   agents(): AgentView[] {
     return this.order().map((id) => {
       const agent = this.agent(id)!;
-      return { id, glyph: agent.glyph, chat: agent.chat, light: this.light(agent), state: this.state(agent), waiting: this.waiting.get(id) ?? null, unread: this.unread(id), panel: !agent.hermes };
+      return { id, glyph: agent.glyph, chat: agent.chat, light: this.light(agent), state: this.state(agent), waiting: this.waiting.get(id) ?? null, unread: this.unread(id), panel: !agent.hermes, ...(agent.glyph === CUSTODIAN_GLYPH ? { apart: true } : {}) };
     });
   }
 
