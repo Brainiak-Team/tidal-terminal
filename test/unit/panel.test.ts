@@ -57,6 +57,9 @@ describe("slot files (0.5.0)", () => {
   it("refuses what the set designs do not hold, with a reason", () => {
     expect(error("- no frontmatter")).toMatch(/frontmatter/);
     expect(error(slot("chart", ""))).toMatch(/kind must be one of/);
+    expect(parseSlot(slot("preview", ""))).toMatchObject({ ok: true, body: { kind: "preview", pages: [] } });
+    expect(parseSlot(slot("preview", "- Landing page\n- Other"))).toMatchObject({ ok: true, body: { kind: "preview", pages: ["Landing page", "Other"] } });
+    expect(error(slot("preview", "Landing page"))).toMatch(/must start with/);
     expect(error(slot("list", "- a", "one two three four"))).toMatch(/three words/);
     expect(error(slot("list", "prose"))).toMatch(/start with "- "/);
     expect(error(slot("list", Array(13).fill("- x").join("\n")))).toMatch(/most is 12/);

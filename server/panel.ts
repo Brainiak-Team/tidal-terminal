@@ -13,7 +13,7 @@ import type { Db } from "./state.ts";
  * (slot count, featured, locked) lives in the database, out of the agents' reach.
  */
 
-export const KINDS = ["list", "checklist", "note", "fields", "links", "meter", "lights", "timeline", "compare"] as const;
+export const KINDS = ["list", "checklist", "note", "fields", "links", "meter", "lights", "timeline", "compare", "preview"] as const;
 export type SlotKind = (typeof KINDS)[number];
 export const DEFAULT_SLOTS = 5, MAX_SLOTS = 50, MAX_FEATURED = 5, NUDGE_AFTER = 10;
 const MAX_FILE = 16_000, MAX_ITEMS = 12, MAX_TEXT = 200, MAX_NOTE = 1200, MAX_SPEC = 2_000_000;
@@ -28,7 +28,9 @@ export type SlotBody =
   | { kind: "meter"; value: number; target: number | null; unit: string; change: string | null }
   | { kind: "lights"; lights: Array<{ name: string; state: LightState }> }
   | { kind: "timeline"; points: Array<{ date: string; label: string }> }
-  | { kind: "compare"; criteria: string[]; rows: Array<{ option: string; scores: number[]; best: boolean }> };
+  | { kind: "compare"; criteria: string[]; rows: Array<{ option: string; scores: number[]; best: boolean }> }
+  /** 1.0.0: the finished pages it names, or every page of the project when it names none. */
+  | { kind: "preview"; pages: string[] };
 
 export type ParsedSlot = { ok: true; title: string; body: SlotBody } | { ok: false; title: string; error: string };
 
@@ -182,6 +184,7 @@ function parseBody(kind: SlotKind, body: string): SlotBody {
       return { kind, points: points.sort((a, b) => a.date.localeCompare(b.date)) };
     }
     case "compare": return compare(body);
+    case "preview": return { kind, pages: items(body) };
   }
 }
 

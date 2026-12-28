@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
 import { Agent, createServer, request } from "node:http";
@@ -84,8 +85,11 @@ describe("server process (T1)", () => {
 
       const server = run(configFile);
       await up();
-      const page = await until(() => http(second, "/alleniak/TT/Site/").catch(() => null), 5000, "previews up");
+      const secret = () => { const db = openDb(join(t.home, "data", "tidal.db")); try { return new Settings(db).get<string>("previews.secret")!; } finally { db.close(); } };
+      const first = secret(), key = createHmac("sha256", first).update(JSON.stringify(["alleniak", "TT", "Site"])).digest("base64url");
+      const page = await until(() => http(second, `/${key}/alleniak/TT/Site/`).catch(() => null), 5000, "previews up");
       expect([page.status, page.json()]).toEqual([200, { page: true }]);
+      expect((await http(second, "/alleniak/TT/Site/")).status).toBe(404);
       server.child.kill("SIGTERM");
       expect(await server.exited).toBe(0);
 
@@ -93,6 +97,7 @@ describe("server process (T1)", () => {
       const again = run(configFile);
       await up();
       await until(async () => again.log().includes("previews are off"), 5000, "the reason in the log");
+      expect(secret()).toBe(first); // a page keeps its address through a restart
       again.child.kill("SIGTERM");
       expect(await again.exited).toBe(0);
     } finally { blocker.close(); t.done(); }

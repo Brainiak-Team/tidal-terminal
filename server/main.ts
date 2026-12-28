@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildApp } from "./app.ts";
@@ -156,9 +157,11 @@ let previews: Previews | null = null;
 if (config.previews.address && mirrors && switches && projectStore) {
   const m = mirrors;
   m.previews = true;
-  previews = new Previews({ address: config.previews.address, dir: (agent) => m.dir(agent), agents: () => nano.map((a) => a.id), store: projectStore, switches });
+  const secret = settings.get<string>("previews.secret") ?? randomBytes(32).toString("hex");
+  settings.set("previews.secret", secret); // kept, so a page's address outlives a restart
+  previews = new Previews({ address: config.previews.address, secret, dir: (agent) => m.dir(agent), agents: () => nano.map((a) => a.id), store: projectStore, switches });
 }
-const pages = previews && buildPreviews(previews, { allowedLogin: config.allowedLogin, trustedProxies: config.trustedProxies, db, address: config.address! });
+const pages = previews && buildPreviews(previews, { allowedLogin: config.allowedLogin, trustedProxies: config.trustedProxies, db });
 
 const app = await buildApp({ config, previews: previews ?? undefined, db, bridge, metrics, status, commitOnSend: commitOnSend ?? undefined, switches: switches && projectStore ? { store: projectStore, switches, setup: setup ?? undefined, chats: chats ?? undefined, guests: guests ?? undefined, mirrors: mirrors ?? undefined, panel: panel ?? undefined } : undefined, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
 

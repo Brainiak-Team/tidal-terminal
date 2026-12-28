@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readdir, realpath, type FileHandle } from "node:fs/promises";
 import { extname, join } from "node:path";
@@ -12,6 +13,10 @@ import type { SwitchStore } from "./switches.ts";
  * 1.0.0 item 24: page previews. An agent copies a finished page into its previews folder, and Tidal serves it from an
  * address of its own, so the page's code cannot reach the chats (the gate refuses other pages' requests to Tidal).
  * The folder is outside every project: nothing in it is committed or waits for approval.
+ *
+ * All pages share that address, so a page's own address also starts with a key that only Tidal can work out. A page's
+ * code can ask for any address it knows, but it cannot know another page's. The key stays the same across builds and
+ * restarts. What pages save in the browser is still shared between them.
  */
 export interface PageView { agent: string; page: string; url: string; builtAt: number }
 export interface PreviewList { on: boolean; pages: PageView[] }
@@ -32,9 +37,9 @@ const TYPES: Record<string, string> = {
 export class Previews {
   /** Set while the previews' own server listens; without it there is nothing to show. */
   up = false;
-  private o: { address: string; dir: (agent: string) => string; agents: () => string[]; store: ProjectStore; switches: SwitchStore };
-  /** `dir`: the agent's own folder, which holds its project copies. */
-  constructor(o: { address: string; dir: (agent: string) => string; agents: () => string[]; store: ProjectStore; switches: SwitchStore }) { this.o = o; }
+  private o: { address: string; secret: string; dir: (agent: string) => string; agents: () => string[]; store: ProjectStore; switches: SwitchStore };
+  /** `dir`: the agent's own folder, which holds its project copies. `secret`: what the pages' keys are made from. */
+  constructor(o: { address: string; secret: string; dir: (agent: string) => string; agents: () => string[]; store: ProjectStore; switches: SwitchStore }) { this.o = o; }
 
   /** A project's pages, newest first: each folder with an `index.html` in `<project folder>/`, for every agent on the project. */
   async list(name: string): Promise<PreviewList> {
@@ -49,11 +54,20 @@ export class Previews {
       for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
         if (!e.isDirectory() || e.name.startsWith(".") || nested.has(`${project.path}/${e.name}`)) continue;
         if (!(await lstat(join(dir, e.name, INDEX)).catch(() => null))?.isFile()) continue;
-        const path = [agent, ...project.path.split("/"), e.name].map(encodeURIComponent).join("/");
+        const at = [agent, ...project.path.split("/"), e.name], path = [this.key(at), ...at.map(encodeURIComponent)].join("/");
         pages.push({ agent, page: e.name, url: `${this.o.address}/${path}/`, builtAt: await arrived(join(dir, e.name)) });
       }
     }
     return { on: true, pages: pages.sort((a, b) => b.builtAt - a.builtAt) };
+  }
+
+  /** The key of the page in this folder: agent, project folder, page name. */
+  private key(page: string[]): string { return createHmac("sha256", this.o.secret).update(JSON.stringify(page)).digest("base64url"); }
+
+  /** Whether `key` belongs to a page that holds this path. */
+  opens(key: string, path: string[]): boolean {
+    const given = Buffer.from(key);
+    return path.some((_, i) => { const own = Buffer.from(this.key(path.slice(0, i + 1))); return own.length === given.length && timingSafeEqual(own, given); });
   }
 
   /** Opens one file for serving, "folder" for a folder, or null. The caller closes the handle. */
@@ -99,19 +113,21 @@ async function arrived(dir: string): Promise<number> {
   return Math.floor(newest);
 }
 
-/** The previews' own server: files only, behind the same login, shown in a frame by nothing but Tidal. */
-export function buildPreviews(previews: Previews, opts: { allowedLogin: string; trustedProxies: string[]; db: Db; address: string }): FastifyInstance {
+/** The previews' own server: files only, behind the same login, each page behind its key, framed by nothing outside this address. */
+export function buildPreviews(previews: Previews, opts: { allowedLogin: string; trustedProxies: string[]; db: Db }): FastifyInstance {
   const app = Fastify({ logger: false });
   installGate(app, opts);
   app.get("/*", async (req, reply) => {
-    reply.header("content-security-policy", `frame-ancestors ${opts.address}`).header("x-content-type-options", "nosniff").header("referrer-policy", "no-referrer").header("cache-control", "private, no-cache");
+    reply.header("content-security-policy", "frame-ancestors 'self'").header("x-content-type-options", "nosniff").header("referrer-policy", "no-referrer").header("cache-control", "private, no-cache");
     const none = () => reply.code(404).type("text/plain; charset=utf-8").send("No such page.");
     const [raw = "", query] = req.raw.url!.split(/\?(.*)/s);
     let parts: string[];
     try { parts = raw.split("/").slice(1).map(decodeURIComponent); } catch { return none(); }
     const folder = parts.at(-1) === "";
     if (folder) parts[parts.length - 1] = INDEX;
-    const [agent = "", ...path] = parts, file = await previews.file(agent, path);
+    const [key = "", ...page] = parts, [agent = "", ...path] = page;
+    if (!previews.opens(key, page)) return none();
+    const file = await previews.file(agent, path);
     // Relative links on the page need the slash.
     if (file === "folder" && !folder) return reply.redirect(`/${parts.map(encodeURIComponent).join("/")}/${query ? `?${query}` : ""}`);
     if (!file || file === "folder") return none();

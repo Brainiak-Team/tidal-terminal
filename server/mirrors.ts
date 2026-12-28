@@ -654,6 +654,8 @@ export class Mirrors {
       ...(this.previews ? [
         `Page previews: \`${PREVIEW_DIR}/<project folder>/<page name>/\`, with the page's \`index.html\` directly in it. The project folder is as in the table above, and the page name is what the user sees. A preview needs no approval and is never committed.`,
         "",
+        "Its place in the panel: a slot of `kind: preview` in the project's `panel/` folder, with one `- <page name>` line for each page it shows, or no lines for all of them. This replaces any advice not to make a slot for a preview. A page that no slot shows is listed after the slots. A promoted project has no slots; its pages are listed after the spec.",
+        "",
       ] : []),
       "Direct: your edits are committed at the end of your turn. Approval: your edits wait for review. Read-only: edits are not kept.",
       "",

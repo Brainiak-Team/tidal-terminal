@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type PanelView } from "../lib/api.ts";
 import { Doc, text } from "../lib/doc.tsx";
 
 const LATEST = 5;
 
 /** The Fabrication panel (0.5.0 part 2, PRD Step 14): `spec.md` drawn as a dashboard. */
-export function SpecPanel({ view, run }: { view: PanelView; run: (p: Promise<PanelView>) => void }) {
+export function SpecPanel({ view, run, children }: { view: PanelView; run: (p: Promise<PanelView>) => void; children?: ReactNode }) {
   const f = view.fabrication!;
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [raw, setRaw] = useState(false);
@@ -18,7 +18,7 @@ export function SpecPanel({ view, run }: { view: PanelView; run: (p: Promise<Pan
     setGoto(null);
   }, [goto]);
   const d = f.doc;
-  if (!d || f.source === null) return <div className="pn-slots"><p className="muted">No spec to draw: spec.md is missing or cannot be read.</p></div>;
+  if (!d || f.source === null) return <div className="pn-slots"><p className="muted">No spec to draw: spec.md is missing or cannot be read.</p>{children}</div>;
   const lines = f.source.split("\n");
   const key = (s: { number: string; title: string }) => `${s.number} ${s.title}`;
   const toggle = (k: string) => setOpen((o) => { const n = new Set(o); if (!n.delete(k)) n.add(k); return n; });
@@ -55,6 +55,7 @@ export function SpecPanel({ view, run }: { view: PanelView; run: (p: Promise<Pan
           {d.decisions.length > LATEST && <button className="link" onClick={() => setAll(!all)}>{all ? "Latest only" : `All ${d.decisions.length}`}</button>}
         </section>}
       </>}
+      {children}
     </div>
   );
 }
