@@ -296,28 +296,65 @@ export class Mirrors {
     return existsSync(p) ? this.store.gitInput(["hash-object", "-w", "--stdin"], readFileSync(p)).trim() : null;
   }
 
-  /** P5 D7: the three versions of a conflict file and git merge-file's three-way suggestion (base = last synced). */
-  merge(id: number, path: string): { base: string; mine: string; theirs: string; merged: string; clean: boolean } {
+  /**
+   * P5 D7, 1.0.0 items 1 and 2: the versions of a file in a request, and for a conflict the text cut into stretches both
+   * sides agree on (merged by git) and spots only Mainiak can decide. The project's version is the one on disk now.
+   */
+  merge(id: number, path: string): MergeView {
     const item = this.items().find((i) => i.id === id);
     const file = item?.files.find((f) => f.path === path);
-    if (!item || !file) throw new Error("No such conflict file.");
-    const text = (b: string | null | undefined) => (b ? this.store.blob(b).toString("utf8") : "");
-    const base = text(file.base), mine = text(file.proposed), theirs = text(file.theirs);
+    if (!item || !file) throw new Error("No such file in that request.");
+    const conflict = item.kind === "conflict";
+    const now = conflict ? this.keepWorking(path) : null;
+    const bytes = (b: string | null | undefined) => (b ? this.store.blob(b) : null);
+    const raw = [bytes(file.base), bytes(file.proposed), bytes(now)];
+    const binary = raw.some((r) => r?.subarray(0, 8000).includes(0));
+    const [base, mine, theirs] = raw.map((r) => (r && !binary ? r.toString("utf8") : r ? "" : null));
+    const view = { base, mine, theirs, binary, theirsBy: conflict && now ? this.writer(path, now) : null, theirsBlob: now };
+    if (!conflict) return { ...view, chunks: [] };
+    // One side deleted the file, or it is not text: the whole file is the one spot.
+    if (binary || mine === null || theirs === null) return { ...view, chunks: [{ spot: true, base: base ?? "", mine: mine ?? "", theirs: theirs ?? "", whole: true }] };
     const tmp = mkdtempSync(join(tmpdir(), "tt-merge-"));
     try {
       const p = (n: string, t: string) => { const f = join(tmp, n); writeFileSync(f, t); return f; };
-      const args = ["merge-file", "-p", "-L", item.agent, "-L", "base", "-L", "project", p("mine", mine), p("base", base), p("theirs", theirs)];
-      try { return { base, mine, theirs, merged: execFileSync("git", args, { encoding: "utf8" }), clean: true }; }
-      catch (e) { return { base, mine, theirs, merged: String((e as { stdout?: string }).stdout ?? ""), clean: false }; }
+      const args = ["merge-file", "-p", "--diff3", `--marker-size=${MARKER}`, "-L", "a", "-L", "b", "-L", "c", p("mine", mine), p("base", base ?? ""), p("theirs", theirs)];
+      let merged: string;
+      try { merged = execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 }); }
+      catch (e) {
+        const { status, stdout } = e as { status?: number | null; stdout?: string };
+        if (!status || status > 127) throw new Error("git could not compare these versions.");
+        merged = stdout ?? "";
+      }
+      return { ...view, chunks: chunksOf(merged) };
     } finally { rmSync(tmp, { recursive: true, force: true }); }
   }
 
+  /** One whole version of a conflict file, byte for byte (null = the file does not exist there). */
+  version(id: number, path: string, which: "base" | "mine" | "theirs"): Buffer | null {
+    const file = this.items().find((i) => i.id === id)?.files.find((f) => f.path === path);
+    if (!file) throw new Error("No such file in that request.");
+    const blob = which === "base" ? file.base : which === "mine" ? file.proposed : this.keepWorking(path);
+    return blob ? this.store.blob(blob) : null;
+  }
+
+  /** Who wrote this version of a file: the author of the newest commit that holds it; null when it is not committed yet. */
+  private writer(path: string, blob: string): string | null {
+    for (const line of this.store.git(["--literal-pathspecs", "log", "-n", "30", "--format=%H%x09%an", "--", path]).split("\n").filter(Boolean)) {
+      const [commit, author] = line.split("\t");
+      try { if (this.store.git(["rev-parse", `${commit}:${path}`]).trim() === blob) return author; } catch { /* deleted in that commit */ }
+    }
+    return null;
+  }
+
   /** P5 B4: a conflict file resolved on the conflict screen; the result commits under Mainiak's name (null = delete). */
-  resolve(id: number, path: string, content: Buffer | null): void {
+  resolve(id: number, path: string, content: Buffer | null, seen?: string | null): void {
     const item = this.items().find((i) => i.id === id);
     if (!item || item.status !== "open" || item.kind !== "conflict") throw new Error("That conflict is not open.");
     const file = item.files.find((f) => f.path === path);
     if (!file) throw new Error("No such file in that conflict.");
+    // 1.0.0 item 2: nothing half decided is saved, and an edit made while he was deciding is not overwritten.
+    if (content && hasMarkers(content.toString("utf8"))) throw new Error("The text still holds conflict markers. Decide each spot first.");
+    if (seen !== undefined && this.keepWorking(path) !== seen) throw new Error("The project's version changed while you were deciding. Open the conflict again to see it.");
     const dst = join(this.store.root, path);
     if (content) { mkdirSync(dirname(dst), { recursive: true }); writeFileSync(dst, content); }
     else if (existsSync(dst)) unlinkSync(dst);
@@ -654,6 +691,36 @@ export class Mirrors {
 }
 
 /** The deepest project whose folder holds `path` (updates win over their parent). A standing folder owns its slots, nothing else. */
+/** 1.0.0 item 2: longer than any marker a file could hold by itself. */
+const MARKER = 61;
+
+/** Text both sides agree on (or that merged by itself), or a spot where they differ. `whole`: the file itself is the spot. */
+export type Chunk = { spot: false; text: string } | { spot: true; base: string; mine: string; theirs: string; whole?: boolean };
+
+/** A version is null where the file does not exist on that side. */
+export interface MergeView { base: string | null; mine: string | null; theirs: string | null; binary: boolean; theirsBy: string | null; theirsBlob: string | null; chunks: Chunk[] }
+
+/** Cuts git's merge output at its markers. */
+export function chunksOf(merged: string): Chunk[] {
+  const out: Chunk[] = [];
+  let text = "", side: "text" | "mine" | "base" | "theirs" = "text";
+  let spot = { base: "", mine: "", theirs: "" };
+  const mark = (line: string, c: string) => line.startsWith(c.repeat(MARKER));
+  for (const line of merged.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    if (side === "text" && mark(line, "<")) { if (text) out.push({ spot: false, text }); text = ""; spot = { base: "", mine: "", theirs: "" }; side = "mine"; }
+    else if (side === "mine" && mark(line, "|")) side = "base";
+    else if (side === "base" && mark(line, "=")) side = "theirs";
+    else if (side === "theirs" && mark(line, ">")) { out.push({ spot: true, ...spot }); side = "text"; }
+    else if (side === "text") text += line;
+    else spot[side] += line;
+  }
+  if (text) out.push({ spot: false, text });
+  return out;
+}
+
+/** Leftover markers of an undecided conflict: an opening, a middle and a closing line, in that order. */
+export const hasMarkers = (text: string): boolean => /^<{7,} [^\n]*\n[\s\S]*?^={7,}\r?\n[\s\S]*?^>{7,} /m.test(text);
+
 export function ownerOf(path: string, projects: Project[]): Project | undefined {
   let best: Project | undefined;
   for (const p of projects) {

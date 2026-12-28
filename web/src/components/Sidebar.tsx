@@ -1,10 +1,10 @@
 import { useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { api, type AgentView, type HeaderProject, type SidebarChat, type SidebarData, type ApprovalItem } from "../lib/api.ts";
 import { statusLabel } from "../lib/glyphs.ts";
 import { Glyph } from "./Glyph.tsx";
 import { AlertTriangle } from "./AlertTriangle.tsx";
 import { ProjectHeader } from "./ProjectHeader.tsx";
+import { Window } from "./Window.tsx";
 import { Promote } from "./Promote.tsx";
 
 
@@ -166,7 +166,7 @@ function Menu({ items }: { items: Array<[string, () => void]> }) {
   // 0.4.2: near the bottom of the screen the list opens upward instead of running off it.
   const toggle = () => {
     const r = button.current?.getBoundingClientRect();
-    if (r) setUp(window.innerHeight - r.bottom < items.length * 32 + 16 && r.top > window.innerHeight - r.bottom);
+    if (r) setUp(window.innerHeight - r.bottom < items.length * 46 + 16 && r.top > window.innerHeight - r.bottom);
     setOpen((o) => !o);
   };
   return (
@@ -199,6 +199,7 @@ function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, make, onP
   };
   const start = (project: string | null, fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => { make(project, text.trim(), fn); onClose(); };
   let body: ReactNode;
+  const title = d.kind === "switches" ? d.project : d.kind === "new-chat" ? "New chat" : d.kind === "new-project" ? "New project" : d.kind === "rename-project" ? "Rename project" : d.kind === "rename-chat" ? "Rename chat" : d.kind === "delete-project" ? `Delete ${d.project}?` : d.kind === "delete-chat" ? `Delete "${d.chat.name}"?` : "";
   let action: [string, () => void, boolean] | null = null;
   switch (d.kind) {
     case "switches":
@@ -227,25 +228,24 @@ function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, make, onP
       action = ["Rename", () => void go(() => api.renameChat(d.chat.id, text)), !text.trim()];
       break;
     case "delete-project":
-      body = <><strong>Delete {d.project}?</strong>
-        <p>The folder leaves the repo in one commit{d.updates.length ? `, with its updates: ${d.updates.join(", ")}` : ""}.{d.chats.length ? ` Chats deleted for good: ${d.chats.map((c) => `"${c}"`).join(", ")}.` : ""} Git history keeps the files.</p>
+      body = <><p>The folder leaves the repo in one commit{d.updates.length ? `, with its updates: ${d.updates.join(", ")}` : ""}.{d.chats.length ? ` Chats deleted for good: ${d.chats.map((c) => `"${c}"`).join(", ")}.` : ""} Git history keeps the files.</p>
         <label>Type {d.project} to confirm<input autoFocus value={text} onChange={(e) => setText(e.target.value)} data-testid="confirm-text" /></label></>;
       action = ["Delete", () => void go(() => api.deleteProject(d.project, text)), text !== d.project];
       break;
     case "delete-chat":
-      body = <><strong>Delete "{d.chat.name}"?</strong><p>The chat and its history are gone for good, on both sides.</p>
+      body = <><p>The chat and its history are gone for good, on both sides.</p>
         <label>Type {d.chat.name} to confirm<input autoFocus value={text} onChange={(e) => setText(e.target.value)} data-testid="confirm-text" /></label></>;
       action = ["Delete", () => void go(() => api.deleteChat(d.chat.id, text)), text !== d.chat.name];
       break;
   }
-  return createPortal(
-    <><div className="scrim top" onClick={onClose} /><div className="settings projects-panel" role="dialog" aria-label="Project dialog" data-testid="project-dialog" data-kind={d.kind}>
-      {d.kind === "promote" ? <Promote project={d.project} header={header} onClose={onClose} onError={onError} /> : <>{body}
-      <div className="ph-actions">
-        <button onClick={onClose} data-testid="dialog-close">{action ? "Cancel" : "Done"}</button>
-        {action && <button className={action[0] === "Delete" ? "danger" : "primary"} disabled={action[2] || busy} onClick={action[1]} data-testid="dialog-go">{busy ? "Working…" : action[0]}</button>}
-      </div></>}
-    </div></>,
-    document.body,
+  if (d.kind === "promote") return <Promote project={d.project} header={header} onClose={onClose} onError={onError} />;
+  const ready = action && !action[2] && !busy ? action[1] : null;
+  return (
+    <Window title={title} wide={d.kind === "switches"} className="projects-panel" testId="project-dialog" kind={d.kind} onClose={onClose} actions={<>
+      <button onClick={onClose} data-testid="dialog-close">{action ? "Cancel" : "Done"}</button>
+      {action && <button className={action[0] === "Delete" ? "danger" : "primary"} disabled={!ready} onClick={action[1]} data-testid="dialog-go">{busy ? "Working…" : action[0]}</button>}
+    </>}>
+      <div className="win-form" onKeyDown={(e) => { if (e.key === "Enter" && ready && action?.[0] !== "Delete" && (e.target as HTMLElement).tagName === "INPUT") { e.preventDefault(); ready(); } }}>{body}</div>
+    </Window>
   );
 }

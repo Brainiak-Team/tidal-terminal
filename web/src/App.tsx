@@ -252,8 +252,8 @@ export function App() {
         </Drawer>
       )}
       {(error || !live) && <div className={`toast${error ? " err" : ""}`} role="status" onClick={() => setError(null)}>{error ?? "reconnecting"}</div>}
-      {approvalsOpen !== null && <><div className="scrim top" onClick={() => setApprovalsOpen(null)} /><Approvals key={approvalsOpen} items={approvals} project={approvalsOpen} onItems={setApprovals} onClose={() => setApprovalsOpen(null)} onError={setError} /></>}
-      {settingsOpen && <><div className="scrim top" onClick={() => setSettingsOpen(false)} /><SettingsPanel settings={settings} touch={touch} onChange={setSettings} onClose={() => setSettingsOpen(false)} /></>}
+      {approvalsOpen !== null && <Approvals key={approvalsOpen} items={approvals} project={approvalsOpen} onItems={setApprovals} onClose={() => setApprovalsOpen(null)} onError={setError} />}
+      {settingsOpen && <SettingsPanel settings={settings} touch={touch} onChange={setSettings} onClose={() => setSettingsOpen(false)} />}
     </div>
   );
 }

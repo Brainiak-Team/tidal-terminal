@@ -7,6 +7,7 @@ import type { ProjectChat } from "../../../server/chats.ts";
 import type { PanelView, SlotView } from "../../../server/panel.ts";
 import type { DeletedList, FileHistory, FileKind, FileList, FileVersion, ProjectFile } from "../../../server/files.ts";
 import type { Behind } from "./behind.ts";
+import type { MergeView } from "../../../server/mirrors.ts";
 import type { GuestCall } from "../../../server/guests.ts";
 
 /** 0.4.0 P4: a chat's guest calls and who a tag may name. */
@@ -16,7 +17,7 @@ export interface GuestView { calls: GuestCall[]; eligible: string[] }
 export interface SidebarChat extends ProjectChat { frozen: boolean; lastMessageAt: number }
 export interface SidebarData { order: string[]; archivedProjects: string[]; chats: SidebarChat[]; seen: Record<string, number> }
 
-export type { DeletedList, FileHistory, FileVersion, FileKind, FileList, ProjectFile, PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
+export type { MergeView, DeletedList, FileHistory, FileVersion, FileKind, FileList, ProjectFile, PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
 /** A message as the chat shows it: from history, or `local`, a send history does not hold yet (D1). */
 export type ChatMessage = Message & { local?: boolean; /** A voice note not in history yet, played from this device (0.5.1). */ audio?: { name: string; url: string } };
 
@@ -35,7 +36,6 @@ const chatPath = (identity: string, chat: string) => `/api/identities/${encodeUR
 
 export interface ApprovalFile { path: string; base: string | null; proposed: string | null; theirs?: string | null }
 export interface ApprovalItem { id: number; agent: string; project: string; kind: "approval" | "conflict"; reason: string; files: ApprovalFile[]; status: string; at: number; note: string | null }
-export interface MergeView { base: string; mine: string; theirs: string; merged: string; clean: boolean }
 type Items = { items: ApprovalItem[] };
 
 export const api = {
@@ -59,7 +59,7 @@ export const api = {
   approve: (id: number, paths?: string[], reason?: string) => call<Items>(`/api/approvals/${id}/approve`, json("POST", { paths, reason })),
   reject: (id: number, reason?: string) => call<Items>(`/api/approvals/${id}/reject`, json("POST", { reason })),
   approveAll: (agent: string, project?: string) => call<Items>("/api/approvals/approve-all", json("POST", { agent, project })),
-  resolve: (id: number, path: string, content: string) => call<Items>(`/api/approvals/${id}/resolve`, json("POST", { path, content })),
+  resolve: (id: number, path: string, answer: { content?: string; keep?: string; seen: string | null }) => call<Items>(`/api/approvals/${id}/resolve`, json("POST", { path, ...answer })),
   agents: () => call<{ identity: string | null; agents: AgentView[] }>("/api/agents"),
   setOrder: (order: string[]) => call<{ order: string[] }>("/api/strip", json("PUT", { order })),
   seen: (agent: string) => call<{ ok: true }>(`/api/agents/${encodeURIComponent(agent)}/seen`, { method: "POST" }),

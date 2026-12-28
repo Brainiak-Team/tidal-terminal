@@ -95,6 +95,14 @@ beforeAll(async () => {
 
 afterAll(async () => { await browser?.close(); proxy?.close(); await bridge?.stop(); await app?.close(); t?.done(); });
 
+/** The same window at phone size, for the screenshots only. */
+const phoneShot = async (page: Page, name: string) => {
+  await page.setViewport({ width: 412, height: 880 });
+  await new Promise((r) => setTimeout(r, 350));
+  await page.screenshot({ path: `${OUT}/${name}.png` });
+  await page.setViewport({ width: 1280, height: 900 });
+  await new Promise((r) => setTimeout(r, 150));
+};
 const text = (page: Page, sel: string) => page.$eval(sel, (e) => (e as HTMLElement).innerText);
 const pressed = (page: Page, id: string) => page.$eval(`[data-testid="${id}"]`, (e) => e.getAttribute("aria-checked"));
 
@@ -303,6 +311,10 @@ describe("project header (0.4.0 P2 T11)", () => {
     expect(order[0]).toMatch(/Conflict/);
     const first = mirrors.items("crispatus").find((i) => i.kind === "approval")!;
     const sel = `[data-testid="ap-item-${first.id}"]`;
+    // 1.0.0 item 1: pressing the request shows what it changes before anything can be approved.
+    expect(await page.$(`${sel} [data-testid="ap-approve"]`)).toBeNull();
+    await page.$eval(`${sel} [data-testid="ap-open"]`, (e) => (e as HTMLElement).click());
+    await page.waitForFunction((x) => document.querySelectorAll(`${x} .df-line.add`).length === 2, {}, sel);
     const boxes = await page.$$(`${sel} input[type=checkbox]`);
     expect(boxes).toHaveLength(2);
     await boxes[1].evaluate((e) => (e as HTMLElement).click());
@@ -311,11 +323,16 @@ describe("project header (0.4.0 P2 T11)", () => {
     await until(() => pstore.git(["log", "-1", "--format=%an|%s"]).trim() === "crispatus|crispatus: Tidal Terminal/a.md", 3000, "approved a.md");
     expect(mirrors.items("crispatus").find((i) => i.status === "rejected")?.note).toBe("b not needed");
     await page.screenshot({ path: `${OUT}/p5-approvals.png` });
+    await phoneShot(page, "p5-approvals-phone");
     await page.$eval('[data-testid="ap-resolve"]', (e) => (e as HTMLElement).click());
-    await page.waitForSelector('[data-testid="cv-result"]');
+    // 1.0.0 item 2: named choices, each with its text; Save waits for the decision.
+    await page.waitForSelector('[data-testid="cv-spot"]');
+    expect(await page.$$eval('.cv-spot>.cv-pick', (els) => els.map((e) => e.textContent))).toEqual(["crispatus's changemine", "Your changetheirs"]);
+    expect(await page.$eval('[data-testid="cv-save"]', (e) => (e as HTMLButtonElement).disabled)).toBe(true);
+    await phoneShot(page, "p5-conflict-phone");
     await page.screenshot({ path: `${OUT}/p5-conflict.png` });
-    await page.$eval('[data-testid="cv-result"]', (e) => { (e as HTMLTextAreaElement).value = ""; });
-    await page.$eval('[data-testid="cv-mine"] .link', (e) => (e as HTMLElement).click());
+    await page.$eval('[data-testid="cv-mine"]', (e) => (e as HTMLElement).click());
+    await page.waitForFunction(() => !(document.querySelector('[data-testid="cv-save"]') as HTMLButtonElement).disabled);
     await page.$eval('[data-testid="cv-save"]', (e) => (e as HTMLElement).click());
     await until(() => pstore.git(["log", "-1", "--format=%an|%s"]).trim() === "Mainiak|Resolve conflict: Tidal Terminal/c.md", 3000, "resolved");
     await page.waitForSelector('[data-testid="ap-agent-crispatus"]', { hidden: true });

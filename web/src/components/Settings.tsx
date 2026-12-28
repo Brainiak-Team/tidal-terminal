@@ -1,10 +1,11 @@
+import { Window } from "./Window.tsx";
 import type { DeviceSettings } from "../lib/settings.ts";
 
 /** This device only: theme and reduced motion (release 1), and on touch screens "Return sends" (D8). */
 export function SettingsPanel({ settings, touch, onChange, onClose }: { settings: DeviceSettings; touch: boolean; onChange: (s: Partial<DeviceSettings>) => void; onClose: () => void }) {
   return (
-    <div className="settings" role="dialog" aria-label="Settings">
-      <div className="label">This device</div>
+    <Window title="Settings" className="settings" testId="settings" onClose={onClose} actions={<button className="done primary" onClick={onClose}>Done</button>}>
+      <p className="muted">These apply to this device only.</p>
       <fieldset>
         <legend>Theme</legend>
         <div className="seg">
@@ -27,7 +28,6 @@ export function SettingsPanel({ settings, touch, onChange, onClose }: { settings
           <input type="checkbox" role="switch" className="tog" checked={settings.returnSends} onChange={(e) => onChange({ returnSends: e.target.checked })} data-testid="return-sends" />
         </label>
       )}
-      <button className="done" onClick={onClose}>Done</button>
-    </div>
+    </Window>
   );
 }

@@ -202,8 +202,14 @@ function registerApprovalRoutes(app: FastifyInstance, mirrors: Mirrors, changed:
     act(() => mirrors.approve(Number(req.params.id), paths(req.body?.paths), text(req.body?.reason))));
   app.post<{ Params: { id: string }; Body: { reason?: unknown } }>("/api/approvals/:id/reject", async (req) =>
     act(() => mirrors.reject(Number(req.params.id), text(req.body?.reason))));
-  app.post<{ Params: { id: string }; Body: { path?: unknown; content?: unknown } }>("/api/approvals/:id/resolve", async (req) =>
-    act(() => mirrors.resolve(Number(req.params.id), String(req.body?.path ?? ""), typeof req.body?.content === "string" ? Buffer.from(req.body.content) : null)));
+  // 1.0.0: `keep` names a version to take as it is (its exact bytes, or its absence); `content` is text he put together.
+  app.post<{ Params: { id: string }; Body: { path?: unknown; content?: unknown; keep?: unknown; seen?: unknown } }>("/api/approvals/:id/resolve", async (req) =>
+    act(() => {
+      const { content, keep, seen } = req.body ?? {};
+      const id = Number(req.params.id), path = String(req.body?.path ?? "");
+      if (typeof content !== "string" && !(keep === "mine" || keep === "theirs" || keep === "base")) throw new Error("Decide each spot first.");
+      mirrors.resolve(id, path, typeof content === "string" ? Buffer.from(content) : mirrors.version(id, path, keep as "mine"), seen === null || typeof seen === "string" ? seen : undefined);
+    }));
   app.post<{ Body: { agent?: unknown; project?: unknown } }>("/api/approvals/approve-all", async (req) =>
     act(() => {
       for (const i of open()) if (i.kind === "approval" && i.agent === req.body?.agent && (!req.body?.project || i.project === req.body.project)) mirrors.approve(i.id);

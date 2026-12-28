@@ -143,9 +143,12 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
       const c = s.mirrors.items("regalis").at(-1)!;
       expect(c).toMatchObject({ kind: "conflict", status: "open" });
       const m = s.mirrors.merge(c.id, "TT/plan.md");
-      expect(m).toMatchObject({ base: "v1\n", mine: "mine\n", clean: false });
-      expect(m.merged).toMatch(/<<<<<<< regalis/);
-      s.mirrors.resolve(c.id, "TT/plan.md", Buffer.from("result\n"));
+      expect(m).toMatchObject({ base: "v1\n", mine: "mine\n", theirs: "theirs\n", theirsBy: null, chunks: [{ spot: true, base: "v1\n", mine: "mine\n", theirs: "theirs\n" }] });
+      // 1.0.0 item 2: no markers saved, and an edit made while he was deciding is never overwritten.
+      expect(() => s.mirrors.resolve(c.id, "TT/plan.md", Buffer.from("<<<<<<< regalis\nmine\n=======\ntheirs\n>>>>>>> project\n"), m.theirsBlob)).toThrow(/conflict markers/);
+      writeFileSync(join(s.store.root, "TT", "plan.md"), "theirs, later\n");
+      expect(() => s.mirrors.resolve(c.id, "TT/plan.md", Buffer.from("result\n"), m.theirsBlob)).toThrow(/changed while you were deciding/);
+      s.mirrors.resolve(c.id, "TT/plan.md", Buffer.from("result\n"), s.mirrors.merge(c.id, "TT/plan.md").theirsBlob);
       expect(s.log()[0]).toBe("Mainiak|Resolve conflict: TT/plan.md");
       s.mirrors.outside("regalis");
       expect(readFileSync(s.m("regalis", "TT", "plan.md"), "utf8")).toBe("result\n");
