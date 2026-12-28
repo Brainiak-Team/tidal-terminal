@@ -15,7 +15,7 @@ import { behindText, type Behind } from "./lib/behind.ts";
 import { outbox } from "./lib/outbox.ts";
 import { statusLabel } from "./lib/glyphs.ts";
 import { arrivals } from "./lib/reveal.ts";
-import { play, readySounds } from "./lib/sounds.ts";
+import { BUSY_TAIL_MS, MARK_WAIT_MS, noteBusy, play, readySounds } from "./lib/sounds.ts";
 import { useDeviceSettings, useLayout } from "./lib/settings.ts";
 
 const LAST = "tidal.agent";
@@ -67,17 +67,22 @@ export function App() {
   const now = useRef({ chats, key: null as string | null, sound: true, reduce: false });
   const opened = useRef(Date.now());
   const fresh = useRef(new Set<string>());
+  const busyAt = useRef(new Map<string, number>());
   useEffect(readySounds, []);
 
   useEffect(() => openStream((m) => {
-    if (m.type === "agents") { setIdentity(m.identity); setAgents(m.agents); }
+    if (m.type === "agents") { noteBusy(busyAt.current, m.agents.flatMap((a) => a.busy ?? []), Date.now()); setIdentity(m.identity); setAgents(m.agents); }
     if (m.type === "projects") { loadProjects(); setPanelRev((n) => n + 1); }
     if (m.type === "chat") {
       const k = `${m.identity}/${m.chat}`;
       const came = arrivals(now.current.chats[k], m.messages, opened.current);
       now.current.chats = { ...now.current.chats, [k]: m.messages }; // a second delivery may come before the next render
-      // A voice note being recorded would record the sound.
-      if (came.length && now.current.sound && !document.querySelector(".rec")) play("reply");
+      const sound = () => {
+        const marked = new Set(now.current.chats[k]?.filter((x) => x.scheduled).map((x) => x.id));
+        // A voice note being recorded would record the sound.
+        if (came.some((x) => !marked.has(x.id)) && now.current.sound && !document.querySelector(".rec")) play("reply");
+      };
+      if (Date.now() - (busyAt.current.get(m.chat) ?? 0) < BUSY_TAIL_MS) sound(); else if (came.length) setTimeout(sound, MARK_WAIT_MS);
       if (k === now.current.key && !now.current.reduce && document.visibilityState === "visible") for (const x of came) fresh.current.add(x.id);
       streamed.current[k] = (streamed.current[k] ?? 0) + 1;
       setChats((c) => ({ ...c, [k]: m.messages }));

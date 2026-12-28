@@ -4,6 +4,18 @@
  */
 let audio: AudioContext | null = null;
 
+/** A scheduled message arrives in silence, but its mark may follow a moment later (the server looks every 2 s): so long a sound waits for it. */
+export const MARK_WAIT_MS = 3000;
+/** A chat the agent was working in this recently is getting its reply: that sounds at once. */
+export const BUSY_TAIL_MS = 5000;
+
+/** When each chat last had an agent at work on a message in it; Infinity while one still is. */
+export function noteBusy(seen: Map<string, number>, busy: Iterable<string>, at: number): void {
+  const now = new Set(busy);
+  for (const [chat, t] of seen) if (t === Infinity && !now.has(chat)) seen.set(chat, at);
+  for (const chat of now) seen.set(chat, Infinity);
+}
+
 /** The first press or key opens the sound, and later ones wake it after the phone paused it. */
 export function readySounds(): () => void {
   const wake = () => {

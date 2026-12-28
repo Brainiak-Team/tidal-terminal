@@ -955,6 +955,24 @@ describe("1.0.0 items 6, 9, 11, 15: the reply box, typing, the task mark, sounds
     await working("crispatus", false);
   }, 20_000);
 
+  it("a scheduled message arrives in silence, also when its mark comes later; a message out of the blue still sounds", async () => {
+    const page = await open({ width: 1280, height: 800 });
+    await go(page, "crispatus");
+    await page.click(".composer textarea"); // the browser lets the page make sound after this
+    await listen(page);
+    const { messageId } = await receive("c4", "Nightly report.");
+    await pause(1500);
+    status.sent.set("lignorum", [{ id: messageId, chat: "", from: 0, to: 0, task: true }]);
+    status.emit("scheduled", "lignorum", null);
+    await pause(2500);
+    expect(await heard(page)).toEqual([]);
+    await receive("c4", "By the way.");
+    await pause(1000);
+    expect(await heard(page)).toEqual([]);
+    await page.waitForFunction(() => (window as unknown as { heard: string[] }).heard.length === 1, { timeout: 4000 });
+    expect(await heard(page)).toEqual(["reply"]);
+  }, 20_000);
+
   it("phone: a scheduled task's message is marked, a live reply is not", async () => {
     const { messageId } = await receive("c4", "Morning report: all quiet.");
     await receive("c4", "A live reply.");
