@@ -491,6 +491,8 @@ button.badge{border:0;cursor:pointer;font-family:inherit;line-height:inherit;col
 .ap-path em{font-style:normal;font-weight:600}
 .ap-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.ap-actions input{flex:1 1 180px}
 .ap-hint{margin:0}
+.hi-day{margin:4px 0 0;font-size:14px;font-weight:600;color:var(--ink-2)}.history .ap-row time{white-space:nowrap}.hi-why{margin:0}
+.hi-more{align-self:center;min-height:44px;padding:8px 20px}
 
 /* Differences: approvals, conflicts, project history. */
 .win{--add:#5fbf8a;--del:#e07a7a}[data-theme=light] .win{--add:#1f7a48;--del:#b23a3a}

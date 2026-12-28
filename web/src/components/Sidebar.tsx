@@ -6,6 +6,7 @@ import { AlertTriangle } from "./AlertTriangle.tsx";
 import { ProjectHeader } from "./ProjectHeader.tsx";
 import { Window } from "./Window.tsx";
 import { Promote } from "./Promote.tsx";
+import { History } from "./History.tsx";
 
 
 type Dialog =
@@ -16,7 +17,8 @@ type Dialog =
   | { kind: "rename-chat"; chat: SidebarChat }
   | { kind: "delete-chat"; chat: SidebarChat }
   | { kind: "switches"; project: string }
-  | { kind: "promote"; project: string };
+  | { kind: "promote"; project: string }
+  | { kind: "history"; project: string };
 
 /**
  * 0.4.0 P3 sidebar (mockup 1): standing chats, then projects in Mainiak's drag order (D3). A project row folds; inside
@@ -113,8 +115,8 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
           </button>
           {!isArchived && <button className="ib gear" title="Agents and access" aria-label={`Switches for ${p}`} onClick={() => setDialog({ kind: "switches", project: p })} data-testid={`gear-${p}`}>⚙{failedIn(p) ? <i className="gear-alert" role="img" aria-label="an agent failed to connect" data-testid={`gear-alert-${p}`}><AlertTriangle size={12} /></i> : approvals.some((i) => i.project === p) && <i className="gear-dot" aria-label="approvals waiting" data-testid={`gear-dot-${p}`} />}</button>}
           <Menu items={isArchived
-            ? [["Unarchive", () => flip(`p:${p}`, false, () => api.projectAction(p, "unarchive"))], ["Delete…", () => void askDelete(p)]]
-            : [["New chat…", () => setDialog({ kind: "new-chat", project: p })], ["Rename…", () => setDialog({ kind: "rename-project", project: p })],
+            ? [["Unarchive", () => flip(`p:${p}`, false, () => api.projectAction(p, "unarchive"))], ["History", () => setDialog({ kind: "history", project: p })], ["Delete…", () => void askDelete(p)]]
+            : [["New chat…", () => setDialog({ kind: "new-chat", project: p })], ["History", () => setDialog({ kind: "history", project: p })], ["Rename…", () => setDialog({ kind: "rename-project", project: p })],
                ...(projects.find((x) => x.name === p)?.profile ? [] : [["Promote…", () => setDialog({ kind: "promote", project: p })] as [string, () => void]]),
                ...(update ? [] : [
                  ...(order.indexOf(p) > 0 ? [["Move up", () => move(p, -1)] as [string, () => void]] : []),
@@ -238,6 +240,7 @@ function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, make, onP
       action = ["Delete", () => void go(() => api.deleteChat(d.chat.id, text)), text !== d.chat.name];
       break;
   }
+  if (d.kind === "history") return <History project={d.project} onClose={onClose} />;
   if (d.kind === "promote") return <Promote project={d.project} header={header} onClose={onClose} onError={onError} />;
   const ready = action && !action[2] && !busy ? action[1] : null;
   return (

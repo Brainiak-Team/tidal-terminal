@@ -18,6 +18,8 @@ export interface SidebarChat extends ProjectChat { frozen: boolean; lastMessageA
 export interface SidebarData { order: string[]; archivedProjects: string[]; chats: SidebarChat[]; seen: Record<string, number> }
 
 export type { MergeView, DeletedList, FileHistory, FileVersion, FileKind, FileList, ProjectFile, PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
+export type { ChangedFile, FileChangeView, ProjectChange, ProjectLog } from "../../../server/project-history.ts";
+import type { FileChangeView, ProjectLog } from "../../../server/project-history.ts";
 /** A message as the chat shows it: from history, or `local`, a send history does not hold yet (D1). */
 export type ChatMessage = Message & { local?: boolean; /** A voice note not in history yet, played from this device (0.5.1). */ audio?: { name: string; url: string } };
 
@@ -47,6 +49,8 @@ export const api = {
   files: (project: string) => call<FileList>(`/api/projects/${encodeURIComponent(project)}/files`),
   deletedFiles: (project: string) => call<DeletedList>(`/api/projects/${encodeURIComponent(project)}/files/deleted`),
   fileHistory: (project: string, path: string) => call<FileHistory>(`/api/projects/${encodeURIComponent(project)}/file/history?path=${encodeURIComponent(path)}`),
+  projectHistory: (project: string, skip = 0) => call<ProjectLog>(`/api/projects/${encodeURIComponent(project)}/history?skip=${skip}`),
+  projectChange: (project: string, commit: string, path: string) => call<FileChangeView>(`/api/projects/${encodeURIComponent(project)}/history/change?commit=${commit}&path=${encodeURIComponent(path)}`),
   restoreFile: (project: string, path: string, commit: string) => call<unknown>(`/api/projects/${encodeURIComponent(project)}/file/restore`, json("POST", { path, commit })),
   writeFile: (project: string, path: string, text: string, base: string) => call<unknown>(`/api/projects/${encodeURIComponent(project)}/file`, json("PUT", { path, text, base })),
   saveToProject: (project: string, identity: string, file: MessageFile) => call<{ path: string }>(`/api/projects/${encodeURIComponent(project)}/attachments`, json("POST", { identity, file: file.id, name: file.name })),

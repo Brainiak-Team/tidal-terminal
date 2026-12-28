@@ -341,6 +341,43 @@ describe("project header (0.4.0 P2 T11)", () => {
     await page.close();
   }, 60_000);
 
+  it("1.0.0 item 26: a project's history by day and person, and one change opened", async () => {
+    writeFileSync(join(pstore.root, "Tidal Terminal/h.md"), "# Plan\n\nThe first line.\nThe second line.\n");
+    pstore.commitPaths(["Tidal Terminal/h.md"], "x", { name: "regalis", email: "regalis@localhost" });
+    writeFileSync(join(pstore.root, "Tidal Terminal/h.md"), "# Plan\n\nThe first line.\nThe second line, reworded.\n");
+    pstore.commitPaths(["Tidal Terminal/h.md"], "x", OBSIDIAN_AUTHOR);
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto(base, { waitUntil: "networkidle0" });
+    await page.click('[data-testid="project-Tidal Terminal"] .prow [aria-label="More"]');
+    await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-testid="menu-list"] button')].find((b) => b.innerText === "History")!.click());
+    await page.waitForSelector('[data-testid="hi-open"]');
+    const rows = await page.$$eval('[data-testid="hi-open"] .ap-name', (els) => els.map((e) => (e as HTMLElement).innerText.replace(/\n+/g, " | ")));
+    expect(rows.slice(0, 2)).toEqual(["You, in Obsidian | h.md", "regalis | h.md"]);
+    expect(await text(page, ".hi-day")).toBe("Today");
+    await page.click('[data-testid="hi-open"]');
+    await page.waitForSelector('[data-testid="history"] .df-line.add');
+    expect(await text(page, '[data-testid="history"] .df-line.add .df-text')).toContain("reworded");
+    await new Promise((r) => setTimeout(r, 300));
+    await page.screenshot({ path: `${OUT}/100-history.png` });
+    await page.close();
+    // On the phone the row menu lives in the drawer; the window must open over it.
+    const phone = await browser.newPage();
+    await phone.setViewport({ width: 412, height: 880, hasTouch: true, isMobile: true });
+    await phone.goto(base, { waitUntil: "networkidle0" });
+    await phone.$eval('.chat .bar button', (e) => (e as HTMLElement).click());
+    await phone.waitForSelector('[data-testid="project-Tidal Terminal"]');
+    await phone.$eval('[data-testid="project-Tidal Terminal"] .prow [aria-label="More"]', (e) => (e as HTMLElement).click());
+    await phone.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-testid="menu-list"] button')].find((b) => b.innerText === "History")!.click());
+    await phone.waitForSelector('[data-testid="hi-open"]');
+    await phone.$eval('[data-testid="hi-open"]', (e) => (e as HTMLElement).click());
+    await phone.waitForSelector('[data-testid="history"] .df-line.add');
+    await new Promise((r) => setTimeout(r, 400));
+    await phone.screenshot({ path: `${OUT}/100-history-phone.png` });
+    expect(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await phone.close();
+  }, 30_000);
+
   it("0.4.2: a row menu near the bottom of the screen opens upward and stays on screen", async () => {
     const page = await browser.newPage();
     page.on("pageerror", (e) => console.error("pageerror:", e));

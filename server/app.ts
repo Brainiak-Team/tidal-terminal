@@ -7,6 +7,7 @@ import { basename, join } from "node:path";
 import type { WebSocket } from "ws";
 import { nanoAgents, type Config } from "./config.ts";
 import { ProjectFiles, registerFileRoutes, sendFile } from "./files.ts";
+import { ProjectHistory, registerHistoryRoutes } from "./project-history.ts";
 import { installGate } from "./gate.ts";
 import type { Bridge, IdentityStatus, Message } from "./ghostly/bridge.ts";
 import { bare } from "./guests.ts";
@@ -331,6 +332,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const held = new ProjectFiles(deps.switches.store), panel = deps.switches.panel;
     held.onWrite = () => panel?.onWrite?.(); // out to the agents' folders, like any change of Mainiak's
     registerFileRoutes(app, held, chatFile, changed);
+    registerHistoryRoutes(app, new ProjectHistory(deps.switches.store));
   }
 
   if (config.dev && status instanceof FakeStatus) {
