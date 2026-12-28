@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { CornerIcon } from "./CornerIcon.tsx";
-import { choices, cornerStep, type Corner } from "../lib/corner.ts";
+import { cornerStep } from "../lib/corner.ts";
 import { IDLE, RADIAL, step, type Effect, type Gesture, type GestureEvent, type Voice } from "../lib/gesture.ts";
 
 /** Where the radial options sit from the thumb, in px. */
@@ -11,13 +11,13 @@ const middle = (el: Element | null) => { const r = el?.getBoundingClientRect(); 
 
 /**
  * The fused send-switcher (D48) at the bottom-right corner glow, on phone and tablet: swipe up sends, a hold opens
- * the radial (Voice, Agents, Chat), a tap only pulses. While a voice note records the corner follows the rule chosen in
- * Settings (1.0.0 item 27, lib/corner.ts); the finger that started the note can still go on into the swipe. In light theme the glow is a dot stipple (CSS).
+ * the radial (Voice, Agents, Chat), a tap only pulses. While a voice note records the text box decides what a swipe up
+ * sends (1.0.0 item 27, lib/corner.ts); the finger that started the note can still go on into the swipe. In light theme the glow is a dot stipple (CSS).
  */
-export function SendSwitcher({ mode, corner, sending = false, onEffect }: {
+export function SendSwitcher({ mode, text, sending = false, onEffect }: {
   mode: Voice["mode"];
-  /** What the corner's rule looks at, read when the finger acts. */
-  corner: () => Corner;
+  /** The text box holds text. */
+  text: boolean;
   /** A text of mine is still sending: the glow pulses brighter (D3). */
   sending?: boolean;
   onEffect: (effect: Exclude<Effect, null | "radial">) => void;
@@ -30,17 +30,17 @@ export function SendSwitcher({ mode, corner, sending = false, onEffect }: {
   const glow = useRef<HTMLDivElement>(null);
   const rec = useRef(recording);
   rec.current = recording;
-  const rule = useRef<Corner | null>(null);
+  const holds = useRef(text);
+  holds.current = text;
   const effect = useRef(onEffect);
   effect.current = onEffect;
 
   const feed = (e: GestureEvent) => {
     const started = g.current.phase === "press" && g.current.voice;
-    if (rec.current && !started && g.current.phase === "idle") rule.current = corner();
-    const [next, out] = rec.current && !started && rule.current ? cornerStep(g.current, e, rule.current) : step(g.current, e, rec.current);
+    const [next, out] = rec.current && !started ? cornerStep(g.current, e, holds.current) : step(g.current, e, rec.current);
     g.current = next;
     setGesture(next);
-    if (out === "pulse") { setPulse((n) => n + 1); if (rec.current) effect.current(out); }
+    if (out === "pulse") setPulse((n) => n + 1);
     else if (out === "radial") navigator.vibrate?.(8);
     else if (out) effect.current(out);
   };
@@ -77,9 +77,9 @@ export function SendSwitcher({ mode, corner, sending = false, onEffect }: {
       />
       {/* On the page itself: inside the chat, the chat's own effects would move and clip it (tablet landscape). */}
       {gesture.phase === "radial" && createPortal(
-        <div className={`radial${recording ? " rec" : ""}`} aria-hidden="true">
+        <div className="radial" aria-hidden="true">
           <span className="bloom" data-testid="bloom" style={middle(glow.current)} />
-          {(recording && rule.current ? choices(rule.current.rule) : RADIAL).map((o) => {
+          {RADIAL.map((o) => {
             const a = (o.angle * Math.PI) / 180;
             return (
               <span key={o.id} className={`opt${gesture.target === o.id ? " on" : ""}`} data-opt={o.id}

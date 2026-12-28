@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { api } from "../lib/api.ts";
 import { enterSends } from "../lib/delivery.ts";
-import { TWICE_MS, type Corner, type CornerRule } from "../lib/corner.ts";
 import { clock, IDLE, step, VOICE_LIMIT_MS, voiceHold, type Effect, type Gesture, type Voice } from "../lib/gesture.ts";
 import { draftText } from "../lib/outbox.ts";
 import type { Mark } from "../lib/marks.ts";
-import { keyboardOpen } from "../lib/viewport.ts";
 import { useVoice } from "../lib/voice.ts";
 import { SendSwitcher } from "./SendSwitcher.tsx";
 
@@ -14,7 +12,7 @@ import { SendSwitcher } from "./SendSwitcher.tsx";
  * corner send-switcher (D48); on a laptop Enter sends and a hold-to-record button takes voice notes, sent by
  * dragging up from it (or Enter) and discarded by dragging down (or Escape).
  */
-export function Composer({ identity, chat, label, touch, returnSends, sending, onSend, onVoice, onAgents, onChat, tags, corner, newest, onBegan }: {
+export function Composer({ identity, chat, label, touch, returnSends, sending, onSend, onVoice, onAgents, onChat, tags, newest, onBegan }: {
   identity: string; chat: string; label: string; touch: boolean;
   /** D8: on touch, Return sends only with this on. */
   returnSends: boolean;
@@ -27,8 +25,8 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
   onAgents: () => void; onChat: () => void;
   /** 0.4.0 P4 5.2: agents a tag may name here (switched on for the project). */
   tags?: string[];
-  /** Item 27: the corner's rule on this device, the newest message as a mark, and word of when a note began (null: none in hand). */
-  corner: CornerRule; newest: () => Mark | null; onBegan: (t: number | null) => void;
+  /** Item 27: the newest message as a mark, and word of when a note began (null: none in hand). */
+  newest: () => Mark | null; onBegan: (t: number | null) => void;
 }) {
   // 1.0.0 item 21: what is not sent yet stays with its chat on this device, text and recording.
   const draft = `${identity}/${chat}`;
@@ -41,13 +39,6 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
   const voice = useVoice(draft, onVoice, newest);
   const recording = voice.voice.mode !== "off";
   useEffect(() => { onBegan(voice.began); return () => onBegan(null); }, [voice.began]);
-  // What the corner's rules look at (item 27).
-  const last = useRef<"text" | "voice">("text");
-  const before = useRef<{ sent: Corner["before"]; t: number }>({ sent: null, t: 0 });
-  const look = (): Corner => ({
-    rule: corner, text: !!text.trim(), keyboard: keyboardOpen(input.current), last: last.current,
-    before: performance.now() - before.current.t < TWICE_MS ? before.current.sent : null,
-  });
   // 0.4.2: the tag list works from the keyboard (arrows, Enter or Tab, Escape) and each whole row picks.
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -80,14 +71,11 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
   };
 
   const act = (effect: Exclude<Effect, null | "radial">) => {
-    if (effect === "send" || effect === "both") sendText();
-    if (effect === "both") voice.send();
-    if (effect.startsWith("voice")) last.current = "voice";
-    before.current = { sent: effect === "send" ? "text" : effect === "voice-send" ? "voice" : "none", t: performance.now() };
+    if (effect === "send") sendText();
     if (effect === "agents") onAgents();
     if (effect === "chat") { onChat(); input.current?.focus(); }
-    if (effect === "voice-start") { voice.start(); before.current.sent = null; }
-    if (effect === "voice-pause") { voice.pause(); before.current.sent = null; }
+    if (effect === "voice-start") voice.start();
+    if (effect === "voice-pause") voice.pause();
     if (effect === "voice-send") voice.send();
     if (effect === "voice-discard") voice.discard();
   };
@@ -124,14 +112,11 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
         </button>
         <input ref={picker} type="file" multiple hidden onChange={(e) => void attach(e.target.files)} data-testid="file-input" />
         <textarea ref={input} rows={1} value={text} placeholder={touch && recording ? (voice.voice.mode === "recording" ? "Message" : voice.voice.mode === "paused" ? "Paused" : "Held") : `Message ${label}`} aria-label={`Message ${label}`}
-          onChange={(e) => { setText(e.target.value); setActive(0); last.current = "text"; }} onKeyDown={key} />
+          onChange={(e) => { setText(e.target.value); setActive(0); }} onKeyDown={key} />
         {(!touch || recording) && <RecordButton touch={touch} mode={voice.voice.mode} elapsed={voice.elapsed} onEffect={act} />}
-        {touch && recording && corner === "8" && text.trim() && (
-          <button className="ib primary send-text" onMouseDown={(e) => e.preventDefault()} onClick={sendText} aria-label="Send text" data-testid="send-text"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4" /></svg></button>
-        )}
         {!touch && <button className="primary send" onClick={sendText} disabled={!text.trim()}>Send</button>}
       </div>
-      {touch && <SendSwitcher sending={sending} mode={voice.voice.mode} corner={look} onEffect={act} />}
+      {touch && <SendSwitcher sending={sending} mode={voice.voice.mode} text={!!text.trim()} onEffect={act} />}
     </div>
   );
 }

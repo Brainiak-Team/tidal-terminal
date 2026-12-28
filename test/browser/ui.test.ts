@@ -816,22 +816,6 @@ describe("1.0.0 talking while chatting (items 8, 25, 27)", () => {
     await shot(page, "100-talk-sent");
     await swipe(-70);
   });
-
-  it("phone: the corner rule is chosen in Settings, and holding asks where the rule asks", async () => {
-    const page = await open({ width: 390, height: 844, touch: true });
-    await page.evaluate(() => localStorage.setItem("tidal.device", JSON.stringify({ corner: "C" })));
-    await page.reload({ waitUntil: "networkidle0" });
-    await choose(page, "regalis");
-    const at = await recordNote(page);
-    await page.mouse.up();
-    await page.type(".compose textarea", "both together");
-    await page.mouse.move(at.x + 70, at.y); await page.mouse.down();
-    await page.waitForSelector(".radial [data-opt=both]");
-    await shot(page, "100-corner-ask");
-    await page.mouse.move(at.x + 70, at.y - 90, { steps: 5 }); await page.mouse.up();
-    await page.waitForSelector("[data-testid=switcher]:not(.rec)");
-    await until(async () => (await history("c2")).some((m) => m.text === "both together"), 5000, "the text sent");
-  });
 });
 
 describe("1.0.0 drafts (item 21)", () => {

@@ -16,8 +16,7 @@ export const PICK_PX = 28;
 /** Longest voice note (D5; ten minutes since 1.0.0); at the limit recording stops and waits for a swipe (D10). */
 export const VOICE_LIMIT_MS = 10 * 60 * 1000;
 
-/** "text", "note" and "both" are the corner's choices while a note records (lib/corner.ts). */
-export type RadialOption = "voice" | "agents" | "chat" | "text" | "note" | "both";
+export type RadialOption = "voice" | "agents" | "chat";
 /** Fanned up and left of the thumb in the bottom-right corner; the angle is screen degrees (0 = right, 90 = up). */
 export const RADIAL: readonly { id: RadialOption; label: string; angle: number }[] = [
   { id: "voice", label: "Voice", angle: 180 },
@@ -32,17 +31,17 @@ export type Gesture =
 
 export type GestureEvent = { type: "down" | "move" | "up" | "tick" | "cancel"; x: number; y: number; t: number };
 
-export type Effect = "send" | "pulse" | "radial" | "agents" | "chat" | "voice-start" | "voice-pause" | "voice-send" | "voice-discard" | "both" | null;
+export type Effect = "send" | "pulse" | "radial" | "agents" | "chat" | "voice-start" | "voice-pause" | "voice-send" | "voice-discard" | null;
 
 export const IDLE: Gesture = { phase: "idle" };
 
 /** The option the thumb points at, or none while it is still near the centre. */
-export function pick(dx: number, dy: number, options = RADIAL): RadialOption | null {
+export function pick(dx: number, dy: number): RadialOption | null {
   if (Math.hypot(dx, dy) < PICK_PX) return null;
   const angle = (Math.atan2(-dy, dx) * 180) / Math.PI;
   const a = angle < -90 ? angle + 360 : angle;
   let best: RadialOption | null = null, gap = Infinity;
-  for (const o of options) {
+  for (const o of RADIAL) {
     const d = Math.abs(o.angle - a);
     if (d < gap) { gap = d; best = o.id; }
   }

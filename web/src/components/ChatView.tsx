@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type AgentView, type ChatMessage, type GuestView, type Message } from "../lib/api.ts";
 import { connecting, LATE_MS, latestPulse, seenBy } from "../lib/delivery.ts";
-import type { CornerRule } from "../lib/corner.ts";
 import { beginnings, markOf } from "../lib/marks.ts";
 import { LINGER_MS } from "../lib/scrollbars.ts";
 import { boxFrom } from "../lib/reveal.ts";
@@ -16,11 +15,11 @@ import { SendPulse } from "./SendPulse.tsx";
  * A standing chat (D17, D24). Header: the agent card only, glyph, light and state (D2). Messages live from the
  * stream; cards answered here or anywhere show the chosen button (D4).
  */
-export function ChatView({ agent, identity, messages, loading, compact, touch, sideOpen, returnSends, corner, onMenu, onToggleSide, onAgents, onChat, onPress, onSend, onVoice, onRetry, onDiscard, project, onPanel, panelOpen, behind, fresh }: {
+export function ChatView({ agent, identity, messages, loading, compact, touch, sideOpen, returnSends, onMenu, onToggleSide, onAgents, onChat, onPress, onSend, onVoice, onRetry, onDiscard, project, onPanel, panelOpen, behind, fresh }: {
   agent: AgentView; identity: string; messages: ChatMessage[]; loading: boolean; compact: boolean; touch: boolean; sideOpen: boolean;
   /** 0.4.0 P3: a project chat. Frozen (owner Off or out, D11) and archived chats (D2) are readable, with no composer. */
   project?: { id: string; name: string; /** Shown under the name. */ under: string; project: string; frozen: boolean; archived: boolean };
-  returnSends: boolean; corner: CornerRule;
+  returnSends: boolean;
   /** 0.5.0: shows or hides the project panel; absent where there is none. */
   onPanel?: () => void; panelOpen?: boolean;
   /** 1.0.0: said above the text box when the agent's copy of his files may be behind. */
@@ -201,7 +200,7 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
       {project && (project.archived || project.frozen)
         ? <div className="frozen-note muted" data-testid="chat-frozen">{project.archived ? "Archived: readable, no new messages. Unarchive from the sidebar." : `Frozen: ${agent.id} is Off or out of ${project.project}. Readable until switched back on.`}</div>
         : <Composer key={`${agent.id}/${agent.chat}`} identity={identity} chat={agent.chat} label={label} touch={touch} returnSends={returnSends} sending={pulse === "sending"} onSend={sendText} onVoice={sendVoice} onAgents={onAgents} onChat={onChat} tags={guests?.eligible}
-            corner={corner} newest={() => markOf(messages, agent.id)} onBegan={setBegan} />}
+            newest={() => markOf(messages, agent.id)} onBegan={setBegan} />}
     </section>
   );
 }

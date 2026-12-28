@@ -194,13 +194,12 @@ button:disabled:hover{background:var(--raise)}
 [data-motion=reduce] .sw{animation:none!important}
 .sw.rec{background:radial-gradient(circle closest-side at 50% 50%,color-mix(in srgb,var(--l-down) 55%,transparent) 0,color-mix(in srgb,var(--l-down) 26%,transparent) 30%,color-mix(in srgb,var(--l-down) 8%,transparent) 50%,transparent 70%)}
 .composer.touch .rec-btn.rec{padding:0 12px;border-radius:999px;font-size:13px;font-weight:600;-webkit-touch-callout:none;-webkit-user-select:none;flex:none}
-.compose .send-text{width:34px;height:38px;color:var(--ground)}
 @media (max-width:430px){.composer.touch .compose.talk .attach{display:none}.composer.touch .compose.talk{padding-left:16px}}
 /* on wide touch screens (tablet landscape) the glow sits in the chat pane's corner */
 .app.wide .composer.touch .sw{right:-190px;bottom:-190px}
 .radial{position:fixed;inset:0;z-index:40;pointer-events:none}
 /* 1.0.0 item 23: while the corner is held its glow grows over the text box and the newest messages; the choices are images in it */
-.radial{--glow:var(--signal)}.radial.rec{--glow:var(--l-down)}
+.radial{--glow:var(--signal)}
 .radial .bloom{position:absolute;width:680px;height:680px;margin:-340px 0 0 -340px;border-radius:50%;animation:bloom .24s ease-out;
   background:radial-gradient(circle closest-side,color-mix(in srgb,var(--glow) 82%,transparent) 0,color-mix(in srgb,var(--glow) 58%,transparent) 32%,color-mix(in srgb,var(--glow) 30%,transparent) 60%,color-mix(in srgb,var(--glow) 9%,transparent) 82%,transparent 100%)}
 [data-theme=light] .radial .bloom{background:radial-gradient(circle,var(--ink) 1.4px,transparent 1.8px) 0 0/7px 7px,var(--frame);

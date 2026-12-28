@@ -1,14 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { CORNER_RULES, cornerStep, LONG_PX, type Corner, type CornerRule } from "../../web/src/lib/corner.ts";
+import { cornerStep } from "../../web/src/lib/corner.ts";
 import { IDLE, type Effect, type Gesture } from "../../web/src/lib/gesture.ts";
 import { beganAt, beginnings, markOf, noteName, readMarks } from "../../web/src/lib/marks.ts";
 import type { ChatMessage } from "../../web/src/lib/api.ts";
 
-const look = (rule: CornerRule, over: Partial<Corner> = {}): Corner => ({ rule, text: true, keyboard: false, last: "voice", before: null, ...over });
 /** Puts a finger down, waits, moves it and lifts it; every effect that came out. */
-function finger(c: Corner, dx: number, dy: number, hold = 0): Effect[] {
+function finger(text: boolean, dx: number, dy: number, hold = 0): Effect[] {
   let g: Gesture = IDLE; const out: Effect[] = [];
-  const feed = (type: "down" | "move" | "up" | "tick", x: number, y: number, t: number) => { const [n, f] = cornerStep(g, { type, x, y, t }, c); g = n; if (f) out.push(f); };
+  const feed = (type: "down" | "move" | "up" | "tick", x: number, y: number, t: number) => { const [n, f] = cornerStep(g, { type, x, y, t }, text); g = n; if (f) out.push(f); };
   feed("down", 0, 0, 0);
   if (hold) feed("tick", 0, 0, hold);
   if (dx || dy) for (let i = 1; i <= 8; i++) feed("move", (dx * i) / 8, (dy * i) / 8, hold + i);
@@ -16,44 +15,24 @@ function finger(c: Corner, dx: number, dy: number, hold = 0): Effect[] {
   expect(g).toEqual(IDLE);
   return out;
 }
-const up = (c: Corner) => finger(c, 0, -60), long = (c: Corner) => finger(c, 0, -LONG_PX - 40);
-
-describe("1.0.0 corner rules while a voice note records (item 27)", () => {
-  it("a swipe up, with text in the box and without", () => {
-    const table = Object.fromEntries(CORNER_RULES.map((r) => [r.id, [up(look(r.id))[0], up(look(r.id, { text: false }))[0]]]));
-    expect(table).toEqual({
-      "0": ["send", "voice-send"], "1": ["send", "pulse"], "2": ["voice-send", "voice-send"], "3": ["send", "pulse"],
-      "4": ["voice-send", "voice-send"], "5": ["voice-send", "voice-send"], "6": ["both", "voice-send"], "7": ["send", "pulse"],
-      "8": ["voice-send", "voice-send"], "9": ["send", "pulse"], "10": ["send", "pulse"],
-      A: ["send", "voice-send"], B: ["send", "voice-send"], C: ["send", "voice-send"], D: ["voice-send", "voice-send"],
-    });
+describe("1.0.0 the corner while a voice note records (item 27)", () => {
+  it("a swipe up sends the text when the box holds any, otherwise the voice note, and acts once however long it is", () => {
+    for (const dy of [-60, -170]) {
+      expect(finger(true, 0, dy)).toEqual(["send"]);
+      expect(finger(false, 0, dy)).toEqual(["voice-send"]);
+    }
   });
 
-  it("each rule's own move", () => {
-    expect(finger(look("1"), -60, 0)).toEqual(["voice-send"]);
-    expect(finger(look("0"), -60, 0)).toEqual([]);
-    expect(finger(look("2"), 0, 0)).toEqual(["send"]);
-    expect([long(look("3")), long(look("A")), long(look("B")), long(look("B", { text: false }))]).toEqual([["voice-send"], ["voice-send"], ["both"], ["voice-send"]]);
-    expect(long(look("0"))).toEqual(["send"]); // Length means nothing elsewhere, and one swipe acts once.
-    expect(up(look("4", { last: "text" }))).toEqual(["send"]);
-    expect(up(look("5", { keyboard: true }))).toEqual(["send"]);
-    expect([up(look("10", { before: "text" })), up(look("10", { before: "none", text: false }))]).toEqual([["voice-send"], ["voice-send"]]);
-    expect([up(look("D", { last: "text" })), up(look("D", { last: "text", before: "text", text: false })), up(look("D", { before: "voice" }))]).toEqual([["send"], ["voice-send"], ["send"]]);
+  it("a swipe down discards only while the box is empty", () => {
+    expect(finger(true, 0, 60)).toEqual([]);
+    expect(finger(false, 0, 60)).toEqual(["voice-discard"]);
   });
 
-  it("7 and C: a hold asks, a slide chooses, lifting in place chooses nothing", () => {
-    expect(finger(look("7"), -80, 0, 500)).toEqual(["radial", "send"]);
-    expect(finger(look("7"), -60, -60, 500)).toEqual(["radial", "voice-send"]);
-    expect(finger(look("C"), 0, -80, 500)).toEqual(["radial", "both"]);
-    expect(finger(look("C"), 0, 0, 500)).toEqual(["radial"]);
-    expect(finger(look("0"), 0, 0, 500)).toEqual([]);
-  });
-
-  it("under every rule: down discards only while the box is empty; a tap pauses, except where it sends the text", () => {
-    for (const { id } of CORNER_RULES) {
-      expect(finger(look(id), 0, 60)).toEqual([]);
-      expect(finger(look(id, { text: false }), 0, 60)).toEqual(["voice-discard"]);
-      if (id !== "2") expect(finger(look(id), 0, 0)).toEqual(["voice-pause"]);
+  it("a tap pauses; a hold and a sideways swipe do nothing", () => {
+    for (const text of [true, false]) {
+      expect(finger(text, 0, 0)).toEqual(["voice-pause"]);
+      expect(finger(text, 0, 0, 500)).toEqual([]);
+      expect(finger(text, -60, 0)).toEqual([]);
     }
   });
 });
