@@ -251,7 +251,7 @@ button:disabled:hover{background:var(--raise)}
 /* D11: on touch the composer floats over the bottom of the list, no band; only the pill and the glow take touches */
 .chat .msgs{position:relative;z-index:1}
 .composer.touch{position:absolute;left:0;right:0;bottom:0;z-index:3;pointer-events:none;background:none}
-.composer.touch :is(.compose,.sw,.cstatus){pointer-events:auto}
+.composer.touch :is(.compose,.sw,.cstatus,.tag-suggest){pointer-events:auto}
 /* delivery states on my messages (D1, D2, D6) */
 .m .bubwrap{position:relative;max-width:100%;display:flex;flex-direction:column;align-items:inherit}
 .m.me.pending .bub{opacity:.55}
@@ -348,6 +348,15 @@ button:disabled:hover{background:var(--raise)}
 .tag-suggest{display:flex;flex-direction:column;gap:2px;padding:0 0 6px}
 .tag-suggest button{display:block;width:100%;text-align:left;padding:6px 10px;border-radius:8px;background:var(--raise);color:var(--ink);font:12px var(--mono)}
 .tag-suggest button.on{background:var(--signal);color:var(--frame)}
+/* 1.0.0 item 10: the command menu; long lists scroll inside it */
+.commands{max-height:min(38vh,300px);overflow-y:auto;overscroll-behavior:contain;margin:0 16px 8px;padding:4px;border-radius:14px;background:var(--raise);box-shadow:var(--soft)}
+.composer.touch .commands{position:relative;z-index:3;margin:0 14px 8px}
+.commands button.on :is(i,span){opacity:1}
+.commands button{flex:none;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:8px}
+.commands b{font-weight:600}
+.commands i,.commands span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.72}
+.commands i{font-style:normal}
+.commands span{grid-column:1/-1;font-family:var(--sans,inherit)}
 
 /* 0.4.0 P5 approvals */
 .badge{display:inline-block;margin-left:4px;min-width:16px;padding:0 4px;border-radius:8px;background:var(--line);font-size:11px;text-align:center}.badge.warn{background:#c77;color:#fff}

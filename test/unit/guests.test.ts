@@ -328,4 +328,27 @@ describe("guests (0.4.0 P4)", () => {
       expect(s.chats.seen().get(s.chat.id)).toBe(5000);
     } finally { s.done(); }
   });
+
+  it("1.0.0 item 10: nothing Tidal or a guest writes into a project chat reads as a command", async () => {
+    const s = await withChat();
+    try {
+      s.switches.add("TT", "alleniak");
+      await s.guests.sync();
+      const chat = await s.chats.create("TT", "regalis", "/clear"); // the kickoff, with a name like a command
+      await s.guests.observe(chat.id);
+      s.post(chat.id, ME, "@picta look");
+      await s.guests.observe(chat.id);
+      s.post(s.guestChat("picta"), "picta", "/clear"); // a guest's answer
+      await s.guests.observe(s.guestChat("picta"));
+      s.post(chat.id, "regalis", "@alleniak /compact"); // an agent's tag, declined, then one refused
+      await s.guests.observe(chat.id);
+      await s.guests.decline(s.guests.calls().find((c) => c.state === "pending")!.id);
+      s.post(chat.id, ME, "@lignorum /model x");
+      await s.guests.observe(chat.id);
+      const written = [...s.histories.values()].flat().filter((m) => m.from === ME).map((m) => m.text);
+      expect(written.some((t) => t.includes("/clear"))).toBe(true);
+      expect(written.filter((t) => /^[↳⚑]/.test(t)).length).toBeGreaterThanOrEqual(3);
+      expect(written.filter((t) => t.trimStart().startsWith("/"))).toEqual([]);
+    } finally { s.done(); }
+  });
 });

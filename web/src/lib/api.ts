@@ -7,6 +7,7 @@ import type { ProjectChat } from "../../../server/chats.ts";
 import type { PanelView, SlotView } from "../../../server/panel.ts";
 import type { DeletedList, FileHistory, FileKind, FileList, FileVersion, ProjectFile } from "../../../server/files.ts";
 import type { Behind } from "./behind.ts";
+import type { Command } from "../../../server/commands.ts";
 import type { MergeView } from "../../../server/mirrors.ts";
 import type { GuestCall } from "../../../server/guests.ts";
 
@@ -17,7 +18,7 @@ export interface GuestView { calls: GuestCall[]; eligible: string[] }
 export interface SidebarChat extends ProjectChat { frozen: boolean; lastMessageAt: number }
 export interface SidebarData { order: string[]; archivedProjects: string[]; chats: SidebarChat[]; seen: Record<string, number> }
 
-export type { MergeView, DeletedList, FileHistory, FileVersion, FileKind, FileList, ProjectFile, PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
+export type { Command, MergeView, DeletedList, FileHistory, FileVersion, FileKind, FileList, ProjectFile, PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
 export type { ChangedFile, FileChangeView, ProjectChange, ProjectLog } from "../../../server/project-history.ts";
 import type { FileChangeView, ProjectLog } from "../../../server/project-history.ts";
 /** A message as the chat shows it: from history, or `local`, a send history does not hold yet (D1). */
@@ -70,6 +71,8 @@ export const api = {
   seen: (agent: string) => call<{ ok: true }>(`/api/agents/${encodeURIComponent(agent)}/seen`, { method: "POST" }),
   history: (identity: string, chat: string) => call<{ messages: Message[] }>(`${chatPath(identity, chat)}/history?limit=200`),
   send: (identity: string, chat: string, text: string) => call<{ chat: string; messageId: string; delivery: string | null }>(`${chatPath(identity, chat)}/send`, json("POST", { text })),
+  /** Item 10: what the `/` menu offers here. */
+  commands: (identity: string, chat: string) => call<{ commands: Command[] }>(`${chatPath(identity, chat)}/commands`),
   /** Sends a failed message of mine again under the same id (D6). */
   retry: (identity: string, chat: string, message: string) => call<{ chat: string; messageId: string }>(`${chatPath(identity, chat)}/messages/${encodeURIComponent(message)}/retry`, json("POST", {})),
   press: (identity: string, chat: string, message: string, button: string) => call<unknown>(`${chatPath(identity, chat)}/press`, json("POST", { message, button })),

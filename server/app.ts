@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import type { WebSocket } from "ws";
+import { commandsOf } from "./commands.ts";
 import { nanoAgents, type Config } from "./config.ts";
 import { ProjectFiles, registerFileRoutes, sendFile } from "./files.ts";
 import { ProjectHistory, registerHistoryRoutes } from "./project-history.ts";
@@ -287,6 +288,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     metrics.log({ channel: CHANNEL, identity: identity.id, kind: "out", exchange: req.params.chat, detail: "press", source: "page" });
     refresh(identity.id, req.params.chat);
     return result;
+  });
+
+  // 1.0.0 item 10: what the `/` menu offers in a chat. A guest chat never offers the owner's commands: the host refuses them there.
+  app.get<{ Params: { id: string; chat: string } }>("/api/identities/:id/chats/:chat/commands", async (req) => {
+    const { id, chat } = req.params;
+    if (id !== config.standing.identity) return { commands: [] };
+    const guest = deps.switches?.guests?.channels().find((c) => c.chat === chat);
+    const owner = guest?.agent ?? projectChats().find((c) => c.id === chat)?.owner;
+    const agent = config.standing.agents.find((a) => (owner ? a.id === owner : a.chat === chat));
+    return { commands: agent ? commandsOf(agent, config.sessions.dir).filter((c) => !guest || !c.owner) : [] };
   });
 
   // Uploads come as the raw bytes; the name and whether it is a voice note ride in the query (D5, D7).

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
-import { api } from "../lib/api.ts";
+import { api, type Command } from "../lib/api.ts";
+import { matching, typedCommand } from "../lib/commands.ts";
 import { enterSends } from "../lib/delivery.ts";
 import { clock, IDLE, step, VOICE_LIMIT_MS, voiceHold, type Effect, type Gesture, type Voice } from "../lib/gesture.ts";
 import { draftText } from "../lib/outbox.ts";
@@ -47,6 +48,21 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
   const current = Math.min(active, Math.max(0, suggest.length - 1));
   const pick = (t: string) => { setText(text.replace(/@[\w-]*$/, `@${t} `)); setActive(0); input.current?.focus(); };
 
+  // Item 10: the `/` menu, loaded again each time it opens. It shares the tag list's keys; the two never show together.
+  const [commands, setCommands] = useState<Command[]>([]);
+  const typed = typedCommand(text), slash = typed !== null;
+  useEffect(() => {
+    if (!slash) return;
+    let on = true;
+    api.commands(identity, chat).then((r) => { if (on) setCommands(r.commands); }, () => { /* no list, no menu */ });
+    return () => { on = false; };
+  }, [slash, identity, chat]);
+  const menu = slash && text !== dismissed ? matching(commands, typed) : [];
+  const chosen = Math.min(active, Math.max(0, menu.length - 1));
+  const choose = (c: Command) => { setText(`/${c.name} `); setActive(0); input.current?.focus(); };
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => { list.current?.querySelector(".on")?.scrollIntoView({ block: "nearest" }); }, [chosen, menu.length]);
+
   // D1: the box clears at once; the chat shows the message as pending and follows its delivery.
   const sendText = () => {
     const body = text.trim();
@@ -81,10 +97,14 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
   };
 
   const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (suggest.length && !e.nativeEvent.isComposing) {
+    const rows = suggest.length || menu.length;
+    if (rows && !e.nativeEvent.isComposing) {
+      const at = suggest.length ? current : chosen;
       const move = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
-      if (move) { e.preventDefault(); setActive((current + move + suggest.length) % suggest.length); return; }
-      if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { e.preventDefault(); pick(suggest[current]); return; }
+      if (move) { e.preventDefault(); setActive((at + move + rows) % rows); return; }
+      // A command typed in full needs no picking: Enter sends it.
+      const whole = !suggest.length && e.key === "Enter" && menu[at].name.toLowerCase() === typed;
+      if (!whole && ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab")) { e.preventDefault(); if (suggest.length) pick(suggest[at]); else choose(menu[at]); return; }
       if (e.key === "Escape") { e.preventDefault(); setDismissed(text); return; }
     }
     if (!enterSends({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing }, touch, returnSends)) return;
@@ -101,6 +121,16 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
           {suggest.map((t, i) => (
             <button key={t} role="option" aria-selected={i === current} className={i === current ? "on" : undefined}
               onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => setActive(i)} onClick={() => pick(t)}>@{t}</button>
+          ))}
+        </div>
+      )}
+      {menu.length > 0 && (
+        <div ref={list} className="tag-suggest commands" data-testid="commands" role="listbox" aria-label="Commands">
+          {menu.map((c, i) => (
+            <button key={c.name} role="option" aria-selected={i === chosen} className={i === chosen ? "on" : undefined}
+              onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => setActive(i)} onClick={() => choose(c)}>
+              <b>/{c.name}</b>{c.hint && <i>{c.hint}</i>}{c.description && <span>{c.description}</span>}
+            </button>
           ))}
         </div>
       )}

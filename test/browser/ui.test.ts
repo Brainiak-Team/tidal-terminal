@@ -75,8 +75,12 @@ beforeAll(async () => {
   const config = resolveConfig({
     allowedLogin: LOGIN, dev: true,
     ghostly: { bin: FAKE_BIN, home: t.home, identities: [{ id: "work", profile: "work" }] },
-    standing: { identity: "work", agents: AGENTS.map(([id, glyph], i) => ({ id, glyph, chat: `c${i + 1}` })) },
+    standing: { identity: "work", agents: AGENTS.map(([id, glyph], i) => ({ id, glyph, chat: `c${i + 1}`, ...(id === "alleniak" ? { group: "g-al" } : {}) })) },
+    sessions: { dir: join(t.home, "sessions"), transcripts: null },
   }, t.home);
+  mkdirSync(join(t.home, "sessions/g-al/s1"), { recursive: true });
+  const command = (name: string, hint = "", aliases: string[] = []) => ({ name, description: `What ${name} does, in one line that is long enough to be cut on a phone`, hint, aliases, owner: true });
+  writeFileSync(join(t.home, "sessions/g-al/s1/.commands.json"), JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), commands: [command("clear"), command("compact", "<instructions>"), command("context"), command("rename", "[name]", ["title"]), ...Array.from({ length: 30 }, (_, i) => command(`skill-${i}`))] }));
   // The fake daemon starts with these chats, one standing chat per agent.
   const chats = AGENTS.map(([id], i) => ({ id: `c${i + 1}`, name: id, live: true, lastMessageAt: null, pairing: null }));
   writeFileSync(join(t.home, "profiles", "work", "fake-state.json"), JSON.stringify({ seq: 0, journal: [], chats, messages: [] }));
@@ -975,6 +979,46 @@ describe("1.0.0 items 6, 9, 11, 15: the reply box, typing, the task mark, sounds
 });
 
 describe("T15 down lights", () => {
+  it("item 10: a slash opens the agent's commands, filtered while typing; keys and a tap insert one; no list, no menu", async () => {
+    const laptop = await open({ width: 1280, height: 800 });
+    const value = (p: Page) => p.$eval(".compose textarea", (e) => (e as HTMLTextAreaElement).value);
+    const rows = (p: Page) => p.$$eval('[data-testid="commands"] b', (l) => l.map((e) => e.textContent));
+    await laptop.click("[data-agent=alleniak]");
+    await laptop.waitForSelector(".compose textarea");
+    await laptop.type(".compose textarea", "/");
+    await laptop.waitForSelector('[data-testid="commands"]');
+    expect(await rows(laptop)).toHaveLength(34);
+    await laptop.keyboard.press("ArrowUp"); // from the first to the last, scrolled into view
+    expect(await laptop.$eval('[data-testid="commands"]', (e) => { const r = e.querySelector(".on")!.getBoundingClientRect(), b = e.getBoundingClientRect(); return r.top >= b.top - 1 && r.bottom <= b.bottom + 1; })).toBe(true);
+    await laptop.type(".compose textarea", "co");
+    expect(await rows(laptop)).toEqual(["/compact", "/context"]);
+    await laptop.screenshot({ path: `${OUT}/commands-laptop.png` });
+    await laptop.keyboard.press("ArrowDown");
+    await laptop.keyboard.press("Enter");
+    expect(await value(laptop)).toBe("/context ");
+    expect(await laptop.$('[data-testid="commands"]')).toBeNull();
+    // Typed in full, Enter sends it as it stands.
+    await laptop.keyboard.press("Backspace");
+    await laptop.waitForSelector('[data-testid="commands"]');
+    await laptop.keyboard.press("Enter");
+    await until(async () => (await history("c1")).some((m) => m.from === "me" && m.text === "/context"), 5000, "command sent");
+    expect(await value(laptop)).toBe("");
+    await laptop.click("[data-agent=picta]");
+    await laptop.waitForFunction(() => document.querySelector("textarea")?.getAttribute("aria-label")?.includes("picta"));
+    await laptop.type(".compose textarea", "/co");
+    await pause(500);
+    expect(await laptop.$('[data-testid="commands"]')).toBeNull();
+
+    const phone = await open({ width: 412, height: 880, touch: true });
+    await phone.tap("[data-agent=alleniak]").catch(() => {});
+    await phone.waitForSelector(".compose textarea");
+    await phone.type(".compose textarea", "/ti");
+    await phone.waitForSelector('[data-testid="commands"]');
+    await phone.screenshot({ path: `${OUT}/commands-phone.png` });
+    await phone.tap('[data-testid="commands"] button');
+    expect(await value(phone)).toBe("/rename ");
+  }, 60_000);
+
   it("all agents show down when the work identity is away", async () => {
     const page = await open({ width: 1440, height: 900 });
     await bridge.get("work").stop();
