@@ -345,9 +345,14 @@ describe("T21 voice notes", () => {
     expect(await page.$("[data-testid=switcher].rec")).not.toBeNull();
     expect(await page.$eval(".rec-time", (e) => e.textContent)).toMatch(/^0:0[1-9]/);
     await shot(page, "t21-recording");
-    // A tap does nothing while recording.
+    // 1.0.0 item 25: a tap pauses, and the time stands still; another goes on.
     await page.mouse.click(x, y);
-    expect(await page.$("[data-testid=switcher].rec")).not.toBeNull();
+    await page.waitForSelector("[data-testid=switcher].paused");
+    const still = await page.$eval(".rec-time", (e) => e.textContent);
+    await pause(1300);
+    expect(await page.$eval(".rec-time", (e) => e.textContent)).toBe(still);
+    await page.mouse.click(x, y);
+    await page.waitForSelector("[data-testid=switcher].recording");
     await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y - 70, { steps: 5 }); await page.mouse.up();
     await page.waitForSelector("[data-testid=switcher]:not(.rec)");
     const sent = await until(async () => (await history("c6")).find((m) => m.file?.voice), 8000, "voice note sent");
@@ -673,6 +678,60 @@ describe("0.5.1 repairs", () => {
     const inner = await page.$$eval(".drawer-wrap.open .grid, .drawer-wrap.open .tree", (els) => els.map((e) => e.scrollHeight - e.clientHeight));
     for (const n of inner) expect(n).toBeLessThanOrEqual(1);
     await shot(page, "051-drawer");
+  });
+});
+
+describe("1.0.0 drafts (item 21)", () => {
+  it("text and a recording stay with their chat, through a chat switch and a reload, until sent or discarded", async () => {
+    const page = await open({ width: 1440, height: 900 });
+    const go = (a: string) => page.click(`.strip .ag[data-agent="${a}"]`);
+    const box = () => page.$eval(".compose textarea", (e) => (e as HTMLTextAreaElement).value);
+    const drag = async (dy: number) => {
+      const r = (await (await page.$("[data-testid=record]"))!.boundingBox())!, x = r.x + r.width / 2, y = r.y + r.height / 2;
+      await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + dy, { steps: 5 }); await page.mouse.up();
+    };
+    const record = async () => {
+      const r = (await (await page.$("[data-testid=record]"))!.boundingBox())!;
+      await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2); await page.mouse.down();
+      await page.waitForSelector("[data-testid=record].recording"); await page.mouse.up();
+      await pause(2300);
+    };
+    const notes = async () => (await history("c3")).filter((m) => m.file?.voice).length;
+    await go("picta");
+    await page.type(".compose textarea", "half a thought");
+    await record();
+    const before = await notes();
+    await go("lignorum");
+    expect(await box()).toBe("");
+    expect(await page.$("[data-testid=record].rec")).toBeNull();
+    await go("picta");
+    await page.waitForSelector("[data-testid=record].held");
+    expect(await box()).toBe("half a thought");
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector("[data-testid=record].held");
+    expect(await box()).toBe("half a thought");
+    expect(await page.$eval("[data-testid=record]", (e) => e.textContent)).toMatch(/^0:0[2-4]/);
+    await shot(page, "100-draft");
+    await drag(-70);
+    await until(async () => (await notes()) === before + 1, 8000, "the kept note sent");
+    await page.focus(".compose textarea"); await page.keyboard.press("Enter");
+    await until(async () => (await history("c3")).some((m) => m.text === "half a thought"), 5000, "the kept text sent");
+    await page.reload({ waitUntil: "networkidle0" });
+    await pause(400);
+    expect(await box()).toBe("");
+    expect(await page.$("[data-testid=record].rec")).toBeNull();
+    // The page goes away in the middle of a recording: what was recorded comes back, and dragging down throws it away for good.
+    await record();
+    await pause(4000);
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector("[data-testid=record].held");
+    await drag(70);
+    await page.waitForSelector("[data-testid=record]:not(.rec)");
+    await pause(300);
+    await page.reload({ waitUntil: "networkidle0" });
+    await pause(400);
+    expect(await page.$("[data-testid=record].rec")).toBeNull();
+    expect(await notes()).toBe(before + 1);
   });
 });
 

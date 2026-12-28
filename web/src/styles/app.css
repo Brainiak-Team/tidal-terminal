@@ -138,7 +138,7 @@ button:disabled:hover{background:var(--raise)}
 .rec-btn .arrows{color:var(--muted)}
 .rec-btn .hint{position:absolute;bottom:46px;right:0;white-space:nowrap;font:11px var(--mono);background:var(--raise);padding:4px 8px;border-radius:8px;box-shadow:var(--soft)}
 .rec-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--l-down);margin-right:6px;vertical-align:middle;animation:blink 1.2s ease-in-out infinite}
-.held .rec-dot{animation:none;border-radius:2px}
+:is(.held,.paused) .rec-dot{animation:none;border-radius:2px}
 @keyframes blink{50%{opacity:.35}}
 [data-motion=reduce] .rec-dot{animation:none}
 

@@ -1,7 +1,8 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { api } from "../lib/api.ts";
 import { enterSends } from "../lib/delivery.ts";
-import { clock, IDLE, step, voiceHold, type Effect, type Gesture } from "../lib/gesture.ts";
+import { clock, IDLE, step, voiceHold, type Effect, type Gesture, type Voice } from "../lib/gesture.ts";
+import { draftText } from "../lib/outbox.ts";
 import { useVoice } from "../lib/voice.ts";
 import { SendSwitcher } from "./SendSwitcher.tsx";
 
@@ -24,13 +25,15 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
   /** 0.4.0 P4 5.2: agents a tag may name here (switched on for the project). */
   tags?: string[];
 }) {
-  const [text, setText] = useState("");
+  // 1.0.0 item 21: what is not sent yet stays with its chat on this device, text and recording.
+  const draft = `${identity}/${chat}`;
+  const [text, write] = useState(() => draftText.get(draft));
+  const setText = (t: string) => { write(t); draftText.set(draft, t); };
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const voice = useVoice(onVoice);
-  const recording = voice.voice.mode !== "off";
+  const voice = useVoice(draft, onVoice);
   // 0.4.2: the tag list works from the keyboard (arrows, Enter or Tab, Escape) and each whole row picks.
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -67,6 +70,7 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
     if (effect === "agents") onAgents();
     if (effect === "chat") { onChat(); input.current?.focus(); }
     if (effect === "voice-start") voice.start();
+    if (effect === "voice-pause") voice.pause();
     if (effect === "voice-send") voice.send();
     if (effect === "voice-discard") voice.discard();
   };
@@ -102,18 +106,19 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
         <input ref={picker} type="file" multiple hidden onChange={(e) => void attach(e.target.files)} data-testid="file-input" />
         <textarea ref={input} rows={1} value={text} placeholder={`Message ${label}`} aria-label={`Message ${label}`}
           onChange={(e) => { setText(e.target.value); setActive(0); }} onKeyDown={key} />
-        {!touch && <RecordButton recording={recording} held={voice.voice.mode === "held"} elapsed={voice.elapsed} onEffect={act} />}
+        {!touch && <RecordButton mode={voice.voice.mode} elapsed={voice.elapsed} onEffect={act} />}
         {!touch && <button className="primary send" onClick={sendText} disabled={!text.trim()}>Send</button>}
       </div>
-      {touch && <SendSwitcher sending={sending} recording={recording} held={voice.voice.mode === "held"} elapsed={voice.elapsed} onEffect={act} />}
+      {touch && <SendSwitcher sending={sending} mode={voice.voice.mode} elapsed={voice.elapsed} onEffect={act} />}
     </div>
   );
 }
 
-/** Laptop voice (§7): hold to record; stays on after release; drag up to send, down to discard; Enter / Escape too. */
-function RecordButton({ recording, held, elapsed, onEffect }: {
-  recording: boolean; held: boolean; elapsed: number; onEffect: (e: Exclude<Effect, null | "radial">) => void;
+/** Laptop voice (§7): hold to record; stays on after release; drag up to send, down to discard; Enter / Escape too. A click pauses and goes on (1.0.0 item 25). */
+function RecordButton({ mode, elapsed, onEffect }: {
+  mode: Voice["mode"]; elapsed: number; onEffect: (e: Exclude<Effect, null | "radial">) => void;
 }) {
+  const recording = mode !== "off";
   const g = useRef<Gesture>(IDLE);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const [hint, setHint] = useState(false);
@@ -124,7 +129,7 @@ function RecordButton({ recording, held, elapsed, onEffect }: {
     // The machine's hold (it opens the radial on the glow) is what starts a note on this button.
     if (out === "radial") { g.current = voiceHold(x, y, performance.now()); onEffect("voice-start"); }
     else if (out === "pulse") { setHint(true); setTimeout(() => setHint(false), 1600); }
-    else if (out === "voice-send" || out === "voice-discard") onEffect(out);
+    else if (out === "voice-send" || out === "voice-discard" || out === "voice-pause") onEffect(out);
   };
   const down = (e: PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
@@ -140,19 +145,19 @@ function RecordButton({ recording, held, elapsed, onEffect }: {
   };
   return (
     <button
-      className={`rec-btn${recording ? " rec" : ""}${held ? " held" : ""}`}
+      className={`rec-btn${recording ? ` rec ${mode}` : ""}`}
       data-testid="record"
-      aria-label={recording ? "Voice note: drag up or Enter to send, drag down or Escape to discard" : "Hold to record a voice note"}
-      title={recording ? "Drag up to send, down to discard" : "Hold to record"}
+      aria-label={recording ? "Voice note: click to pause or go on, drag up or Enter to send, drag down or Escape to discard" : "Hold to record a voice note"}
+      title={recording ? mode === "held" ? "Drag up to send, down to discard" : `Click to ${mode === "paused" ? "go on" : "pause"}, drag up to send, down to discard` : "Hold to record"}
       onPointerDown={down}
       onPointerMove={(e) => feed("move", e.clientX, e.clientY)}
       onPointerUp={(e) => feed("up", e.clientX, e.clientY)}
       onPointerCancel={(e) => feed("cancel", e.clientX, e.clientY)}
       onKeyDown={key}
-      onClick={(e) => { if (e.detail === 0 && !recording) onEffect("voice-start"); }}
+      onClick={(e) => { if (e.detail === 0) onEffect(recording ? "voice-pause" : "voice-start"); }}
     >
       {recording
-        ? <span className="mono"><i className="rec-dot" aria-hidden="true" />{clock(elapsed)}{held && " · held"} <span className="arrows" aria-hidden="true">↑↓</span></span>
+        ? <span className="mono"><i className="rec-dot" aria-hidden="true" />{clock(elapsed)}{mode !== "recording" && ` · ${mode}`} <span className="arrows" aria-hidden="true">↑↓</span></span>
         : <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="1.5" width="5" height="9" rx="2.5" /><path d="M3 8a5 5 0 0 0 10 0M8 13v2" /></svg>}
       {hint && <span className="hint">hold to record</span>}
     </button>

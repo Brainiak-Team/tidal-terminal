@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { clock, IDLE, RADIAL, step, type Effect, type Gesture, type GestureEvent } from "../lib/gesture.ts";
+import { clock, IDLE, RADIAL, step, type Effect, type Gesture, type GestureEvent, type Voice } from "../lib/gesture.ts";
 
 /** Where the radial options sit from the thumb, in px. */
 const REACH = 118;
@@ -10,12 +10,13 @@ const REACH = 118;
  * the radial (Voice, Agents, Chat), a tap only pulses. While a voice note records the glow shows the time; swipe up
  * sends the note, swipe down discards it (D5, D10). In light theme the glow is a dot stipple (CSS).
  */
-export function SendSwitcher({ recording, held, elapsed, sending = false, onEffect }: {
-  recording: boolean; held: boolean; elapsed: number;
+export function SendSwitcher({ mode, elapsed, sending = false, onEffect }: {
+  mode: Voice["mode"]; elapsed: number;
   /** A text of mine is still sending: the glow pulses brighter (D3). */
   sending?: boolean;
   onEffect: (effect: Exclude<Effect, null | "radial">) => void;
 }) {
+  const recording = mode !== "off";
   const [gesture, setGesture] = useState<Gesture>(IDLE);
   const [pulse, setPulse] = useState(0);
   const g = useRef<Gesture>(IDLE);
@@ -55,16 +56,16 @@ export function SendSwitcher({ recording, held, elapsed, sending = false, onEffe
   return (
     <>
       <div
-        className={`sw${recording ? " rec" : ""}${held ? " held" : ""}${sending && !recording ? " sending" : ""}${pulse ? ` pulse${pulse % 2}` : ""}`}
+        className={`sw${recording ? ` rec ${mode}` : ""}${sending && !recording ? " sending" : ""}${pulse ? ` pulse${pulse % 2}` : ""}`}
         data-testid="switcher"
         role="button"
-        aria-label={recording ? "Voice note recording: swipe up to send, down to discard" : "Send: swipe up. Hold for the switcher"}
+        aria-label={recording ? "Voice note recording: swipe up to send, down to discard, tap to pause or go on" : "Send: swipe up. Hold for the switcher"}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}
         onContextMenu={(e) => e.preventDefault()}
       />
       {recording && (
         <span className="rec-time mono" role="timer">
-          <i className="rec-dot" aria-hidden="true" />{clock(elapsed)}{held && " · held"}
+          <i className="rec-dot" aria-hidden="true" />{clock(elapsed)}{mode !== "recording" && ` · ${mode}`}
         </span>
       )}
       {/* On the page itself: inside the chat, the chat's own effects would move and clip it (tablet landscape). */}
