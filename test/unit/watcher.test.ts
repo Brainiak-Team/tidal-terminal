@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ProjectStore } from "../../server/projects.ts";
 import { ObsidianWatcher, type Timers } from "../../server/watcher.ts";
@@ -65,6 +65,41 @@ describe("Obsidian watcher (0.4.0 P1 D6)", () => {
       });
       expect(store.dirty()).toEqual([]);
     } finally { done(); }
+  });
+
+  it("1.0.0 item 4: commits one project's edits now; its parent's, its child's and others' wait for the timer", () => {
+    const { store, w, clock, done } = setup();
+    try {
+      store.create("Child", { parent: "Demo" });
+      store.create("Other");
+      for (const p of ["Demo/[a].md", "Demo/Child/b.md", "Other/c.md"]) writeFileSync(join(store.root, p), "x");
+      w.changed();
+      expect(w.commitFor(["Demo"])).toEqual(["Demo/[a].md"]);
+      expect(authors(store)[0]).toBe("Obsidian|Obsidian edits (1 file)");
+      expect(store.dirty().sort()).toEqual(["Demo/Child/b.md", "Other/c.md"]);
+      expect(w.commitFor(["Demo"])).toEqual([]);
+      expect(w.commitFor(["Child"])).toEqual(["Demo/Child/b.md"]);
+      clock.advance(300_000);
+      expect(store.dirty()).toEqual([]);
+    } finally { done(); }
+  });
+
+  it("1.0.0 item 3: a project made on disk is announced at once, not with the commit", () => {
+    const { store, w, clock, done } = setup();
+    let told = 0;
+    w.onProjects = () => { told++; };
+    try {
+      w.start();
+      writeFileSync(join(store.root, "Demo", "note.md"), "x");
+      w.changed();
+      clock.advance(500);
+      expect(told).toBe(0);
+      mkdirSync(join(store.root, "New"));
+      writeFileSync(join(store.root, "New", "_project.md"), "---\nname: New\ncreated: 2026-12-27\n---\n");
+      w.changed();
+      clock.advance(500);
+      expect([told, store.dirty().length]).toEqual([1, 2]);
+    } finally { w.stop(); done(); }
   });
 
   it("sees real file changes through fs.watch", async () => {

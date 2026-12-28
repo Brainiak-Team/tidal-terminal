@@ -10,6 +10,7 @@ import { nanoSection } from "./nanometrics.ts";
 import { ProjectStore } from "./projects.ts";
 import { ObsidianWatcher } from "./watcher.ts";
 import { ChatStore, ghostlyChats } from "./chats.ts";
+import { CommitOnSend } from "./commit-on-send.ts";
 import { GuestStore } from "./guests.ts";
 import { Mirrors } from "./mirrors.ts";
 import { PanelStore } from "./panel.ts";
@@ -70,6 +71,9 @@ let setupPoll: NodeJS.Timeout | null = null;
 let chats: ChatStore | null = null;
 let guests: GuestStore | null = null;
 let sweep: NodeJS.Timeout | null = null;
+let commitOnSend: CommitOnSend | null = null;
+/** Open pages load the projects again; set once the app exists. */
+let page = () => {};
 if (config.projects.dir) {
   const store = new ProjectStore(config.projects.dir);
   projectStore = store;
@@ -117,7 +121,23 @@ if (config.projects.dir) {
     held.onCommit = (agent, files) => slots.agentCommit(agent, files);
     slots.onNote = (agent, text) => held.note(agent, text);
     slots.onWrite = () => void sync!.outsideCommit();
-    watcher.onCommit = () => { slots.emit("change"); void sync!.outsideCommit(); };
+    const copyOut = async () => { slots.emit("change"); await sync!.outsideCommit(); };
+    watcher.onCommit = () => { commitOnSend!.committed(); void copyOut(); };
+    const flips = switches, driver = sync;
+    commitOnSend = new CommitOnSend({
+      projectsOf: (chat) => {
+        const own = chats?.list().find((c) => c.id === chat);
+        if (own) return [own.project];
+        const agent = nano.find((a) => a.chat === chat);
+        return agent ? [...flips.forAgent(agent.id)].filter(([, s]) => s !== "off").map(([p]) => p) : [];
+      },
+      commit: (projects) => w.commitFor(projects),
+      copyOut,
+      behind: () => driver.behind(),
+      onError: (err) => console.warn("commit on send:", err instanceof Error ? err.message : err),
+      onChange: () => page(),
+    });
+    sync.onBehind = () => page();
     sync.start();
     // D12–D13: first-add mount through ncl, restart at turn end; approval is polled every minute.
     const m = mirrors;
@@ -130,7 +150,10 @@ if (config.projects.dir) {
   }
 }
 
-const app = await buildApp({ config, db, bridge, metrics, status, switches: switches && projectStore ? { store: projectStore, switches, setup: setup ?? undefined, chats: chats ?? undefined, guests: guests ?? undefined, mirrors: mirrors ?? undefined, panel: panel ?? undefined } : undefined, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
+const app = await buildApp({ config, db, bridge, metrics, status, commitOnSend: commitOnSend ?? undefined, switches: switches && projectStore ? { store: projectStore, switches, setup: setup ?? undefined, chats: chats ?? undefined, guests: guests ?? undefined, mirrors: mirrors ?? undefined, panel: panel ?? undefined } : undefined, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
+
+page = () => app.projectsChanged();
+if (watcher) watcher.onProjects = () => page();
 
 // Weekly note (D55): checked hourly, written once a week.
 const WEEK = 7 * 24 * 3600 * 1000;

@@ -112,6 +112,21 @@ export class Mirrors {
 
   dir(agent: string): string { return join(this.root, agent); }
 
+  /** 1.0.0: does the project hold a committed change this agent's copy lacks? Files with a pending edit of its own do not count. */
+  stale(agent: string): boolean {
+    const held = this.held(agent);
+    const projects = this.projects(agent);
+    const on = (path: string) => { const o = ownerOf(path, projects); const h = o && held.get(o.name); return !!h && h.state !== "off"; };
+    const head = this.headBlobs();
+    for (const [path, blob] of head) {
+      if (!on(path)) continue;
+      const rec = this.record(agent, path);
+      if (rec?.pending == null && rec?.hash !== blob) return true;
+    }
+    const rows = this.db.prepare("SELECT path FROM mirror_files WHERE agent = ? AND pending IS NULL AND hash IS NOT NULL").all(agent) as Array<{ path: string }>;
+    return rows.some((r) => !head.has(r.path) && on(r.path));
+  }
+
   /** D3: the agent's turn ended. Changes in, then outside changes out, then clear Off/removed projects and lock. */
   turnEnd(agent: string): SyncResult {
     const result: SyncResult = { committed: [], queued: [], reset: [], copiedOut: [], cleared: [] };

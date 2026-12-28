@@ -6,6 +6,7 @@ import type { SwitchState } from "../../../server/switches.ts";
 import type { ProjectChat } from "../../../server/chats.ts";
 import type { PanelView, SlotView } from "../../../server/panel.ts";
 import type { DeletedList, FileHistory, FileKind, FileList, FileVersion, ProjectFile } from "../../../server/files.ts";
+import type { Behind } from "./behind.ts";
 import type { GuestCall } from "../../../server/guests.ts";
 
 /** 0.4.0 P4: a chat's guest calls and who a tag may name. */
@@ -53,6 +54,7 @@ export const api = {
   tickSpec: (project: string, line: number, text: string, done: boolean) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/spec/tick`, json("POST", { line, text, done })),
   clearSlot: (project: string, file: string) => call<PanelView>(slotPath(project, file), { method: "DELETE" }),
   approvals: () => call<Items>("/api/approvals"),
+  behind: () => call<Behind>("/api/behind"),
   approvalFile: (id: number, path: string) => call<MergeView>(`/api/approvals/${id}/file?path=${encodeURIComponent(path)}`),
   approve: (id: number, paths?: string[], reason?: string) => call<Items>(`/api/approvals/${id}/approve`, json("POST", { paths, reason })),
   reject: (id: number, reason?: string) => call<Items>(`/api/approvals/${id}/reject`, json("POST", { reason })),

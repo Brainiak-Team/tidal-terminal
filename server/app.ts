@@ -10,12 +10,20 @@ import { ProjectFiles, registerFileRoutes, sendFile } from "./files.ts";
 import { installGate } from "./gate.ts";
 import type { Bridge, IdentityStatus, Message } from "./ghostly/bridge.ts";
 import { bare } from "./guests.ts";
+import type { CommitOnSend } from "./commit-on-send.ts";
 import type { GhostlyEvent } from "./ghostly/client.ts";
 import { CHANNEL, type Metrics } from "./metrics.ts";
 import { Settings, type Db } from "./state.ts";
 import { standingName } from "./panel-path.ts";
 import { FakeStatus, Standing, type AgentView, type StatusSource } from "./standing.ts";
 import { registerSwitchRoutes, type SwitchDeps } from "./switch-api.ts";
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** 1.0.0: tells every open page to load the projects again (a change that did not come through a route). */
+    projectsChanged: () => void;
+  }
+}
 
 export const VERSION = "0.3.1";
 export { CHANNEL };
@@ -36,6 +44,8 @@ export interface AppDeps {
   otherGraceMs?: number;
   /** 0.4.0 P2: project header switches. Absent = projects off. */
   switches?: SwitchDeps;
+  /** 1.0.0: commits his outstanding edits before a message leaves (item 4). */
+  commitOnSend?: CommitOnSend;
 }
 
 /** Largest upload from the composer (D7): files and voice notes. */
@@ -153,6 +163,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       if (n) inflight.set(key, n); else inflight.delete(key);
     }
   };
+  // 1.0.0 item 4: his edits go to the agent before his message does.
+  const commitFirst = async (identity: string, chat: string) => { if (identity === config.standing.identity) await deps.commitOnSend?.before(chat); };
   const noteOther = (identity: string, chat: string, messageId: string, at: number) => {
     const decide = () => {
       if (counted.has(messageId)) return;
@@ -218,6 +230,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (typeof text !== "string" || !text.trim()) return reply.code(400).send({ error: "text is required" });
     const identity = bridge.get(req.params.id);
     const outgoing = identity.id === config.standing.identity ? deps.switches?.guests?.address(req.params.chat, text) ?? text : text;
+    await commitFirst(identity.id, req.params.chat);
     const started = Date.now();
     const result = await fromPage(identity.id, req.params.chat, () => identity.send(req.params.chat, outgoing));
     noteSent(result?.messageId, started);
@@ -231,6 +244,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // D6: a failed message, sent again under the same id. The daemon refuses a delivered one.
   app.post<{ Params: { id: string; chat: string; message: string } }>("/api/identities/:id/chats/:chat/messages/:message/retry", async (req) => {
     const identity = bridge.get(req.params.id);
+    await commitFirst(identity.id, req.params.chat);
     const started = Date.now();
     const result = await fromPage(identity.id, req.params.chat, () => identity.retry(req.params.chat, req.params.message));
     noteSent(req.params.message, started);
@@ -248,6 +262,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const { message, button } = req.body ?? {};
     if (typeof message !== "string" || typeof button !== "string") return reply.code(400).send({ error: "message and button are required" });
     const identity = bridge.get(req.params.id);
+    await commitFirst(identity.id, req.params.chat);
     const result = await fromPage(identity.id, req.params.chat, () => identity.press(req.params.chat, message, button));
     countedOut(result?.replyId ?? undefined, Date.now());
     metrics.log({ channel: CHANNEL, identity: identity.id, kind: "out", exchange: req.params.chat, detail: "press", source: "page" });
@@ -273,6 +288,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const path = join(dir, name);
       try {
         writeFileSync(path, body);
+        await commitFirst(identity.id, req.params.chat);
         // The daemon copies the bytes into its own store before it answers; the upload is not kept.
         const result = await fromPage(identity.id, req.params.chat, () => identity.sendFile(req.params.chat, path, { name, ...(/^[a-z]+\/[a-z0-9.+-]+$/.test(mime) ? { mime } : {}), voice }));
         countedOut(result?.messageId, Date.now());
@@ -303,10 +319,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return sendFile(req, reply, path, type, { name: basename(String(req.query.name ?? "file")), inline: INLINE.test(type), cache: "private, max-age=86400" });
   });
 
+  let projectsChanged = () => {};
+  app.decorate("projectsChanged", () => projectsChanged());
   if (deps.switches) {
     let queued: NodeJS.Timeout | null = null;
     // A flip can move several projects at once; one nudge, then the page refetches.
     const changed = () => { if (!queued) queued = setTimeout(() => { queued = null; broadcast({ type: "projects" }); }, 50); };
+    projectsChanged = changed;
+    app.get("/api/behind", async () => deps.commitOnSend?.view() ?? { agents: {}, projects: [] });
     registerSwitchRoutes(app, deps.switches, status, () => nanoAgents(config.standing.agents).map((a) => a.id), changed);
     const held = new ProjectFiles(deps.switches.store), panel = deps.switches.panel;
     held.onWrite = () => panel?.onWrite?.(); // out to the agents' folders, like any change of Mainiak's

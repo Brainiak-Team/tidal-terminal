@@ -77,6 +77,7 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
     if (req.body?.parent && !parent) throw new ProjectError("an update goes under a top-level project");
     const made = store.create(typeof req.body?.name === "string" ? req.body.name : "", { parent: parent?.path });
     deps.panel?.forget(made.name);
+    changed(); // every open page, this one's sidebar order included
   }));
 
   /** What a confirmation must name before Off or remove (D11, D14): owned chats and, for removal, child projects left. */

@@ -205,7 +205,7 @@ export class ProjectStore {
 
   /** Commits only these paths (changes and deletions). Returns whether a commit was made. */
   commitPaths(paths: string[], message: string, author: Author): boolean {
-    this.git(["add", "-A", "--", ...paths]);
+    this.git(["--literal-pathspecs", "add", "-A", "--", ...paths]); // a name like "[draft].md" is a file, not a pattern
     return this.commitStaged(message, author);
   }
 

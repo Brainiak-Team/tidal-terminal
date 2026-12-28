@@ -11,6 +11,7 @@ import { Strip } from "./components/Strip.tsx";
 import { api, openStream, type AgentView, type ChatMessage, type HeaderProject, type Message, type SidebarData, type ApprovalItem } from "./lib/api.ts";
 import { standingName } from "../../server/panel-path.ts";
 import { landed, newPending, pendingVoice, prune, withPending, type PendingSend } from "./lib/delivery.ts";
+import { behindText, type Behind } from "./lib/behind.ts";
 import { outbox } from "./lib/outbox.ts";
 import { statusLabel } from "./lib/glyphs.ts";
 import { useDeviceSettings, useLayout } from "./lib/settings.ts";
@@ -46,11 +47,13 @@ export function App() {
   const [sidebar, setSidebar] = useState<SidebarData | null>(null);
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [approvalsOpen, setApprovalsOpen] = useState<string | null>(null); // the project filter; "" = all projects
+  const [behind, setBehind] = useState<Behind | null>(null);
   const loadProjects = useCallback(() => {
     // A failed load keeps what is shown: a dropped connection must not close the open project chat (0.5.1).
     api.projects().then(setProjects, () => {});
     api.approvals().then((r) => setApprovals(r.items), () => {});
     api.sidebar().then(setSidebar, () => {});
+    api.behind().then(setBehind, () => {});
   }, []);
   useEffect(loadProjects, [loadProjects, live]);
   // Counts what the stream brought per chat, so a slower history answer never replaces newer messages.
@@ -228,6 +231,7 @@ export function App() {
           onMenu={() => setDrawer(true)} onToggleSide={() => setSide((s) => !s)}
           onPanel={panelProps ? () => (compact ? setPanelDrawer(true) : setPanel((p) => !p)) : undefined} panelOpen={compact ? panelDrawer : panel}
           onAgents={() => setDrawer(true)} onChat={closeDrawer} onPress={press}
+          behind={behindText(behind, agent.id, projectChat ? [projectChat.project] : (projects?.projects ?? []).filter((p) => p.switches.some((s) => s.agent === agent.id && s.state !== "off")).map((p) => p.name))}
           project={projectChat ? { id: projectChat.id, name: projectChat.name, project: projectChat.project, frozen: projectChat.frozen, archived: projectChat.archived } : undefined}
         />
       ) : (
