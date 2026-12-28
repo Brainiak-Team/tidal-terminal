@@ -82,7 +82,7 @@ beforeAll(async () => {
 afterAll(async () => { await browser?.close(); tidal?.server.close(); second?.server.close(); await bridge?.stop(); await pages?.close(); await app?.close(); t?.done(); });
 
 const slotFile = (...p: string[]) => join(t.home, "Projects", "Tidal Terminal", "panel", ...p);
-const names = (page: Page, within: string) => page.$$eval(`${within} [data-testid="preview"] b`, (els) => els.map((e) => e.textContent));
+const names = (page: Page, within: string) => page.$$eval(`${within} [data-testid="preview"] em`, (els) => els.map((e) => e.textContent));
 async function open(width: number, height: number, touch = false): Promise<Page> {
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
@@ -99,7 +99,8 @@ describe("page previews (1.0.0 item 24)", () => {
   it("laptop: the button names the page and its build time, follows a new build, runs nothing in Tidal, and opens the page", async () => {
     const page = await open(1440, 900);
     await page.waitForSelector(BUTTON);
-    expect(await page.$eval(BUTTON, (e) => (e as HTMLElement).innerText)).toMatch(/View Page Preview\s+Landing page\s+built \w+ \d+, \d+:\d\d.*\s+alleniak/);
+    expect(await page.$eval(BUTTON, (e) => (e as HTMLElement).innerText)).toMatch(/^Landing page\s+built \w+ \d+, \d+:\d\d.*\s+alleniak$/);
+    expect(await page.$eval(`${BUTTON} .pv-text`, (e) => e.getBoundingClientRect().height)).toBeLessThan(24);
     expect(page.frames().length).toBe(1);
     await page.screenshot({ path: join(OUT, "i24-laptop.png") });
     await (await page.$('[data-testid="previews"]'))!.screenshot({ path: join(OUT, "i24-box.png") });

@@ -40,8 +40,8 @@ export function Pages({ pages }: { pages: PageView[] }) {
     <section className="previews" aria-label="Page previews" data-testid="previews">
       {pages.map((p) => (
         <a key={p.url} className="preview" href={p.url} target="_blank" rel="noopener noreferrer" title={`${p.page}, built ${when(p.builtAt, true)}`} data-testid="preview">
-          <span className="pv-box"><i aria-hidden="true" /><em>View Page Preview</em></span>
-          <span className="pv-text"><b>{p.page}</b><small>built {when(p.builtAt)}</small><small className="muted">{p.agent}</small></span>
+          <span className="pv-box"><i aria-hidden="true" /><em>{p.page}</em></span>
+          <span className="pv-text">built {when(p.builtAt)} <span className="muted">{p.agent}</span></span>
         </a>
       ))}
     </section>
