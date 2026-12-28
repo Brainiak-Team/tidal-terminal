@@ -61,7 +61,7 @@ export const api = {
   approvals: () => call<Items>("/api/approvals"),
   behind: () => call<Behind>("/api/behind"),
   approvalFile: (id: number, path: string) => call<MergeView>(`/api/approvals/${id}/file?path=${encodeURIComponent(path)}`),
-  approve: (id: number, paths?: string[], reason?: string) => call<Items>(`/api/approvals/${id}/approve`, json("POST", { paths, reason })),
+  approve: (id: number, paths?: string[]) => call<Items>(`/api/approvals/${id}/approve`, json("POST", { paths })),
   reject: (id: number, reason?: string) => call<Items>(`/api/approvals/${id}/reject`, json("POST", { reason })),
   approveAll: (agent: string, project?: string) => call<Items>("/api/approvals/approve-all", json("POST", { agent, project })),
   resolve: (id: number, path: string, answer: { content?: string; keep?: string; seen: string | null }) => call<Items>(`/api/approvals/${id}/resolve`, json("POST", { path, ...answer })),

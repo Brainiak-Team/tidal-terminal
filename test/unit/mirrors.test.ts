@@ -119,7 +119,7 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
     } finally { s.done(); }
   });
 
-  it("P5 T1–T4: approve chosen files under the agent's name, the rest rejected with a reason; moved files become conflicts", () => {
+  it("P5 T1–T4: approve chosen files under the agent's name, the rest stay open until rejected with a reason; moved files become conflicts", () => {
     const s = setup();
     try {
       s.switches.add("TT", "regalis");
@@ -128,9 +128,14 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
       writeFileSync(s.m("regalis", "TT", "new.md"), "n\n");
       s.mirrors.turnEnd("regalis");
       const id = s.mirrors.items("regalis")[0].id;
-      expect(s.mirrors.approve(id, ["TT/new.md"], "not the plan")).toEqual(["TT/new.md"]);
+      expect(s.mirrors.approve(id, ["TT/new.md"])).toEqual(["TT/new.md"]);
       expect(s.log()[0]).toBe("regalis|regalis: TT/new.md");
-      expect(s.mirrors.items("regalis").map((i) => i.status)).toEqual(["approved", "rejected"]);
+      expect(s.mirrors.items("regalis").map((i) => [i.status, i.files.map((f) => f.path)])).toEqual([["open", ["TT/plan.md"]], ["approved", ["TT/new.md"]]]);
+      s.mirrors.turnEnd("regalis");
+      expect(readFileSync(s.m("regalis", "TT", "plan.md"), "utf8")).toBe("v2\n"); // still the agent's version, still waiting
+      expect(s.mirrors.items("regalis").filter((i) => i.status === "open").map((i) => i.id)).toEqual([id]);
+      expect(() => s.mirrors.approve(id, [])).toThrow(/at least one/);
+      s.mirrors.reject(id, "not the plan");
       s.mirrors.turnEnd("regalis");
       expect(readFileSync(s.m("regalis", "TT", "plan.md"), "utf8")).toBe("v1\n");
       expect(s.notes.at(-1)).toMatch(/Reason: not the plan$/);

@@ -258,12 +258,13 @@ export class Mirrors {
     if (!r.changes) throw new Error("That item is not open.");
   }
 
-  /** P5 D1: approve the whole turn or chosen files. Approved files commit under the agent's name; the rest are rejected. */
-  approve(id: number, paths?: string[], reason?: string): string[] {
+  /** P5 D1: approve the whole turn or chosen files. Approved files commit under the agent's name; the rest stay open (1.0.0). */
+  approve(id: number, paths?: string[]): string[] {
     const item = this.items().find((i) => i.id === id);
     if (!item || item.status !== "open") throw new Error("That item is not open.");
     if (item.kind === "conflict") throw new Error("Conflicts are resolved on the conflict screen.");
     const picked = item.files.filter((f) => !paths || paths.includes(f.path));
+    if (!picked.length) throw new Error("Choose at least one file.");
     const rest = item.files.filter((f) => !picked.includes(f));
     // P5 D4: a file whose repo version moved since the agent's base becomes a conflict instead of overwriting.
     const moved = picked.filter((f) => (this.workingBlob(f.path) ?? null) !== f.base);
@@ -283,9 +284,9 @@ export class Mirrors {
       this.setRecord(item.agent, f.path, f.proposed, later ? later.proposed ?? "" : null);
     }
     if (rest.length) {
-      this.db.prepare("UPDATE queue_items SET files = ?, status = 'approved' WHERE id = ?").run(JSON.stringify(picked), id);
-      this.db.prepare("INSERT INTO queue_items (agent, project, kind, reason, files, status, at, note) VALUES (?, ?, ?, ?, ?, 'rejected', ?, ?)")
-        .run(item.agent, item.project, item.kind, item.reason, JSON.stringify(rest), this.now(), reason?.trim() || null);
+      this.db.prepare("UPDATE queue_items SET files = ? WHERE id = ?").run(JSON.stringify(rest), id);
+      this.db.prepare("INSERT INTO queue_items (agent, project, kind, reason, files, status, at) VALUES (?, ?, ?, ?, ?, 'approved', ?)")
+        .run(item.agent, item.project, item.kind, item.reason, JSON.stringify(picked), this.now());
     } else this.db.prepare("UPDATE queue_items SET status = 'approved' WHERE id = ?").run(id);
     return ok;
   }

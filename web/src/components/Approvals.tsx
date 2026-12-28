@@ -62,6 +62,8 @@ const Chevron = ({ open }: { open: boolean }) => <svg className={`chev${open ? "
 
 function Item({ item, run, open, onOpen, onConflict }: { item: ApprovalItem; run: Run; open: boolean; onOpen: () => void; onConflict: (path: string) => void }) {
   const [skip, setSkip] = useState<ReadonlySet<string>>(new Set());
+  const files = item.files.map((f) => f.path).join("\n");
+  useEffect(() => setSkip(new Set()), [files]); // after part of a request is approved, what is left starts ticked again
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const picked = item.files.map((f) => f.path).filter((p) => !skip.has(p));
@@ -95,13 +97,13 @@ function Item({ item, run, open, onOpen, onConflict }: { item: ApprovalItem; run
             </section>
           ))}
           <div className="ap-actions">
-            <input placeholder="Reason, if you like" aria-label="Reason" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} data-testid="ap-reason" />
+            <input placeholder="Reason for rejecting, if any" aria-label="Reason" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} data-testid="ap-reason" />
             <button className="danger" disabled={busy} data-testid="ap-reject" onClick={() => go(() => api.reject(item.id, reason))}>Reject</button>
-            <button className="primary" disabled={!picked.length || busy} data-testid="ap-approve" onClick={() => go(() => api.approve(item.id, picked.length === item.files.length ? undefined : picked, reason))}>
+            <button className="primary" disabled={!picked.length || busy} data-testid="ap-approve" onClick={() => go(() => api.approve(item.id, picked.length === item.files.length ? undefined : picked))}>
               {picked.length === item.files.length ? "Approve" : `Approve ${picked.length} of ${item.files.length}`}
             </button>
           </div>
-          {skip.size > 0 && <p className="muted ap-hint">Files you leave out are rejected.</p>}
+          {skip.size > 0 && <p className="muted ap-hint">Files you leave out stay here, waiting.</p>}
         </div>
       )}
     </div>

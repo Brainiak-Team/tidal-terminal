@@ -362,10 +362,14 @@ describe("project header (0.4.0 P2 T11)", () => {
     const boxes = await page.$$(`${sel} input[type=checkbox]`);
     expect(boxes).toHaveLength(2);
     await boxes[1].evaluate((e) => (e as HTMLElement).click());
-    await page.type(`${sel} [data-testid="ap-reason"]`, "b not needed");
     await page.$eval(`${sel} [data-testid="ap-approve"]`, (e) => (e as HTMLElement).click());
     await until(() => pstore.git(["log", "-1", "--format=%an|%s"]).trim() === "crispatus|crispatus: Tidal Terminal/a.md", 3000, "approved a.md");
-    expect(mirrors.items("crispatus").find((i) => i.status === "rejected")?.note).toBe("b not needed");
+    // 1.0.0: the file left out is still waiting, and can be approved or rejected, until he decides it.
+    expect(mirrors.items("crispatus").find((i) => i.id === first.id)).toMatchObject({ status: "open", files: [{ path: "Tidal Terminal/b.md" }] });
+    await page.waitForFunction((x) => { const b = document.querySelector<HTMLButtonElement>(`${x} [data-testid="ap-approve"]`); return b?.textContent === "Approve" && !b.disabled; }, {}, sel);
+    await page.type(`${sel} [data-testid="ap-reason"]`, "b not needed");
+    await page.$eval(`${sel} [data-testid="ap-reject"]`, (e) => (e as HTMLElement).click());
+    await until(() => mirrors.items("crispatus").find((i) => i.status === "rejected")?.note === "b not needed", 3000, "rejected b.md");
     await page.screenshot({ path: `${OUT}/p5-approvals.png` });
     await phoneShot(page, "p5-approvals-phone");
     await page.$eval('[data-testid="ap-resolve"]', (e) => (e as HTMLElement).click());

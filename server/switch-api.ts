@@ -220,7 +220,7 @@ function registerApprovalRoutes(app: FastifyInstance, mirrors: Mirrors, changed:
     catch (err) { throw Object.assign(new Error(err instanceof Error ? err.message : String(err)), { statusCode: 400 }); }
   });
   app.post<{ Params: { id: string }; Body: { paths?: unknown; reason?: unknown } }>("/api/approvals/:id/approve", async (req) =>
-    act(() => mirrors.approve(Number(req.params.id), paths(req.body?.paths), text(req.body?.reason))));
+    act(() => mirrors.approve(Number(req.params.id), paths(req.body?.paths))));
   app.post<{ Params: { id: string }; Body: { reason?: unknown } }>("/api/approvals/:id/reject", async (req) =>
     act(() => mirrors.reject(Number(req.params.id), text(req.body?.reason))));
   // 1.0.0: `keep` names a version to take as it is (its exact bytes, or its absence); `content` is text he put together.
