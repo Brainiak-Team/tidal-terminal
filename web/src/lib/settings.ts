@@ -4,10 +4,10 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 export type Theme = "dark" | "light";
 export type Motion = "system" | "reduce" | "full";
 /** `returnSends` (D8): with a keyboard on a touch screen, Return sends and Shift+Return makes a line. */
-export interface DeviceSettings { theme: Theme; motion: Motion; returnSends: boolean }
+export interface DeviceSettings { theme: Theme; motion: Motion; returnSends: boolean; /** 1.0.0 item 15. */ soundSend: boolean; soundReply: boolean }
 
 const KEY = "tidal.device";
-const DEFAULTS: DeviceSettings = { theme: "dark", motion: "system", returnSends: false };
+const DEFAULTS: DeviceSettings = { theme: "dark", motion: "system", returnSends: false, soundSend: true, soundReply: true };
 
 function read(): DeviceSettings {
   try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { return DEFAULTS; }

@@ -29,6 +29,11 @@ export class SyncDriver {
   private handle: unknown = null;
   private slotsHandle: unknown = null;
   onError?: (err: unknown) => void;
+  /** 1.0.0: agents whose last sync failed. Their copies may be behind until one succeeds. */
+  private readonly failed = new Set<string>();
+  /** 1.0.0: which agents' copies are behind has changed. */
+  onBehind?: () => void;
+  private shown = "";
 
   private readonly mirrors: Mirrors;
   private readonly switches: SwitchStore;
@@ -66,6 +71,26 @@ export class SyncDriver {
   /** The repo changed from outside (Obsidian commit, another agent's Direct commit): idle agents copy out now. */
   async outsideCommit(except?: string): Promise<void> {
     for (const a of this.involved()) if (a !== except && !this.status.working(a)) await this.run(a, "outside");
+    this.tellBehind();
+  }
+
+  /** 1.0.0: agents whose copy lacks something committed: "working" = it comes at turn end; "failed" = the sync broke. */
+  behind(): Record<string, "working" | "failed"> {
+    const out: Record<string, "working" | "failed"> = {};
+    for (const a of this.involved()) {
+      if (this.failed.has(a)) out[a] = "failed";
+      else if (this.status.working(a) && this.mirrors.stale(a)) out[a] = "working";
+    }
+    return out;
+  }
+
+  private tellBehind(): void {
+    try {
+      const now = JSON.stringify(this.behind());
+      if (now === (this.shown || "{}")) return;
+      this.shown = now;
+      this.onBehind?.();
+    } catch (err) { this.onError?.(err); }
   }
 
   /** D15: every idle agent, a full turn-end pass (catches edits made with no turn, e.g. a background job). */
@@ -106,9 +131,11 @@ export class SyncDriver {
     try {
       const hold = this.opts.hold ?? (async <T>(fn: () => T) => fn());
       const r = await hold(() => this.mirrors[kind](agent));
+      if (kind !== "slots") { this.failed.delete(agent); this.tellBehind(); }
       if (r.committed.length) await this.outsideCommit(agent);
     } catch (err) {
       this.onError?.(err);
+      if (kind !== "slots") { this.failed.add(agent); this.tellBehind(); }
     }
   }
 }

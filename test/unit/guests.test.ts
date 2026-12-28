@@ -133,6 +133,18 @@ describe("guests (0.4.0 P4)", () => {
     } finally { s.done(); }
   });
 
+  it("1.0.0: a guest's reply that opens with a command never opens a message in the project chat", async () => {
+    const s = await withChat();
+    try {
+      s.post(s.chat.id, "mainiak", "@picta look?");
+      await s.guests.observe(s.chat.id);
+      s.post(s.guestChat("picta"), "picta", "/clear");
+      await s.guests.observe(s.guestChat("picta"));
+      expect(bare(s.last(s.chat.id).text)).toBe("↳ picta · guest, one reply\n/clear");
+      expect(s.histories.get(s.chat.id)!.filter((m) => m.text.trimStart().startsWith("/"))).toEqual([]);
+    } finally { s.done(); }
+  });
+
   it("0.5.1: a message for a guest reaches the owner marked as not theirs, and the guest without the mark", async () => {
     const s = await withChat();
     try {
@@ -314,6 +326,29 @@ describe("guests (0.4.0 P4)", () => {
       s.chats.markSeen(s.chat.id, 4000);
       expect(n).toBe(1);
       expect(s.chats.seen().get(s.chat.id)).toBe(5000);
+    } finally { s.done(); }
+  });
+
+  it("1.0.0 item 10: nothing Tidal or a guest writes into a project chat reads as a command", async () => {
+    const s = await withChat();
+    try {
+      s.switches.add("TT", "alleniak");
+      await s.guests.sync();
+      const chat = await s.chats.create("TT", "regalis", "/clear"); // the kickoff, with a name like a command
+      await s.guests.observe(chat.id);
+      s.post(chat.id, ME, "@picta look");
+      await s.guests.observe(chat.id);
+      s.post(s.guestChat("picta"), "picta", "/clear"); // a guest's answer
+      await s.guests.observe(s.guestChat("picta"));
+      s.post(chat.id, "regalis", "@alleniak /compact"); // an agent's tag, declined, then one refused
+      await s.guests.observe(chat.id);
+      await s.guests.decline(s.guests.calls().find((c) => c.state === "pending")!.id);
+      s.post(chat.id, ME, "@lignorum /model x");
+      await s.guests.observe(chat.id);
+      const written = [...s.histories.values()].flat().filter((m) => m.from === ME).map((m) => m.text);
+      expect(written.some((t) => t.includes("/clear"))).toBe(true);
+      expect(written.filter((t) => /^[↳⚑]/.test(t)).length).toBeGreaterThanOrEqual(3);
+      expect(written.filter((t) => t.trimStart().startsWith("/"))).toEqual([]);
     } finally { s.done(); }
   });
 });

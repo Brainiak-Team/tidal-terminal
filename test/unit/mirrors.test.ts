@@ -119,7 +119,7 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
     } finally { s.done(); }
   });
 
-  it("P5 T1–T4: approve chosen files under the agent's name, the rest rejected with a reason; moved files become conflicts", () => {
+  it("P5 T1–T4: approve chosen files under the agent's name, the rest stay open until rejected with a reason; moved files become conflicts", () => {
     const s = setup();
     try {
       s.switches.add("TT", "regalis");
@@ -128,9 +128,14 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
       writeFileSync(s.m("regalis", "TT", "new.md"), "n\n");
       s.mirrors.turnEnd("regalis");
       const id = s.mirrors.items("regalis")[0].id;
-      expect(s.mirrors.approve(id, ["TT/new.md"], "not the plan")).toEqual(["TT/new.md"]);
+      expect(s.mirrors.approve(id, ["TT/new.md"])).toEqual(["TT/new.md"]);
       expect(s.log()[0]).toBe("regalis|regalis: TT/new.md");
-      expect(s.mirrors.items("regalis").map((i) => i.status)).toEqual(["approved", "rejected"]);
+      expect(s.mirrors.items("regalis").map((i) => [i.status, i.files.map((f) => f.path)])).toEqual([["open", ["TT/plan.md"]], ["approved", ["TT/new.md"]]]);
+      s.mirrors.turnEnd("regalis");
+      expect(readFileSync(s.m("regalis", "TT", "plan.md"), "utf8")).toBe("v2\n"); // still the agent's version, still waiting
+      expect(s.mirrors.items("regalis").filter((i) => i.status === "open").map((i) => i.id)).toEqual([id]);
+      expect(() => s.mirrors.approve(id, [])).toThrow(/at least one/);
+      s.mirrors.reject(id, "not the plan");
       s.mirrors.turnEnd("regalis");
       expect(readFileSync(s.m("regalis", "TT", "plan.md"), "utf8")).toBe("v1\n");
       expect(s.notes.at(-1)).toMatch(/Reason: not the plan$/);
@@ -143,9 +148,12 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
       const c = s.mirrors.items("regalis").at(-1)!;
       expect(c).toMatchObject({ kind: "conflict", status: "open" });
       const m = s.mirrors.merge(c.id, "TT/plan.md");
-      expect(m).toMatchObject({ base: "v1\n", mine: "mine\n", clean: false });
-      expect(m.merged).toMatch(/<<<<<<< regalis/);
-      s.mirrors.resolve(c.id, "TT/plan.md", Buffer.from("result\n"));
+      expect(m).toMatchObject({ base: "v1\n", mine: "mine\n", theirs: "theirs\n", theirsBy: null, chunks: [{ spot: true, base: "v1\n", mine: "mine\n", theirs: "theirs\n" }] });
+      // 1.0.0 item 2: no markers saved, and an edit made while he was deciding is never overwritten.
+      expect(() => s.mirrors.resolve(c.id, "TT/plan.md", Buffer.from("<<<<<<< regalis\nmine\n=======\ntheirs\n>>>>>>> project\n"), m.theirsBlob)).toThrow(/conflict markers/);
+      writeFileSync(join(s.store.root, "TT", "plan.md"), "theirs, later\n");
+      expect(() => s.mirrors.resolve(c.id, "TT/plan.md", Buffer.from("result\n"), m.theirsBlob)).toThrow(/changed while you were deciding/);
+      s.mirrors.resolve(c.id, "TT/plan.md", Buffer.from("result\n"), s.mirrors.merge(c.id, "TT/plan.md").theirsBlob);
       expect(s.log()[0]).toBe("Mainiak|Resolve conflict: TT/plan.md");
       s.mirrors.outside("regalis");
       expect(readFileSync(s.m("regalis", "TT", "plan.md"), "utf8")).toBe("result\n");
@@ -269,8 +277,14 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
       const access = s.m("regalis", "_access.md");
       expect(readFileSync(access, "utf8")).toMatch(/\| TT \| Read-only \|[\s\S]*\| TT\/U \| Read-only \|/);
       expect(statSync(access).mode & 0o222).toBe(0);
+      expect(readFileSync(access, "utf8")).not.toMatch(/preview/i);
+      s.mirrors.previews = true;
+      s.mirrors.outside("regalis");
+      expect(readFileSync(access, "utf8")).toContain("`.tidal/previews/<project folder>/<page name>/`");
       s.switches.clearTightened("regalis", "TT");
       force(s.m("regalis", "TT", "plan.md"), "x\n");
+      mkdirSync(s.m("regalis", ".tidal", "previews", "TT", "Site"), { recursive: true });
+      writeFileSync(s.m("regalis", ".tidal", "previews", "TT", "Site", "index.html"), "a page");
       s.mirrors.turnEnd("regalis");
       const lines = readFileSync(s.m("regalis", ".tidal", "notes.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
       expect(lines.at(-1).text).toMatch(/Read-only/);

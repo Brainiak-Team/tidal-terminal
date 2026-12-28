@@ -176,6 +176,24 @@ describe("project panel (0.5.0)", () => {
     await page.screenshot({ path: `${OUT}/spec-laptop.png` });
     await page.$eval(".docid .link", (e) => (e as HTMLElement).click());
     expect(await page.$eval(".src", (e) => e.textContent)).toContain("## Roadmap");
+    // 1.0.0 item 19: the same menu takes it back, and the spec stays in the folder.
+    const pick = async (item: string) => {
+      await page.click(`${row} .menu > .ib`);
+      await page.waitForSelector(`${row} .menu-list button`);
+      await page.$$eval(`${row} .menu-list button`, (b, t) => (b.find((e) => e.textContent === t) as HTMLElement).click(), item);
+      await page.waitForSelector('[data-testid="project-dialog"]');
+    };
+    await pick("Undo promotion…");
+    await page.screenshot({ path: `${OUT}/undo-promotion.png` });
+    await page.click('[data-testid="dialog-go"]');
+    await page.waitForFunction(() => !document.querySelector('[data-testid="spec"]'));
+    expect(readFileSync(file, "utf8")).toContain("## Roadmap");
+    await pick("Promote…");
+    await page.waitForSelector(".carry input"); // the slots are back
+    await page.click('[data-testid="promote-New"]');
+    await page.select('[data-testid="promote-category"]', "Platform");
+    await page.click('[data-testid="promote-go"]');
+    await page.waitForSelector('[data-testid="spec"]');
     await page.close();
     const phone = await open(390, 844, true);
     await phone.click('[data-testid="panel-toggle"]');

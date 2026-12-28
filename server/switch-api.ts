@@ -71,13 +71,33 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
   if (chats && guests) registerGuestRoutes(app, chats, guests, fail);
   if (deps.panel) registerPanelRoutes(app, deps.panel, changed);
   if (deps.mirrors) registerApprovalRoutes(app, deps.mirrors, changed);
-  /** D8: a new project or update; it lands at the end of the order with no agents. */
-  app.post<{ Body: { name?: unknown; parent?: unknown } }>("/api/projects", async (req) => run(() => {
-    const parent = typeof req.body?.parent === "string" && req.body.parent ? store.list().find((p) => p.name === req.body.parent && !p.parent) : undefined;
-    if (req.body?.parent && !parent) throw new ProjectError("an update goes under a top-level project");
-    const made = store.create(typeof req.body?.name === "string" ? req.body.name : "", { parent: parent?.path });
+  /** D8: a new project or update, at the end of the order. 1.0.0 item 18: made with its first agent and that agent's chat, or not at all. */
+  app.post<{ Body: { name?: unknown; parent?: unknown; agent?: unknown } }>("/api/projects", async (req) => {
+    const agent = typeof req.body?.agent === "string" ? req.body.agent : "";
+    let chat: string | undefined;
+    const made = await run(async () => {
+      if (agent && !agents().includes(agent)) throw new SwitchError(`unknown agent "${agent}"`);
+      const { name, parent } = create(req.body);
+      if (!agent || !chats) return;
+      try {
+        if (switches.state(name, agent) === null) switches.add(name, agent);
+        await setup?.ensure(agent).catch((err) => setup.onError?.(err));
+        chat = (await chats.create(name, agent, parent ? name.slice(0, 80) : "Main")).id;
+      } catch (err) {
+        await chats.deleteProject(name, name).catch((e) => console.warn("projects: a half-made project was not removed:", e instanceof Error ? e.message : e));
+        throw err;
+      }
+    });
+    return chat && chats ? { ...made, chat, sidebar: await sidebarOf(chats) } : made;
+  });
+  const create = (body: { name?: unknown; parent?: unknown } | undefined) => {
+    const parent = typeof body?.parent === "string" && body.parent ? store.list().find((p) => p.name === body.parent && !p.parent) : undefined;
+    if (body?.parent && !parent) throw new ProjectError("an update goes under a top-level project");
+    const made = store.create(typeof body?.name === "string" ? body.name : "", { parent: parent?.path });
     deps.panel?.forget(made.name);
-  }));
+    changed(); // every open page, this one's sidebar order included
+    return { name: made.name, parent: parent?.name };
+  };
 
   /** What a confirmation must name before Off or remove (D11, D14): owned chats and, for removal, child projects left. */
   app.get<{ Params: { project: string; agent: string } }>("/api/projects/:project/switches/:agent/impact", async (req) => {
@@ -125,18 +145,20 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
   });
 }
 
+async function sidebarOf(chats: ChatStore) {
+  const last = await chats.lastMessages().catch(() => new Map<string, number>());
+  return {
+    order: chats.order(),
+    archivedProjects: chats.archivedProjects(),
+    chats: chats.list().map((c) => ({ ...c, frozen: chats.frozen(c), lastMessageAt: last.get(c.id) ?? c.createdAt })),
+    seen: Object.fromEntries(chats.seen()),
+  };
+}
+
 /** 0.4.0 P3: the sidebar's data and actions (D1–D8). Every action answers with the fresh sidebar. */
 function registerChatRoutes(app: FastifyInstance, chats: ChatStore, fail: (err: unknown) => unknown): void {
   const str = (v: unknown) => (typeof v === "string" ? v : "");
-  const sidebar = async () => {
-    const last = await chats.lastMessages().catch(() => new Map<string, number>());
-    return {
-      order: chats.order(),
-      archivedProjects: chats.archivedProjects(),
-      chats: chats.list().map((c) => ({ ...c, frozen: chats.frozen(c), lastMessageAt: last.get(c.id) ?? c.createdAt })),
-      seen: Object.fromEntries(chats.seen()),
-    };
-  };
+  const sidebar = () => sidebarOf(chats);
   const act = async (fn: () => unknown) => {
     try { await fn(); } catch (err) { throw fail(err); }
     return sidebar();
@@ -198,11 +220,17 @@ function registerApprovalRoutes(app: FastifyInstance, mirrors: Mirrors, changed:
     catch (err) { throw Object.assign(new Error(err instanceof Error ? err.message : String(err)), { statusCode: 400 }); }
   });
   app.post<{ Params: { id: string }; Body: { paths?: unknown; reason?: unknown } }>("/api/approvals/:id/approve", async (req) =>
-    act(() => mirrors.approve(Number(req.params.id), paths(req.body?.paths), text(req.body?.reason))));
+    act(() => mirrors.approve(Number(req.params.id), paths(req.body?.paths))));
   app.post<{ Params: { id: string }; Body: { reason?: unknown } }>("/api/approvals/:id/reject", async (req) =>
     act(() => mirrors.reject(Number(req.params.id), text(req.body?.reason))));
-  app.post<{ Params: { id: string }; Body: { path?: unknown; content?: unknown } }>("/api/approvals/:id/resolve", async (req) =>
-    act(() => mirrors.resolve(Number(req.params.id), String(req.body?.path ?? ""), typeof req.body?.content === "string" ? Buffer.from(req.body.content) : null)));
+  // 1.0.0: `keep` names a version to take as it is (its exact bytes, or its absence); `content` is text he put together.
+  app.post<{ Params: { id: string }; Body: { path?: unknown; content?: unknown; keep?: unknown; seen?: unknown } }>("/api/approvals/:id/resolve", async (req) =>
+    act(() => {
+      const { content, keep, seen } = req.body ?? {};
+      const id = Number(req.params.id), path = String(req.body?.path ?? "");
+      if (typeof content !== "string" && !(keep === "mine" || keep === "theirs" || keep === "base")) throw new Error("Decide each spot first.");
+      mirrors.resolve(id, path, typeof content === "string" ? Buffer.from(content) : mirrors.version(id, path, keep as "mine"), seen === null || typeof seen === "string" ? seen : undefined);
+    }));
   app.post<{ Body: { agent?: unknown; project?: unknown } }>("/api/approvals/approve-all", async (req) =>
     act(() => {
       for (const i of open()) if (i.kind === "approval" && i.agent === req.body?.agent && (!req.body?.project || i.project === req.body.project)) mirrors.approve(i.id);

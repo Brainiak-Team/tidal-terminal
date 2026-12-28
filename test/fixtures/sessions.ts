@@ -28,16 +28,16 @@ export function makeSession(root: string, path: string) {
   let seq = 0;
   return {
     dir,
-    inbound(id: string, o: { kind?: string; at?: string; status?: string; after?: string; tries?: number; trigger?: 0 | 1; channel?: string } = {}) {
-      inb.prepare("INSERT INTO messages_in (id, seq, kind, timestamp, status, process_after, tries, trigger, channel_type, content) VALUES (?,?,?,?,?,?,?,?,?,?)")
-        .run(id, ++seq, o.kind ?? "chat-sdk", o.at ?? "2026-12-19T15:00:00.000Z", o.status ?? "pending", o.after ?? null, o.tries ?? 0, o.trigger ?? 1, o.channel ?? "slack", "{}");
+    inbound(id: string, o: { kind?: string; at?: string; status?: string; after?: string; tries?: number; trigger?: 0 | 1; channel?: string; platform?: string } = {}) {
+      inb.prepare("INSERT INTO messages_in (id, seq, kind, timestamp, status, process_after, tries, trigger, channel_type, platform_id, content) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+        .run(id, ++seq, o.kind ?? "chat-sdk", o.at ?? "2026-12-19T15:00:00.000Z", o.status ?? "pending", o.after ?? null, o.tries ?? 0, o.trigger ?? 1, o.channel ?? "slack", o.platform ?? null, "{}");
     },
     ack(id: string, status: string) {
       out.prepare("INSERT OR REPLACE INTO processing_ack VALUES (?,?,?)").run(id, status, "2026-12-19T15:00:01.000Z");
     },
-    reply(id: string, to: string, delivered: { at: string; status?: string } | null) {
-      out.prepare("INSERT INTO messages_out (id, seq, in_reply_to, timestamp, kind, content) VALUES (?,?,?,?,?,?)").run(id, ++seq, to, "2026-12-19T15:00:02.000Z", "chat", "{}");
-      if (delivered) inb.prepare("INSERT INTO delivered (message_out_id, status, delivered_at) VALUES (?,?,?)").run(id, delivered.status ?? "delivered", delivered.at);
+    reply(id: string, to: string | null, delivered: { at: string; status?: string; message?: string } | null, platform: string | null = null) {
+      out.prepare("INSERT INTO messages_out (id, seq, in_reply_to, timestamp, kind, platform_id, content) VALUES (?,?,?,?,?,?,?)").run(id, ++seq, to, "2026-12-19T15:00:02.000Z", "chat", platform, "{}");
+      if (delivered) inb.prepare("INSERT INTO delivered (message_out_id, platform_message_id, status, delivered_at) VALUES (?,?,?,?)").run(id, delivered.message ?? null, delivered.status ?? "delivered", delivered.at);
     },
     tool(name: string | null) {
       out.prepare("INSERT OR REPLACE INTO container_state (id, current_tool, updated_at) VALUES (1, ?, ?)").run(name, "2026-12-19T15:00:00.000Z");

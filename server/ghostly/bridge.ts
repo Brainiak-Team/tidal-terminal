@@ -18,6 +18,8 @@ export interface Message {
   file?: MessageFile; card?: ButtonsCard; reactions?: Reaction[];
   /** This message is a press on a button of `messageId`. */
   press?: { messageId: string; button: string; label: string };
+  /** 1.0.0 item 9: a scheduled task of the agent sent this. Added by the server, not the daemon. */
+  scheduled?: true;
 }
 
 export interface IdentityStatus { id: string; profile: string; daemon: DaemonStatus; connected: boolean; restarts: number; lastError: string | null }

@@ -30,6 +30,8 @@ import type { SwitchState, SwitchStore } from "./switches.ts";
 /** Files the server keeps at the mirror root; never synced in. */
 export const ACCESS_FILE = "_access.md";
 export const SERVER_DIR = ".tidal";
+/** 1.0.0 item 24: finished pages an agent wants seen, in its own folder but outside every project. */
+export const PREVIEW_DIR = `${SERVER_DIR}/previews`;
 export const NOTES_FILE = "notes.jsonl";
 const STATE_TEXT = { direct: "Direct", approval: "Approval", readonly: "Read-only", off: "Off" } as const;
 
@@ -101,6 +103,9 @@ export class Mirrors {
   /** D5 locks. Tests and dev default to chmod; the host passes `socketLock()` (main.ts). */
   readonly lock: MirrorLock;
 
+  /** Tidal shows page previews, so `_access.md` says where they go. */
+  previews = false;
+
   constructor(root: string, db: Db, store: ProjectStore, switches: SwitchStore, now: () => number = Date.now, lock?: MirrorLock) {
     this.root = root;
     this.lock = lock ?? chmodLock(root);
@@ -111,6 +116,21 @@ export class Mirrors {
   }
 
   dir(agent: string): string { return join(this.root, agent); }
+
+  /** 1.0.0: does the project hold a committed change this agent's copy lacks? Files with a pending edit of its own do not count. */
+  stale(agent: string): boolean {
+    const held = this.held(agent);
+    const projects = this.projects(agent);
+    const on = (path: string) => { const o = ownerOf(path, projects); const h = o && held.get(o.name); return !!h && h.state !== "off"; };
+    const head = this.headBlobs();
+    for (const [path, blob] of head) {
+      if (!on(path)) continue;
+      const rec = this.record(agent, path);
+      if (rec?.pending == null && rec?.hash !== blob) return true;
+    }
+    const rows = this.db.prepare("SELECT path FROM mirror_files WHERE agent = ? AND pending IS NULL AND hash IS NOT NULL").all(agent) as Array<{ path: string }>;
+    return rows.some((r) => !head.has(r.path) && on(r.path));
+  }
 
   /** D3: the agent's turn ended. Changes in, then outside changes out, then clear Off/removed projects and lock. */
   turnEnd(agent: string): SyncResult {
@@ -243,12 +263,13 @@ export class Mirrors {
     if (!r.changes) throw new Error("That item is not open.");
   }
 
-  /** P5 D1: approve the whole turn or chosen files. Approved files commit under the agent's name; the rest are rejected. */
-  approve(id: number, paths?: string[], reason?: string): string[] {
+  /** P5 D1: approve the whole turn or chosen files. Approved files commit under the agent's name; the rest stay open (1.0.0). */
+  approve(id: number, paths?: string[]): string[] {
     const item = this.items().find((i) => i.id === id);
     if (!item || item.status !== "open") throw new Error("That item is not open.");
     if (item.kind === "conflict") throw new Error("Conflicts are resolved on the conflict screen.");
     const picked = item.files.filter((f) => !paths || paths.includes(f.path));
+    if (!picked.length) throw new Error("Choose at least one file.");
     const rest = item.files.filter((f) => !picked.includes(f));
     // P5 D4: a file whose repo version moved since the agent's base becomes a conflict instead of overwriting.
     const moved = picked.filter((f) => (this.workingBlob(f.path) ?? null) !== f.base);
@@ -268,9 +289,9 @@ export class Mirrors {
       this.setRecord(item.agent, f.path, f.proposed, later ? later.proposed ?? "" : null);
     }
     if (rest.length) {
-      this.db.prepare("UPDATE queue_items SET files = ?, status = 'approved' WHERE id = ?").run(JSON.stringify(picked), id);
-      this.db.prepare("INSERT INTO queue_items (agent, project, kind, reason, files, status, at, note) VALUES (?, ?, ?, ?, ?, 'rejected', ?, ?)")
-        .run(item.agent, item.project, item.kind, item.reason, JSON.stringify(rest), this.now(), reason?.trim() || null);
+      this.db.prepare("UPDATE queue_items SET files = ? WHERE id = ?").run(JSON.stringify(rest), id);
+      this.db.prepare("INSERT INTO queue_items (agent, project, kind, reason, files, status, at) VALUES (?, ?, ?, ?, ?, 'approved', ?)")
+        .run(item.agent, item.project, item.kind, item.reason, JSON.stringify(picked), this.now());
     } else this.db.prepare("UPDATE queue_items SET status = 'approved' WHERE id = ?").run(id);
     return ok;
   }
@@ -281,28 +302,65 @@ export class Mirrors {
     return existsSync(p) ? this.store.gitInput(["hash-object", "-w", "--stdin"], readFileSync(p)).trim() : null;
   }
 
-  /** P5 D7: the three versions of a conflict file and git merge-file's three-way suggestion (base = last synced). */
-  merge(id: number, path: string): { base: string; mine: string; theirs: string; merged: string; clean: boolean } {
+  /**
+   * P5 D7, 1.0.0 items 1 and 2: the versions of a file in a request, and for a conflict the text cut into stretches both
+   * sides agree on (merged by git) and spots only Mainiak can decide. The project's version is the one on disk now.
+   */
+  merge(id: number, path: string): MergeView {
     const item = this.items().find((i) => i.id === id);
     const file = item?.files.find((f) => f.path === path);
-    if (!item || !file) throw new Error("No such conflict file.");
-    const text = (b: string | null | undefined) => (b ? this.store.blob(b).toString("utf8") : "");
-    const base = text(file.base), mine = text(file.proposed), theirs = text(file.theirs);
+    if (!item || !file) throw new Error("No such file in that request.");
+    const conflict = item.kind === "conflict";
+    const now = conflict ? this.keepWorking(path) : null;
+    const bytes = (b: string | null | undefined) => (b ? this.store.blob(b) : null);
+    const raw = [bytes(file.base), bytes(file.proposed), bytes(now)];
+    const binary = raw.some((r) => r?.subarray(0, 8000).includes(0));
+    const [base, mine, theirs] = raw.map((r) => (r && !binary ? r.toString("utf8") : r ? "" : null));
+    const view = { base, mine, theirs, binary, theirsBy: conflict && now ? this.writer(path, now) : null, theirsBlob: now };
+    if (!conflict) return { ...view, chunks: [] };
+    // One side deleted the file, or it is not text: the whole file is the one spot.
+    if (binary || mine === null || theirs === null) return { ...view, chunks: [{ spot: true, base: base ?? "", mine: mine ?? "", theirs: theirs ?? "", whole: true }] };
     const tmp = mkdtempSync(join(tmpdir(), "tt-merge-"));
     try {
       const p = (n: string, t: string) => { const f = join(tmp, n); writeFileSync(f, t); return f; };
-      const args = ["merge-file", "-p", "-L", item.agent, "-L", "base", "-L", "project", p("mine", mine), p("base", base), p("theirs", theirs)];
-      try { return { base, mine, theirs, merged: execFileSync("git", args, { encoding: "utf8" }), clean: true }; }
-      catch (e) { return { base, mine, theirs, merged: String((e as { stdout?: string }).stdout ?? ""), clean: false }; }
+      const args = ["merge-file", "-p", "--diff3", `--marker-size=${MARKER}`, "-L", "a", "-L", "b", "-L", "c", p("mine", mine), p("base", base ?? ""), p("theirs", theirs)];
+      let merged: string;
+      try { merged = execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 }); }
+      catch (e) {
+        const { status, stdout } = e as { status?: number | null; stdout?: string };
+        if (!status || status > 127) throw new Error("git could not compare these versions.");
+        merged = stdout ?? "";
+      }
+      return { ...view, chunks: chunksOf(merged) };
     } finally { rmSync(tmp, { recursive: true, force: true }); }
   }
 
+  /** One whole version of a conflict file, byte for byte (null = the file does not exist there). */
+  version(id: number, path: string, which: "base" | "mine" | "theirs"): Buffer | null {
+    const file = this.items().find((i) => i.id === id)?.files.find((f) => f.path === path);
+    if (!file) throw new Error("No such file in that request.");
+    const blob = which === "base" ? file.base : which === "mine" ? file.proposed : this.keepWorking(path);
+    return blob ? this.store.blob(blob) : null;
+  }
+
+  /** Who wrote this version of a file: the author of the newest commit that holds it; null when it is not committed yet. */
+  private writer(path: string, blob: string): string | null {
+    for (const line of this.store.git(["--literal-pathspecs", "log", "-n", "30", "--format=%H%x09%an", "--", path]).split("\n").filter(Boolean)) {
+      const [commit, author] = line.split("\t");
+      try { if (this.store.git(["rev-parse", `${commit}:${path}`]).trim() === blob) return author; } catch { /* deleted in that commit */ }
+    }
+    return null;
+  }
+
   /** P5 B4: a conflict file resolved on the conflict screen; the result commits under Mainiak's name (null = delete). */
-  resolve(id: number, path: string, content: Buffer | null): void {
+  resolve(id: number, path: string, content: Buffer | null, seen?: string | null): void {
     const item = this.items().find((i) => i.id === id);
     if (!item || item.status !== "open" || item.kind !== "conflict") throw new Error("That conflict is not open.");
     const file = item.files.find((f) => f.path === path);
     if (!file) throw new Error("No such file in that conflict.");
+    // 1.0.0 item 2: nothing half decided is saved, and an edit made while he was deciding is not overwritten.
+    if (content && hasMarkers(content.toString("utf8"))) throw new Error("The text still holds conflict markers. Decide each spot first.");
+    if (seen !== undefined && this.keepWorking(path) !== seen) throw new Error("The project's version changed while you were deciding. Open the conflict again to see it.");
     const dst = join(this.store.root, path);
     if (content) { mkdirSync(dirname(dst), { recursive: true }); writeFileSync(dst, content); }
     else if (existsSync(dst)) unlinkSync(dst);
@@ -346,8 +404,8 @@ export class Mirrors {
   private changes(agent: string, projects: Project[]): Array<{ path: string; base: string | null; current: string | null; pending: string | null }> {
     const recorded = new Map((this.db.prepare("SELECT path, hash, pending FROM mirror_files WHERE agent = ?").all(agent) as Array<{ path: string; hash: string | null; pending: string | null }>).map((r) => [r.path, r]));
     const seen = new Map<string, string>();
-    for (const path of walk(this.dir(agent))) {
-      if (path === ACCESS_FILE || path === SERVER_DIR || path.startsWith(`${SERVER_DIR}/`)) continue;
+    for (const path of walk(this.dir(agent), SERVER_DIR)) {
+      if (path === ACCESS_FILE || path === SERVER_DIR) continue;
       seen.set(path, blobId(readFileSync(join(this.dir(agent), path))));
     }
     const out: Array<{ path: string; base: string | null; current: string | null; pending: string | null }> = [];
@@ -593,6 +651,12 @@ export class Mirrors {
       "",
       `Your standing chat's panel: \`${own}\`, one Markdown file per slot. Nothing else in that folder is kept.`,
       "",
+      ...(this.previews ? [
+        `Page previews: \`${PREVIEW_DIR}/<project folder>/<page name>/\`, with the page's \`index.html\` directly in it. The project folder is as in the table above, and the page name is what the user sees. A preview needs no approval and is never committed.`,
+        "",
+        "Its place in the panel: a slot of `kind: preview` in the project's `panel/` folder, with one `- <page name>` line for each page it shows, or no lines for all of them. This replaces any advice not to make a slot for a preview. A page that no slot shows is listed after the slots. A promoted project has no slots; its pages are listed after the spec.",
+        "",
+      ] : []),
       "Direct: your edits are committed at the end of your turn. Approval: your edits wait for review. Read-only: edits are not kept.",
       "",
     ].join("\n");
@@ -639,6 +703,36 @@ export class Mirrors {
 }
 
 /** The deepest project whose folder holds `path` (updates win over their parent). A standing folder owns its slots, nothing else. */
+/** 1.0.0 item 2: longer than any marker a file could hold by itself. */
+const MARKER = 61;
+
+/** Text both sides agree on (or that merged by itself), or a spot where they differ. `whole`: the file itself is the spot. */
+export type Chunk = { spot: false; text: string } | { spot: true; base: string; mine: string; theirs: string; whole?: boolean };
+
+/** A version is null where the file does not exist on that side. */
+export interface MergeView { base: string | null; mine: string | null; theirs: string | null; binary: boolean; theirsBy: string | null; theirsBlob: string | null; chunks: Chunk[] }
+
+/** Cuts git's merge output at its markers. */
+export function chunksOf(merged: string): Chunk[] {
+  const out: Chunk[] = [];
+  let text = "", side: "text" | "mine" | "base" | "theirs" = "text";
+  let spot = { base: "", mine: "", theirs: "" };
+  const mark = (line: string, c: string) => line.startsWith(c.repeat(MARKER));
+  for (const line of merged.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    if (side === "text" && mark(line, "<")) { if (text) out.push({ spot: false, text }); text = ""; spot = { base: "", mine: "", theirs: "" }; side = "mine"; }
+    else if (side === "mine" && mark(line, "|")) side = "base";
+    else if (side === "base" && mark(line, "=")) side = "theirs";
+    else if (side === "theirs" && mark(line, ">")) { out.push({ spot: true, ...spot }); side = "text"; }
+    else if (side === "text") text += line;
+    else spot[side] += line;
+  }
+  if (text) out.push({ spot: false, text });
+  return out;
+}
+
+/** Leftover markers of an undecided conflict: an opening, a middle and a closing line, in that order. */
+export const hasMarkers = (text: string): boolean => /^<{7,} [^\n]*\n[\s\S]*?^={7,}\r?\n[\s\S]*?^>{7,} /m.test(text);
+
 export function ownerOf(path: string, projects: Project[]): Project | undefined {
   let best: Project | undefined;
   for (const p of projects) {
@@ -647,13 +741,14 @@ export function ownerOf(path: string, projects: Project[]): Project | undefined 
   return best && isStanding(best.name) && slotFile(best, path) === null ? undefined : best;
 }
 
-/** Files under `dir`, relative, "/"-separated. Symlinks are skipped. */
-function walk(dir: string): string[] {
+/** Files under `dir`, relative, "/"-separated. Symlinks are skipped, and so is the folder `skip` at the top. */
+function walk(dir: string, skip?: string): string[] {
   const out: string[] = [];
   const visit = (d: string) => {
     let names: string[];
     try { names = readdirSync(d); } catch { return; }
     for (const n of names) {
+      if (n === skip && d === dir) continue;
       const p = join(d, n);
       const st = lstatSync(p);
       if (st.isSymbolicLink()) continue;

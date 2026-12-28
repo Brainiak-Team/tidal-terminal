@@ -3,8 +3,9 @@ import { EventEmitter } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentConfig } from "./config.ts";
-import { findSessions, isWorking, SessionReader, HEARTBEAT_TAIL_MS, type SessionSnapshot } from "./sessions.ts";
-import type { StatusSource } from "./standing.ts";
+import type { Message } from "./ghostly/bridge.ts";
+import { findSessions, isSent, isWorking, SessionReader, HEARTBEAT_TAIL_MS, type Sent, type SessionSnapshot } from "./sessions.ts";
+import type { BusyChats, StatusSource } from "./standing.ts";
 
 /**
  * NanoClaw's real state behind `StatusSource` (0.4.0 P1 D8, D9, D12–D14). Session files say working and blockage;
@@ -53,7 +54,8 @@ const realTimers: Timers = {
   cancel: (h) => clearInterval(h as NodeJS.Timeout),
 };
 
-interface AgentState { working: boolean; blocked: boolean; awake: boolean }
+interface AgentState { working: boolean; blocked: boolean; awake: boolean; /** The agent's own ids of the chats it works in now. */ chats: string[] }
+const IDLE: AgentState = { working: false, blocked: false, awake: true, chats: [] };
 
 export class SessionStatus extends EventEmitter implements StatusSource {
   private readonly agents: readonly AgentConfig[];
@@ -68,6 +70,9 @@ export class SessionStatus extends EventEmitter implements StatusSource {
   private watchers = 0;
   private handles: unknown[] = [];
   private polling = false;
+  /** The agent's own id of its standing chat, learned from the replies both sides know (Tidal's config holds Mainiak's side only). */
+  private readonly standingChat = new Map<string, string>();
+  private readonly sent = new Map<string, Sent[]>();
   onError?: (err: unknown) => void;
 
   constructor(agents: readonly AgentConfig[], sessionsDir: string, opts: { list?: ListSessions; timers?: Timers; now?: () => number; tailMs?: number } = {}) {
@@ -86,6 +91,35 @@ export class SessionStatus extends EventEmitter implements StatusSource {
   down(agent: string): boolean { return this.cliDown && this.agents.some((a) => a.id === agent); }
   /** D13: none of the agent's sessions has a running container. Unknown until the first poll: awake. */
   asleep(agent: string): boolean { return this.cliSeen && !this.cliDown && this.state.get(agent)?.awake === false; }
+
+  /** 1.0.0 item 11: where the agent works now. */
+  busyIn(agent: string): BusyChats {
+    const own = this.standingChat.get(agent), chats = this.state.get(agent)?.chats ?? [];
+    return { standing: own !== undefined && chats.includes(own), chats: chats.filter((c) => c !== own) };
+  }
+
+  /** 1.0.0 item 9: messages scheduled tasks sent to one chat (the agent's own id; null = the standing chat). */
+  scheduled(agent: string, chat: string | null): Sent[] {
+    const id = chat ?? this.standingChat.get(agent);
+    return (this.sent.get(agent) ?? []).filter((s) => s.task && s.chat === id);
+  }
+
+  /** The standing chat's history as Mainiak's side has it: the chat most of the agent's messages in it were sent to is the same one. */
+  take(agent: string, messages: readonly Message[]): void {
+    const theirs = messages.filter((m) => m.from !== "me");
+    const sent = this.sent.get(agent);
+    if (!sent?.length || !theirs.length) { this.latest.set(agent, messages); return; }
+    this.latest.delete(agent);
+    const hits = new Map<string, number>();
+    for (const m of theirs) for (const chat of new Set(sent.filter((s) => isSent(s, m)).map((s) => s.chat))) hits.set(chat, (hits.get(chat) ?? 0) + 1);
+    const best = [...hits].sort((a, b) => b[1] - a[1])[0];
+    if (!best || this.standingChat.get(agent) === best[0]) return;
+    this.standingChat.set(agent, best[0]);
+    this.emit("change");
+    if (sent.some((s) => s.task && s.chat === best[0])) this.emit("scheduled", agent, null);
+  }
+  /** Histories that came before the session files were read. */
+  private readonly latest = new Map<string, readonly Message[]>();
 
   /** A client connected (+1) or left (-1). Polling runs while any is connected. */
   watch(delta: 1 | -1): void {
@@ -119,10 +153,13 @@ export class SessionStatus extends EventEmitter implements StatusSource {
       let blocked = false;
       let usage: UsageReading | null = null;
       let lifted = 0;
+      const chats = new Set<string>();
+      const sent: Sent[] = [];
       for (const path of this.sessionsOf(agent)) {
         let snap: SessionSnapshot;
         try { snap = this.reader.snapshot(path, now); } catch (err) { this.onError?.(err); continue; }
-        if (isWorking(snap, now, this.tailMs)) working = true;
+        if (isWorking(snap, now, this.tailMs)) { working = true; for (const c of snap.chats) chats.add(c); }
+        try { sent.push(...this.reader.sent(path)); } catch (err) { this.onError?.(err); }
         if (snap.retrying > 0 || snap.undelivered > 0) blocked = true;
         const u = readUsage(join(this.reader.root, path, USAGE_FILE));
         if (!u) continue;
@@ -130,11 +167,23 @@ export class SessionStatus extends EventEmitter implements StatusSource {
         if (!usage || u.at > usage.at) usage = u;
       }
       if (usage && usageBlocks(usage, lifted)) blocked = true;
-      const prev = this.state.get(agent.id) ?? { working: false, blocked: false, awake: true };
-      if (prev.working !== working || prev.blocked !== blocked) changed = true;
-      this.state.set(agent.id, { ...prev, working, blocked });
+      const prev = this.state.get(agent.id) ?? IDLE;
+      const inChats = [...chats].sort();
+      if (prev.working !== working || prev.blocked !== blocked || prev.chats.join() !== inChats.join()) changed = true;
+      this.state.set(agent.id, { ...prev, working, blocked, chats: inChats });
+      this.keepSent(agent.id, sent);
     }
     if (changed) this.emit("change");
+  }
+
+  /** Keeps the agent's delivered replies, and says which chats got a new one from a scheduled task. */
+  private keepSent(agent: string, sent: Sent[]): void {
+    const count = (list: readonly Sent[]) => { const n = new Map<string, number>(); for (const s of list) if (s.task) n.set(s.chat, (n.get(s.chat) ?? 0) + 1); return n; };
+    const was = count(this.sent.get(agent) ?? []);
+    this.sent.set(agent, sent);
+    const early = this.latest.get(agent);
+    if (early && sent.length) this.take(agent, early);
+    for (const [chat, n] of count(sent)) if (n !== was.get(chat)) this.emit("scheduled", agent, chat === this.standingChat.get(agent) ? null : chat);
   }
 
   /** D13 awake / sleeping / down, from the CLI. */
@@ -150,7 +199,7 @@ export class SessionStatus extends EventEmitter implements StatusSource {
       if (wasDown) changed = true;
       for (const agent of this.agents) {
         const awake = rows.some((r) => r.group === agent.group && r.container === "running");
-        const prev = this.state.get(agent.id) ?? { working: false, blocked: false, awake: true };
+        const prev = this.state.get(agent.id) ?? IDLE;
         if (prev.awake !== awake) changed = true;
         this.state.set(agent.id, { ...prev, awake });
       }

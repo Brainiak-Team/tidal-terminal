@@ -62,6 +62,46 @@ describe("sync driver (0.4.0 P2 D3, D6, D15)", () => {
     } finally { execFileSync("chmod", ["-R", "u+w", t.home]); rmSync(t.home, { recursive: true, force: true }); }
   });
 
+  it("1.0.0 item 4: says whose copy is behind, while an agent works and after a failed sync", async () => {
+    const t = tempHome();
+    const store = new ProjectStore(join(t.home, "P"));
+    store.init();
+    store.create("TT", { body: "x" });
+    const db = openDb(":memory:");
+    const switches = new SwitchStore(db, () => store.list());
+    const mirrors = new Mirrors(join(t.home, "m"), db, store, switches);
+    const status = new FakeStatus();
+    const d = new SyncDriver(mirrors, switches, status, () => ["regalis", "picta"], { timers: { every: () => 1, cancel: () => {} } });
+    let told = 0;
+    d.onBehind = () => { told++; };
+    const edit = (text: string) => { writeFileSync(join(store.root, "TT", "b.md"), text); store.commitAll("b", OBSIDIAN_AUTHOR); };
+    try {
+      d.start();
+      switches.add("TT", "regalis");
+      switches.set("TT", "regalis", "direct");
+      await tick();
+      expect(d.behind()).toEqual({});
+      status.set("regalis", true);
+      await d.outsideCommit();
+      expect(d.behind()).toEqual({}); // Working, but nothing new to give it.
+      edit("one");
+      await d.outsideCommit();
+      expect([d.behind(), told]).toEqual([{ regalis: "working" }, 1]);
+      status.set("regalis", false);
+      await tick();
+      expect([d.behind(), told]).toEqual([{}, 2]);
+      const real = mirrors.outside.bind(mirrors);
+      mirrors.outside = () => { throw new Error("disk full"); };
+      edit("two");
+      await d.outsideCommit();
+      expect(d.behind()).toEqual({ regalis: "failed" });
+      mirrors.outside = real;
+      await d.outsideCommit();
+      expect([d.behind(), readFileSync(join(mirrors.dir("regalis"), "TT/b.md"), "utf8")]).toEqual([{}, "two"]);
+      d.stop();
+    } finally { execFileSync("chmod", ["-R", "u+w", t.home]); rmSync(t.home, { recursive: true, force: true }); }
+  });
+
   it("takes finished panel slots in while the agent works, and nothing else (0.5.2)", async () => {
     const t = tempHome();
     const store = new ProjectStore(join(t.home, "P"));
@@ -88,7 +128,7 @@ describe("sync driver (0.4.0 P2 D3, D6, D15)", () => {
       expect(inRepo("panel/work.md")).toBeNull(); // Idle: not this pass's business.
       status.set("regalis", true);
       put("notes.md", "n");
-      put("panel/fresh.md", "half", 0);
+      put("panel/fresh.md", "half", -60); // Just written, however slow the machine is.
       locked.add("held.md");
       put("panel/held.md", "h");
       await d.slots();

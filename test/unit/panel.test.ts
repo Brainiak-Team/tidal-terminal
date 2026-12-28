@@ -57,6 +57,9 @@ describe("slot files (0.5.0)", () => {
   it("refuses what the set designs do not hold, with a reason", () => {
     expect(error("- no frontmatter")).toMatch(/frontmatter/);
     expect(error(slot("chart", ""))).toMatch(/kind must be one of/);
+    expect(parseSlot(slot("preview", ""))).toMatchObject({ ok: true, body: { kind: "preview", pages: [] } });
+    expect(parseSlot(slot("preview", "- Landing page\n- Other"))).toMatchObject({ ok: true, body: { kind: "preview", pages: ["Landing page", "Other"] } });
+    expect(error(slot("preview", "Landing page"))).toMatch(/must start with/);
     expect(error(slot("list", "- a", "one two three four"))).toMatch(/three words/);
     expect(error(slot("list", "prose"))).toMatch(/start with "- "/);
     expect(error(slot("list", Array(13).fill("- x").join("\n")))).toMatch(/most is 12/);
@@ -212,6 +215,40 @@ describe("panel rules (0.5.0)", () => {
       s.panel.setLimit("TT", 2);
       expect(s.panel.view("TT").slots.map((x) => x.file)).toEqual(["c.md", "a.md"]);
       expect(s.panel.view("TT").over).toEqual(["b.md"]);
+    } finally { s.done(); }
+  });
+
+  it("1.0.0 item 19: undoing a promotion brings the slots back, marks included, and keeps the spec", () => {
+    const s = setup();
+    try {
+      s.join("direct");
+      s.agentWrites("panel/a.md", slot("list", "- one"));
+      s.agentWrites("panel/b.md", slot("note", "Two."));
+      s.panel.setFlags("TT", "b.md", { featured: true, locked: true });
+      expect(() => s.panel.demote("TT")).toThrow(/not promoted/);
+      s.panel.promote("TT", "Patch", ["a.md"]);
+      expect(s.panel.isLocked("TT", "b.md")).toBe(false);
+      const spec = readFileSync(s.repo("spec.md"), "utf8");
+      // Written while promoted, and the project renamed: neither loses anything.
+      mkdirSync(s.repo("panel"), { recursive: true });
+      writeFileSync(s.repo("panel/a.md"), slot("list", "- newer"));
+      s.store.commitAll("a slot", { name: "regalis", email: "r@x" });
+      s.store.rename("TT", "Tidal");
+      for (const t of ["panel_slots", "panel_settings"]) s.db.prepare(`UPDATE ${t} SET project = 'Tidal'`).run();
+      s.panel.demote("Tidal");
+      const v = s.panel.view("Tidal");
+      expect(v.fabrication).toBeNull();
+      expect(v.slots.map((x) => [x.file, x.featured, x.locked])).toEqual([["b.md", true, true], ["a.md", false, false]]);
+      const at = (f: string) => readFileSync(join(s.store.root, "Tidal", f), "utf8");
+      expect(at("panel/b.md")).toBe(slot("note", "Two."));
+      expect(at("panel/a.md")).toContain("- newer");
+      expect(at("spec.md")).toBe(spec);
+      expect(s.store.dirty()).toEqual([]);
+      // Again, from the kept spec; and undone again.
+      s.panel.promote("Tidal", "Platform", []);
+      expect(at("spec.md")).toBe(spec);
+      s.panel.demote("Tidal");
+      expect(s.panel.view("Tidal").slots.map((x) => x.file)).toEqual(["b.md", "a.md"]);
     } finally { s.done(); }
   });
 

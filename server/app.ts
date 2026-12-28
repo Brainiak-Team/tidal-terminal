@@ -5,17 +5,30 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import type { WebSocket } from "ws";
+import { commandsOf } from "./commands.ts";
+import { audioFormat, TRANSCRIBE_LIMIT, Transcriber } from "./transcribe.ts";
 import { nanoAgents, type Config } from "./config.ts";
 import { ProjectFiles, registerFileRoutes, sendFile } from "./files.ts";
+import { ProjectHistory, registerHistoryRoutes } from "./project-history.ts";
 import { installGate } from "./gate.ts";
+import type { Previews } from "./previews.ts";
 import type { Bridge, IdentityStatus, Message } from "./ghostly/bridge.ts";
 import { bare } from "./guests.ts";
+import type { CommitOnSend } from "./commit-on-send.ts";
 import type { GhostlyEvent } from "./ghostly/client.ts";
 import { CHANNEL, type Metrics } from "./metrics.ts";
+import { isSent } from "./sessions.ts";
 import { Settings, type Db } from "./state.ts";
 import { standingName } from "./panel-path.ts";
 import { FakeStatus, Standing, type AgentView, type StatusSource } from "./standing.ts";
 import { registerSwitchRoutes, type SwitchDeps } from "./switch-api.ts";
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** 1.0.0: tells every open page to load the projects again (a change that did not come through a route). */
+    projectsChanged: () => void;
+  }
+}
 
 export const VERSION = "0.3.1";
 export { CHANNEL };
@@ -36,6 +49,10 @@ export interface AppDeps {
   otherGraceMs?: number;
   /** 0.4.0 P2: project header switches. Absent = projects off. */
   switches?: SwitchDeps;
+  /** 1.0.0: commits his outstanding edits before a message leaves (item 4). */
+  commitOnSend?: CommitOnSend;
+  /** 1.0.0: the agents' finished pages (item 24). Absent = off. */
+  previews?: Previews;
 }
 
 /** Largest upload from the composer (D7): files and voice notes. */
@@ -62,10 +79,20 @@ const HISTORY = 200;
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { config, db, bridge, metrics } = deps;
   const app = Fastify({ logger: deps.logger ?? false, bodyLimit: 256 * 1024 });
-  installGate(app, { allowedLogin: config.allowedLogin, trustedProxies: config.trustedProxies, db });
+  installGate(app, { allowedLogin: config.allowedLogin, trustedProxies: config.trustedProxies, db, own: { address: config.address } });
   await app.register(fastifyWebsocket);
   const status = deps.status ?? new FakeStatus();
   const standing = new Standing(config.standing, bridge, new Settings(db), status);
+  // 1.0.0 items 9 and 11: which of Mainiak's chats an agent's own chat id means, and back.
+  const projectChats = () => deps.switches?.chats?.list() ?? [];
+  standing.chatOf = (agent, agentChat) => projectChats().find((c) => c.owner === agent && c.agentChat === agentChat)?.id;
+  const marked = (identity: string, chat: string, messages: Message[]): Message[] => {
+    if (identity !== standing.identity || !status.scheduled) return messages;
+    const agent = config.standing.agents.find((a) => a.chat === chat);
+    const own = agent ? undefined : projectChats().find((c) => c.id === chat);
+    const sent = agent ? status.scheduled(agent.id, null) : own ? status.scheduled(own.owner, own.agentChat) : [];
+    return sent.length ? messages.map((m) => (m.from !== "me" && sent.some((s) => isSent(s, m)) ? { ...m, scheduled: true } : m)) : messages;
+  };
   const agentsMessage = (): StreamMessage => ({ type: "agents", identity: standing.identity, agents: standing.agents() });
 
   const clients = new Set<WebSocket>();
@@ -96,7 +123,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       try {
         const messages = await bridge.get(identity).history(chat, HISTORY).then(shown);
         standing.take(identity, chat, messages);
-        broadcast({ type: "chat", identity, chat, messages });
+        broadcast({ type: "chat", identity, chat, messages: marked(identity, chat, messages) });
       } catch (error) {
         app.log.warn({ identity, chat, err: (error as Error).message }, "history refresh failed");
       }
@@ -107,6 +134,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const onStatus = () => broadcast({ type: "status", identities: bridge.status() });
   const onAgents = () => broadcast(agentsMessage());
   standing.on("change", onAgents);
+  // The message often arrives before NanoClaw records its delivery: the chat is sent again once the task's mark is known.
+  const onScheduled = (agent: string, agentChat: string | null) => {
+    const chat = agentChat === null ? standing.agent(agent)?.chat : standing.chatOf(agent, agentChat);
+    if (chat && standing.identity) refresh(standing.identity, chat);
+  };
+  status.on("scheduled", onScheduled);
   // The standing chats are read again whenever the work identity (re)connects: a card may have come meanwhile.
   const onConnect = (identity: string, s: IdentityStatus) => {
     standing.changed();
@@ -153,6 +186,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       if (n) inflight.set(key, n); else inflight.delete(key);
     }
   };
+  // 1.0.0 item 4: his edits go to the agent before his message does.
+  const commitFirst = async (identity: string, chat: string) => { if (identity === config.standing.identity) await deps.commitOnSend?.before(chat); };
   const noteOther = (identity: string, chat: string, messageId: string, at: number) => {
     const decide = () => {
       if (counted.has(messageId)) return;
@@ -197,20 +232,26 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     bridge.off("event", onEvent);
     bridge.off("status", onConnect);
     standing.off("change", onAgents);
+    status.off("scheduled", onScheduled);
     clearInterval(heartbeat);
     for (const t of pending.values()) clearTimeout(t);
     for (const t of otherTimers) clearTimeout(t);
     for (const ws of clients) ws.close();
   });
 
-  app.get("/api/health", async () => ({ ok: true, version: VERSION }));
+  // 1.0.0 item 22: off until the config names the service.
+  const { url: whisper, tokenFile } = config.transcription;
+  const transcriber = whisper && tokenFile ? new Transcriber(whisper, tokenFile) : null;
+  app.addHook("onClose", async () => transcriber?.close());
+
+  app.get("/api/health", async () => ({ ok: true, version: VERSION, transcription: !!transcriber }));
   app.get("/api/status", async () => ({ identities: bridge.status() }));
 
   app.get<{ Params: { id: string } }>("/api/identities/:id/chats", async (req) => ({ chats: await bridge.get(req.params.id).chats() }));
 
   app.get<{ Params: { id: string; chat: string }; Querystring: { limit?: string } }>("/api/identities/:id/chats/:chat/history", async (req) => {
     const limit = Math.min(500, Math.max(1, Number(req.query.limit ?? 50) || 50));
-    return { messages: shown(await bridge.get(req.params.id).history(req.params.chat, limit)) };
+    return { messages: marked(req.params.id, req.params.chat, shown(await bridge.get(req.params.id).history(req.params.chat, limit))) };
   });
 
   app.post<{ Params: { id: string; chat: string }; Body: { text?: unknown } }>("/api/identities/:id/chats/:chat/send", async (req, reply) => {
@@ -218,6 +259,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (typeof text !== "string" || !text.trim()) return reply.code(400).send({ error: "text is required" });
     const identity = bridge.get(req.params.id);
     const outgoing = identity.id === config.standing.identity ? deps.switches?.guests?.address(req.params.chat, text) ?? text : text;
+    await commitFirst(identity.id, req.params.chat);
     const started = Date.now();
     const result = await fromPage(identity.id, req.params.chat, () => identity.send(req.params.chat, outgoing));
     noteSent(result?.messageId, started);
@@ -231,6 +273,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // D6: a failed message, sent again under the same id. The daemon refuses a delivered one.
   app.post<{ Params: { id: string; chat: string; message: string } }>("/api/identities/:id/chats/:chat/messages/:message/retry", async (req) => {
     const identity = bridge.get(req.params.id);
+    await commitFirst(identity.id, req.params.chat);
     const started = Date.now();
     const result = await fromPage(identity.id, req.params.chat, () => identity.retry(req.params.chat, req.params.message));
     noteSent(req.params.message, started);
@@ -248,11 +291,22 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const { message, button } = req.body ?? {};
     if (typeof message !== "string" || typeof button !== "string") return reply.code(400).send({ error: "message and button are required" });
     const identity = bridge.get(req.params.id);
+    await commitFirst(identity.id, req.params.chat);
     const result = await fromPage(identity.id, req.params.chat, () => identity.press(req.params.chat, message, button));
     countedOut(result?.replyId ?? undefined, Date.now());
     metrics.log({ channel: CHANNEL, identity: identity.id, kind: "out", exchange: req.params.chat, detail: "press", source: "page" });
     refresh(identity.id, req.params.chat);
     return result;
+  });
+
+  // 1.0.0 item 10: what the `/` menu offers in a chat. A guest chat never offers the owner's commands: the host refuses them there.
+  app.get<{ Params: { id: string; chat: string } }>("/api/identities/:id/chats/:chat/commands", async (req) => {
+    const { id, chat } = req.params;
+    if (id !== config.standing.identity) return { commands: [] };
+    const guest = deps.switches?.guests?.channels().find((c) => c.chat === chat);
+    const owner = guest?.agent ?? projectChats().find((c) => c.id === chat)?.owner;
+    const agent = config.standing.agents.find((a) => (owner ? a.id === owner : a.chat === chat));
+    return { commands: agent ? commandsOf(agent, config.sessions.dir).filter((c) => !guest || !c.owner) : [] };
   });
 
   // Uploads come as the raw bytes; the name and whether it is a voice note ride in the query (D5, D7).
@@ -261,6 +315,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("*", { parseAs: "buffer", bodyLimit: UPLOAD_LIMIT }, (_req, body, done) => done(null, body));
+    scope.post("/api/transcriptions", { bodyLimit: TRANSCRIBE_LIMIT }, async (req, reply) => {
+      if (!transcriber) return reply.code(404).send({ error: "transcription is not set up" });
+      const body = req.body as unknown;
+      if (!Buffer.isBuffer(body) || !body.length) return reply.code(400).send({ error: "the recording is empty" });
+      const id = transcriber.start(body, audioFormat(String(req.headers["content-type"] ?? "")));
+      return id ? { id } : reply.code(429).send({ error: "too many recordings wait to be transcribed" });
+    });
     scope.post<{ Params: { id: string; chat: string }; Querystring: { name?: string; voice?: string } }>("/api/identities/:id/chats/:chat/files", { bodyLimit: UPLOAD_LIMIT }, async (req, reply) => {
       const body = req.body as unknown;
       if (!Buffer.isBuffer(body) || !body.length) return reply.code(400).send({ error: "the file is empty" });
@@ -273,6 +334,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const path = join(dir, name);
       try {
         writeFileSync(path, body);
+        await commitFirst(identity.id, req.params.chat);
         // The daemon copies the bytes into its own store before it answers; the upload is not kept.
         const result = await fromPage(identity.id, req.params.chat, () => identity.sendFile(req.params.chat, path, { name, ...(/^[a-z]+\/[a-z0-9.+-]+$/.test(mime) ? { mime } : {}), voice }));
         countedOut(result?.messageId, Date.now());
@@ -284,6 +346,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       }
     });
   });
+
+  app.get<{ Params: { id: string } }>("/api/transcriptions/:id", async (req, reply) =>
+    transcriber?.view(req.params.id) ?? reply.code(404).send({ error: "the transcription is gone; try again" }));
+  app.delete<{ Params: { id: string } }>("/api/transcriptions/:id", async (req) => { transcriber?.drop(req.params.id); return { ok: true }; });
 
   // A message's file, fetched from the daemon once and kept; byte ranges for the phone's audio player.
   const files = join(config.dataDir, "files");
@@ -303,14 +369,20 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return sendFile(req, reply, path, type, { name: basename(String(req.query.name ?? "file")), inline: INLINE.test(type), cache: "private, max-age=86400" });
   });
 
+  let projectsChanged = () => {};
+  app.decorate("projectsChanged", () => projectsChanged());
   if (deps.switches) {
     let queued: NodeJS.Timeout | null = null;
     // A flip can move several projects at once; one nudge, then the page refetches.
     const changed = () => { if (!queued) queued = setTimeout(() => { queued = null; broadcast({ type: "projects" }); }, 50); };
+    projectsChanged = changed;
+    app.get("/api/behind", async () => deps.commitOnSend?.view() ?? { agents: {}, projects: [] });
     registerSwitchRoutes(app, deps.switches, status, () => nanoAgents(config.standing.agents).map((a) => a.id), changed);
     const held = new ProjectFiles(deps.switches.store), panel = deps.switches.panel;
     held.onWrite = () => panel?.onWrite?.(); // out to the agents' folders, like any change of Mainiak's
     registerFileRoutes(app, held, chatFile, changed);
+    app.get<{ Params: { project: string } }>("/api/projects/:project/previews", async (req) => (await deps.previews?.list(req.params.project)) ?? { on: false, pages: [] });
+    registerHistoryRoutes(app, new ProjectHistory(deps.switches.store));
   }
 
   if (config.dev && status instanceof FakeStatus) {

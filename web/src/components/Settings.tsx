@@ -1,10 +1,12 @@
+import { Window } from "./Window.tsx";
+import { play } from "../lib/sounds.ts";
 import type { DeviceSettings } from "../lib/settings.ts";
 
 /** This device only: theme and reduced motion (release 1), and on touch screens "Return sends" (D8). */
 export function SettingsPanel({ settings, touch, onChange, onClose }: { settings: DeviceSettings; touch: boolean; onChange: (s: Partial<DeviceSettings>) => void; onClose: () => void }) {
   return (
-    <div className="settings" role="dialog" aria-label="Settings">
-      <div className="label">This device</div>
+    <Window title="Settings" className="settings" testId="settings" onClose={onClose} actions={<button className="done primary" onClick={onClose}>Done</button>}>
+      <p className="muted">These apply to this device only.</p>
       <fieldset>
         <legend>Theme</legend>
         <div className="seg">
@@ -21,13 +23,21 @@ export function SettingsPanel({ settings, touch, onChange, onClose }: { settings
           ))}
         </div>
       </fieldset>
+      {/* 1.0.0 item 15 */}
+      <label className="switch-row">
+        <span>Sound when I send</span>
+        <input type="checkbox" role="switch" className="tog" checked={settings.soundSend} onChange={(e) => { onChange({ soundSend: e.target.checked }); if (e.target.checked) play("send"); }} data-testid="sound-send" />
+      </label>
+      <label className="switch-row">
+        <span>Sound when a reply arrives<small>From any chat, while Tidal is open. In the background too, where the device allows it</small></span>
+        <input type="checkbox" role="switch" className="tog" checked={settings.soundReply} onChange={(e) => { onChange({ soundReply: e.target.checked }); if (e.target.checked) play("reply"); }} data-testid="sound-reply" />
+      </label>
       {touch && (
         <label className="switch-row">
           <span>Return sends<small>With a keyboard attached: Return sends, Shift+Return adds a line</small></span>
           <input type="checkbox" role="switch" className="tog" checked={settings.returnSends} onChange={(e) => onChange({ returnSends: e.target.checked })} data-testid="return-sends" />
         </label>
       )}
-      <button className="done" onClick={onClose}>Done</button>
-    </div>
+    </Window>
   );
 }

@@ -77,6 +77,16 @@ export function latestPulse(messages: Message[]): { pulse: DeliveryLook["pulse"]
 }
 
 /**
+ * 1.0.0 item 13: a new project chat's agent may still be restarting for its folder. Until it says something (Ghostly's
+ * "joined" line aside) or starts working, the chat says so; after `LATE_MS` it says the agent has not answered.
+ */
+export const LATE_MS = 180_000;
+export function connecting(messages: Message[], working: boolean, now: number): "connecting" | "late" | null {
+  if (working || !messages.length || messages.some((m) => m.from !== "me" && !m.text.startsWith("👋"))) return null;
+  return now - messages[0].timestamp > LATE_MS ? "late" : "connecting";
+}
+
+/**
  * The Enter key in the text box (D8): on a laptop Enter sends and Shift+Enter makes a line; on touch, Return sends
  * only with "Return sends" on. Never while an input method is composing.
  */

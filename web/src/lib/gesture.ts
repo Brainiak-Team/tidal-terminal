@@ -13,8 +13,10 @@ export const SLOP_PX = 10;
 export const DWELL_MS = 300;
 /** The thumb must leave the centre by this much before an option is picked. */
 export const PICK_PX = 28;
-/** Longest voice note (D5); at the limit recording stops and waits for a swipe (D10). */
-export const VOICE_LIMIT_MS = 4 * 60 * 1000;
+/** After a note starts under a finger, a move left within this only follows the finger: the way to the Voice option leads left too. */
+export const SETTLE_MS = 1000;
+/** Longest voice note (D5; ten minutes since 1.0.0); at the limit recording stops and waits for a swipe (D10). */
+export const VOICE_LIMIT_MS = 10 * 60 * 1000;
 
 export type RadialOption = "voice" | "agents" | "chat";
 /** Fanned up and left of the thumb in the bottom-right corner; the angle is screen degrees (0 = right, 90 = up). */
@@ -31,7 +33,7 @@ export type Gesture =
 
 export type GestureEvent = { type: "down" | "move" | "up" | "tick" | "cancel"; x: number; y: number; t: number };
 
-export type Effect = "send" | "pulse" | "radial" | "agents" | "chat" | "voice-start" | "voice-send" | "voice-discard" | null;
+export type Effect = "send" | "pulse" | "radial" | "agents" | "chat" | "voice-start" | "voice-pause" | "voice-send" | "voice-discard" | "voice-transcribe" | null;
 
 export const IDLE: Gesture = { phase: "idle" };
 
@@ -48,6 +50,9 @@ export function pick(dx: number, dy: number): RadialOption | null {
   return gap <= 45 ? best : null;
 }
 
+/** A swipe left, toward the text box (item 22). */
+export const leftward = (dx: number, dy: number): boolean => -dx >= SWIPE_PX && Math.abs(dy) < -dx;
+
 /** The finger is still down as a note starts: a swipe from here sends or discards it, and lifting changes nothing. */
 export function voiceHold(x: number, y: number, t: number): Gesture {
   return { phase: "press", x, y, t, moved: true, voice: true };
@@ -55,7 +60,7 @@ export function voiceHold(x: number, y: number, t: number): Gesture {
 
 /**
  * One step of the switcher. While a voice note records (`recording`), a swipe up sends it and a swipe down discards
- * it; nothing else on the glow does anything, and lifting the finger never stops it (D5, D10).
+ * it, a swipe left turns it into text (item 22), and a tap pauses it or goes on (1.0.0 item 25); lifting the finger after the starting hold never stops it (D5, D10).
  */
 export function step(g: Gesture, e: GestureEvent, rec: boolean): [Gesture, Effect] {
   const recording = rec || (g.phase === "press" && !!g.voice);
@@ -68,13 +73,15 @@ export function step(g: Gesture, e: GestureEvent, rec: boolean): [Gesture, Effec
       if (e.type === "move") {
         if (-dy >= SWIPE_PX && Math.abs(dx) < -dy) return [IDLE, recording ? "voice-send" : "send"];
         if (dy >= SWIPE_PX && Math.abs(dx) < dy && recording) return [IDLE, "voice-discard"];
+        if (recording && dx < 0 && g.voice && e.t - g.t < SETTLE_MS) return [{ ...g, x: e.x }, null];
+        if (recording && leftward(dx, dy)) return [IDLE, "voice-transcribe"];
         const moved = g.moved || Math.hypot(dx, dy) > SLOP_PX;
         if (moved !== g.moved) return [{ ...g, moved }, null];
       }
       if ((e.type === "tick" || e.type === "move") && !recording && !g.moved && e.t - g.t >= HOLD_MS) {
         return [{ phase: "radial", x: g.x, y: g.y, target: pick(dx, dy), since: e.t }, "radial"];
       }
-      if (e.type === "up") return [IDLE, !g.moved && e.t - g.t < HOLD_MS && !recording ? "pulse" : null];
+      if (e.type === "up") return [IDLE, !g.moved && e.t - g.t < HOLD_MS ? (recording ? "voice-pause" : "pulse") : null];
       return [g, null];
     }
     case "radial": {
@@ -86,24 +93,35 @@ export function step(g: Gesture, e: GestureEvent, rec: boolean): [Gesture, Effec
       if (e.type === "tick" && g.target === "voice" && e.t - g.since >= DWELL_MS) return [voiceHold(g.at?.x ?? g.x, g.at?.y ?? g.y, e.t), "voice-start"];
       if (e.type === "up") {
         const target = pick(e.x - g.x, e.y - g.y) ?? g.target;
-        return [IDLE, target === "voice" ? "voice-start" : target];
+        return [IDLE, target === "voice" ? "voice-start" : target === "agents" || target === "chat" ? target : null];
       }
       return [g, null];
     }
   }
 }
 
-export type Voice = { mode: "off" } | { mode: "recording"; since: number } | { mode: "held"; since: number };
-export type VoiceEvent = { type: "start" | "tick" | "send" | "discard"; t: number };
-/** What to do with the recorder: begin, stop and keep, stop and upload, stop and throw away. */
-export type VoiceEffect = "record" | "stop" | "upload" | "drop" | null;
+/** `ms` is what was recorded up to `at`, the last start; paused time never counts (1.0.0 item 25). "held" cannot go on. */
+export type Voice = { mode: "off" } | { mode: "recording"; ms: number; at: number } | { mode: "paused" | "held"; ms: number };
+export type VoiceEvent = { type: "start" | "tick" | "pause" | "send" | "discard" | "transcribe"; t: number };
+/** What to do with the recorder: begin, pause, go on, stop and keep, stop and upload, stop and throw away, stop and turn into text. */
+export type VoiceEffect = "record" | "pause" | "resume" | "stop" | "upload" | "drop" | "transcribe" | null;
 
-/** The recorder (D5, D10): only a send or a discard ends a note; the limit stops it and waits. */
+/** How much of a note is recorded, in ms. */
+export function spoken(v: Voice, now: number): number {
+  if (v.mode === "off") return 0;
+  return v.mode === "recording" ? Math.min(VOICE_LIMIT_MS, v.ms + Math.max(0, now - v.at)) : v.ms;
+}
+
+/** The recorder (D5, D10): only a send or a discard ends a note; the limit stops it and waits; "pause" pauses or goes on. */
 export function voiceStep(v: Voice, e: VoiceEvent): [Voice, VoiceEffect] {
-  if (v.mode === "off") return e.type === "start" ? [{ mode: "recording", since: e.t }, "record"] : [v, null];
+  if (v.mode === "off") return e.type === "start" ? [{ mode: "recording", ms: 0, at: e.t }, "record"] : [v, null];
   if (e.type === "send") return [{ mode: "off" }, "upload"];
   if (e.type === "discard") return [{ mode: "off" }, "drop"];
-  if (e.type === "tick" && v.mode === "recording" && e.t - v.since >= VOICE_LIMIT_MS) return [{ mode: "held", since: v.since }, "stop"];
+  // Item 22: the note is kept, held, until its text is there.
+  if (e.type === "transcribe") return [{ mode: "held", ms: spoken(v, e.t) }, "transcribe"];
+  if (e.type === "pause" && v.mode === "paused") return [{ mode: "recording", ms: v.ms, at: e.t }, "resume"];
+  if (v.mode === "recording" && spoken(v, e.t) >= VOICE_LIMIT_MS) return [{ mode: "held", ms: VOICE_LIMIT_MS }, "stop"];
+  if (e.type === "pause" && v.mode === "recording") return [{ mode: "paused", ms: spoken(v, e.t) }, "pause"];
   return [v, null];
 }
 

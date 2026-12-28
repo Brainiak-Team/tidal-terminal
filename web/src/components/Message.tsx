@@ -3,10 +3,12 @@ import { api, fileUrl, type ChatMessage, type Message, type MessageFile, type Re
 import { deliveryLook, reactionRow } from "../lib/delivery.ts";
 import { Glyph } from "./Glyph.tsx";
 import { clock } from "../lib/gesture.ts";
+import { readMarks } from "../lib/marks.ts";
 import { Markdown } from "../lib/markdown.tsx";
+import { useReveal } from "../lib/reveal.ts";
 
 /** One message in a standing chat: text as Markdown, a card's buttons, a file as picture, player or tile (D4, D7, D11). */
-export function MessageView({ message, identity, agent, glyph, isSeen = () => false, chosen, onPress, onRetry, onDiscard, project }: {
+export function MessageView({ message, identity, agent, glyph, isSeen = () => false, chosen, onPress, onRetry, onDiscard, project, fresh = false, onTyped }: {
   message: ChatMessage; identity: string; agent: string;
   /** The agent's glyph code: its seen reaction shows as the glyph on my messages (D4). */
   glyph?: string;
@@ -21,8 +23,11 @@ export function MessageView({ message, identity, agent, glyph, isSeen = () => fa
   onDiscard?: (message: ChatMessage) => void;
   /** The project this chat belongs to: its files can be saved there (0.5.0, D37). */
   project?: string;
+  /** 1.0.0 item 6: it arrived while this chat was open, so its text types itself in; `onTyped` once it has. */
+  fresh?: boolean; onTyped?: () => void;
 }) {
   const mine = message.from === "me";
+  const reveal = useReveal(message.text, fresh && !message.press, onTyped);
   const who = mine ? "Mainiak" : (message.nick || agent);
   if (message.press) {
     return (
@@ -34,21 +39,23 @@ export function MessageView({ message, identity, agent, glyph, isSeen = () => fa
   }
   const file = message.file;
   // A file message's text is usually just its name; show it only when it says something more.
-  const text = message.audio ? "" : file && (message.text === file.name || !message.text.trim()) ? "" : message.text;
+  const text = message.audio ? "" : file && (message.text === file.name || !message.text.trim()) ? "" : reveal.shown;
+  const typing = reveal.typing && !!text;
   const look = mine ? deliveryLook(message.delivery) : deliveryLook(null);
+  const marks = message.audio || file?.voice ? readMarks(message.audio?.name ?? file!.name) : null;
   const rx = reactionRow(message, isSeen);
   const hasRx = (rx.seen && !!glyph) || rx.emoji.length > 0;
   return (
     <div className={`m${mine ? " me" : ""}${message.card ? " has-card" : ""}${look.cls ? ` ${look.cls}` : ""}${hasRx ? " has-rx" : ""}`}
-      data-id={message.id} data-delivery={mine ? (message.delivery ?? "") : undefined}>
-      <div className="who">{who}</div>
+      data-id={message.id} data-delivery={mine ? (message.delivery ?? "") : undefined} data-typing={typing || undefined}>
+      <div className="who">{who}{message.scheduled && <span className="sched" title="Sent by a scheduled task, not a reply" data-testid="scheduled"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.2l2.2 1.3" /></svg>scheduled task</span>}</div>
       <div className="bubwrap">
         <div className={`bub${(file || message.audio) && !text && !message.card ? " bare" : ""}`}>
           {text && <div className="md"><Markdown text={text} /></div>}
           {message.audio && <AudioPlayer url={message.audio.url} name={message.audio.name} />}
           {file && <Attachment identity={identity} file={file} />}
           {file && project && !message.local && <SaveToProject key={project} project={project} identity={identity} file={file} />}
-          {message.card && <Card message={message} chosen={chosen} onPress={onPress} />}
+          {message.card && !typing && <Card message={message} chosen={chosen} onPress={onPress} />}
         </div>
         {hasRx && (
           <div className="rx" data-testid="reactions">
@@ -57,6 +64,7 @@ export function MessageView({ message, identity, agent, glyph, isSeen = () => fa
           </div>
         )}
       </div>
+      {marks && <div className="note-marks" data-testid="note-marks"><span>began {marks.began}</span><span>finished {marks.finished}</span></div>}
       {look.label && (look.cls === "failed"
         ? <div className="state-row">
             {message.audio && <button className="state" onClick={() => onDiscard?.(message)} data-testid="discard-note"><u>discard</u></button>}

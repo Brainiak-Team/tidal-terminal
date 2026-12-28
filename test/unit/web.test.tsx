@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
-  DWELL_MS, HOLD_MS, IDLE, SWIPE_PX, VOICE_LIMIT_MS, clock, moveItem, pick, step, voiceStep,
+  DWELL_MS, HOLD_MS, IDLE, SWIPE_PX, VOICE_LIMIT_MS, clock, moveItem, pick, spoken, step, voiceStep,
   type Effect, type Gesture, type GestureEvent, type Voice,
 } from "../../web/src/lib/gesture.ts";
 import { Markdown } from "../../web/src/lib/markdown.tsx";
@@ -53,10 +53,10 @@ describe("T17 send-switcher", () => {
 });
 
 describe("T21 voice on the switcher", () => {
-  it("while recording: up sends the note, down discards, a tap and a hold do nothing", () => {
+  it("while recording: up sends the note, down discards, a tap pauses, a hold does nothing", () => {
     expect(run([ev("down", 300, 600, 0), ev("move", 300, 550, 60)], true).effects).toEqual(["voice-send"]);
     expect(run([ev("down", 300, 600, 0), ev("move", 300, 650, 60)], true).effects).toEqual(["voice-discard"]);
-    expect(run([ev("down", 300, 600, 0), ev("up", 300, 600, 60)], true).effects).toEqual([]);
+    expect(run([ev("down", 300, 600, 0), ev("up", 300, 600, 60)], true).effects).toEqual(["voice-pause"]);
     expect(run([ev("down", 300, 600, 0), ev("tick", 300, 600, HOLD_MS * 3), ev("up", 300, 600, HOLD_MS * 3)], true).effects).toEqual([]);
   });
   it("the recorder latches, stops at the limit and waits for a swipe", () => {
@@ -69,11 +69,24 @@ describe("T21 voice on the switcher", () => {
     }
     expect(fx).toEqual(["record", null, "stop", null, "upload"]);
     expect(v).toEqual({ mode: "off" });
-    expect(voiceStep({ mode: "held", since: 0 }, { type: "discard", t: 1 })).toEqual([{ mode: "off" }, "drop"]);
+    expect(voiceStep({ mode: "held", ms: 0 }, { type: "discard", t: 1 })).toEqual([{ mode: "off" }, "drop"]);
+  });
+  it("a paused note stands still, its pause does not count, and it goes on from there (1.0.0 item 25)", () => {
+    let v: Voice = { mode: "off" };
+    const go = (type: "start" | "tick" | "pause" | "send", t: number) => { const [n, f] = voiceStep(v, { type, t }); v = n; return f; };
+    expect(go("start", 0)).toBe("record");
+    expect(go("pause", 5000)).toBe("pause");
+    expect(spoken(v, 900_000)).toBe(5000);
+    expect(go("tick", 900_000)).toBeNull();
+    expect(go("pause", 900_000)).toBe("resume");
+    expect(spoken(v, 903_000)).toBe(8000);
+    expect(go("tick", 900_000 + VOICE_LIMIT_MS - 5000)).toBe("stop");
+    expect(go("pause", 2_000_000)).toBeNull(); // at the limit there is nothing to go on with
+    expect(go("send", 2_000_000)).toBe("upload");
   });
   it("clock and pick", () => {
     expect(clock(0)).toBe("0:00");
-    expect(clock(VOICE_LIMIT_MS)).toBe("4:00");
+    expect(clock(VOICE_LIMIT_MS)).toBe("10:00");
     expect(clock(61_900)).toBe("1:01");
     expect(pick(-60, 0)).toBe("voice");
     expect(pick(-40, -40)).toBe("agents");

@@ -34,7 +34,23 @@ export interface SessionSnapshot {
   lastDelivered: number | null;
   /** Outbound messages whose delivery failed, newer than the last good delivery. */
   undelivered: number;
+  /** 1.0.0 item 11: the Ghostly chats (the agent's own chat ids) the claimed and due messages came from; with none, the chat of the newest message taken up. Scheduled tasks name no chat. */
+  chats: string[];
 }
+
+/** 1.0.0 item 9: one delivered reply: when it went out, to which Ghostly chat (the agent's own chat id), and whether a scheduled task sent it. */
+export interface Sent { id: string | null; chat: string; from: number; to: number; task: boolean }
+
+/** NanoClaw names a Ghostly chat `ghostly:<identity>:<chat id>`. Null for every other channel. */
+export function ghostlyChat(platformId: string | null): string | null {
+  return /^ghostly:[^:]+:(.+)$/.exec(platformId ?? "")?.[1] ?? null;
+}
+
+/** The message Tidal shows is this delivered reply: the same id, or a time between its writing and its delivery. */
+export function isSent(s: Sent, m: { id: string; timestamp: number }): boolean {
+  return s.id === m.id || (m.timestamp >= s.from - SENT_SLACK_MS && m.timestamp <= s.to + SENT_SLACK_MS);
+}
+const SENT_SLACK_MS = 1000;
 
 /** One exchange for metrics (D10): a waking inbound message and the first reply to it. */
 export interface Exchange {
@@ -89,7 +105,7 @@ export class SessionReader {
   /** The live state of one session (P1 D12). `now` is epoch ms. */
   snapshot(path: string, now = Date.now()): SessionSnapshot {
     const dir = join(this.root, path);
-    const snap: SessionSnapshot = { path, claimed: 0, due: 0, retrying: 0, tool: null, heartbeat: null, lastDelivered: null, undelivered: 0 };
+    const snap: SessionSnapshot = { path, claimed: 0, due: 0, retrying: 0, tool: null, heartbeat: null, lastDelivered: null, undelivered: 0, chats: [] };
     try { snap.heartbeat = statSync(join(dir, HEARTBEAT)).mtimeMs; } catch { /* no heartbeat yet */ }
 
     const out = open(join(dir, OUTBOUND));
@@ -107,14 +123,25 @@ export class SessionReader {
     const inb = open(join(dir, INBOUND));
     try {
       const pending = inb.prepare(
-        "SELECT id, process_after, tries FROM messages_in WHERE status = 'pending' AND \"trigger\" = 1 AND kind != 'system'",
-      ).all() as Array<{ id: string; process_after: string | null; tries: number | null }>;
+        "SELECT id, kind, platform_id, process_after, tries FROM messages_in WHERE status = 'pending' AND \"trigger\" = 1 AND kind != 'system'",
+      ).all() as Array<{ id: string; kind: string; platform_id: string | null; process_after: string | null; tries: number | null }>;
+      const from: Array<{ kind: string; platform_id: string | null }> = [];
       for (const m of pending) {
         if (acks.has(m.id)) continue;
         if (m.process_after && Date.parse(m.process_after) > now) continue;
         snap.due++;
+        from.push(m);
         if ((m.tries ?? 0) >= RETRY_BLOCKAGE_TRIES) snap.retrying++;
       }
+      const source = inb.prepare("SELECT kind, platform_id FROM messages_in WHERE id = ? AND \"trigger\" = 1 AND kind != 'system'");
+      for (const [id, status] of acks) if (status === "processing") { const m = source.get(id) as { kind: string; platform_id: string | null } | undefined; if (m) from.push(m); }
+      if (!from.length) {
+        // Nothing claimed or due, yet a tool may run or the heartbeat be fresh: that work belongs to the newest message taken up.
+        const recent = inb.prepare("SELECT id, kind, platform_id FROM messages_in WHERE \"trigger\" = 1 AND kind != 'system' ORDER BY seq DESC LIMIT 20").all() as Array<{ id: string; kind: string; platform_id: string | null }>;
+        const last = recent.find((m) => acks.has(m.id));
+        if (last) from.push(last);
+      }
+      snap.chats = [...new Set(from.filter((m) => m.kind !== "task").map((m) => ghostlyChat(m.platform_id)).filter((c) => c !== null))].sort();
       if (tableExists(inb, "delivered")) {
         const lastGood = inb.prepare("SELECT MAX(delivered_at) AS t FROM delivered WHERE status = 'delivered'").get() as { t: string | null };
         const failed = inb.prepare("SELECT COUNT(*) AS n FROM delivered WHERE status = 'failed' AND (? IS NULL OR delivered_at > ?)")
@@ -124,6 +151,38 @@ export class SessionReader {
       }
     } finally { inb.close(); }
     return snap;
+  }
+
+  private readonly sentCache = new Map<string, { key: string; sent: Sent[] }>();
+
+  /** Replies this session delivered to Ghostly chats (1.0.0 item 9). Read again only when either database changed. */
+  sent(path: string): Sent[] {
+    const files = [INBOUND, OUTBOUND].map((f) => join(this.root, path, f));
+    const key = files.flatMap((f) => [f, `${f}-wal`]).map((f) => { try { const s = statSync(f); return `${s.mtimeMs}/${s.size}`; } catch { return ""; } }).join(" ");
+    const held = this.sentCache.get(path);
+    if (held?.key === key) return held.sent;
+    const inb = open(files[0]);
+    let kinds: Map<string, string>;
+    let delivered: Map<string, { id: string | null; at: number }>;
+    try {
+      kinds = new Map((inb.prepare("SELECT id, kind FROM messages_in WHERE kind != 'system'").all() as Array<{ id: string; kind: string }>).map((r) => [r.id, r.kind]));
+      delivered = new Map(tableExists(inb, "delivered")
+        ? (inb.prepare("SELECT message_out_id, platform_message_id, delivered_at FROM delivered WHERE status = 'delivered'").all() as Array<{ message_out_id: string; platform_message_id: string | null; delivered_at: string }>)
+          .map((r) => [r.message_out_id, { id: r.platform_message_id, at: Date.parse(r.delivered_at) }])
+        : []);
+    } finally { inb.close(); }
+    // A task runs in a session of its own: there, a message that answers nothing by name is the task's too.
+    const tasksOnly = kinds.size > 0 && [...kinds.values()].every((k) => k === "task");
+    const sent: Sent[] = [];
+    const out = open(files[1]);
+    try {
+      for (const r of out.prepare("SELECT id, in_reply_to, timestamp, platform_id FROM messages_out ORDER BY seq").all() as Array<{ id: string; in_reply_to: string | null; timestamp: string; platform_id: string | null }>) {
+        const chat = ghostlyChat(r.platform_id), d = delivered.get(r.id);
+        if (chat && d) sent.push({ id: d.id, chat, from: Date.parse(r.timestamp), to: d.at, task: r.in_reply_to ? kinds.get(r.in_reply_to) === "task" : tasksOnly });
+      }
+    } finally { out.close(); }
+    this.sentCache.set(path, { key, sent });
+    return sent;
   }
 
   /** Waking inbound messages since `since` (ISO) and their first delivered reply, for metrics (D10). */

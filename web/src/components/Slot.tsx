@@ -1,9 +1,11 @@
 import { type CSSProperties } from "react";
 import type { LightState, SlotBody } from "../../../server/panel.ts";
+import type { PageView } from "../../../server/previews.ts";
 import { Markdown } from "../lib/markdown.tsx";
+import { inSlot, Pages } from "./Previews.tsx";
 
 /** One slot's drawing (0.5.0). Everything is a React element built from checked data; slot text never becomes HTML. */
-export function Slot({ body, onTick }: { body: SlotBody; onTick: (index: number, text: string, done: boolean) => void }) {
+export function Slot({ body, pages, onTick }: { body: SlotBody; pages: PageView[]; onTick: (index: number, text: string, done: boolean) => void }) {
   if (isEmpty(body)) return <p className="muted">nothing here yet</p>;
   switch (body.kind) {
     case "list": return <ul className="sl-list">{body.items.map((t, i) => <li key={i}><Markdown text={t} /></li>)}</ul>;
@@ -29,6 +31,14 @@ export function Slot({ body, onTick }: { body: SlotBody; onTick: (index: number,
         ))}</tbody>
       </table></div>
     );
+    case "preview": {
+      const missing = body.pages.filter((n) => !pages.some((p) => p.page === n));
+      return <>
+        <Pages pages={inSlot(body, pages)} />
+        {missing.map((n) => <p key={n} className="muted">{n}: no finished page yet</p>)}
+        {!body.pages.length && !pages.length && <p className="muted">no finished page yet</p>}
+      </>;
+    }
   }
 }
 
@@ -40,7 +50,7 @@ function isEmpty(b: SlotBody): boolean {
     case "links": return !b.links.length;
     case "lights": return !b.lights.length;
     case "timeline": return !b.points.length;
-    case "meter": return false;
+    case "meter": case "preview": return false;
   }
 }
 

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type AgentView, type FileList, type HeaderProject, type PanelView, type SlotView } from "../lib/api.ts";
+import type { PageView } from "../../../server/previews.ts";
 import { FilesTab, Shelf } from "./Files.tsx";
 import { Glyph } from "./Glyph.tsx";
+import { inSlot, Pages, usePages } from "./Previews.tsx";
 import { Slot } from "./Slot.tsx";
 import { statusLabel } from "../lib/glyphs.ts";
 import { SpecPanel } from "./SpecPanel.tsx";
@@ -36,6 +38,9 @@ export function Panel({ project, agent, projects = [], rev, compact, onError, on
   }, [project, rev, tab]);
   const list = held?.project === project ? held.list : null;
   const v = view?.project === project ? view : null;
+  const pages = usePages(agent ? null : project, rev);
+  const shown = new Set(v?.slots.flatMap((s) => (s.body?.kind === "preview" ? inSlot(s.body, pages) : [])));
+  const rest = v ? pages.filter((p) => !shown.has(p)) : []; // a finished page is never missing because no slot names it
   return (
     <aside className="panel" aria-label={`${agent?.id ?? project} panel`} data-testid="panel">
       <header className="pn-head">
@@ -46,10 +51,11 @@ export function Panel({ project, agent, projects = [], rev, compact, onError, on
       {agent && <AgentProjects agent={agent.id} projects={projects} />}
       {!agent && <nav className="pn-tabs" aria-label="Panel views">{(["panel", "files"] as const).map((t) => <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)} data-testid={`tab-${t}`}>{t === "panel" ? "Panel" : "Files"}</button>)}</nav>}
       {tab === "files" && !agent ? <FilesTab key={project} project={project} list={list} /> : <>
-      {v?.fabrication ? <SpecPanel key={project} view={v} run={run} /> : <div className="pn-slots">
-        {v && !v.slots.length && <p className="empty label">no slots yet</p>}
-        {v?.slots.map((s) => <SlotCard key={`${project}/${s.file}`} slot={s} compact={compact} run={run} project={project} canFeature={v.slots.filter((x) => x.featured).length < v.maxFeatured} />)}
+      {v?.fabrication ? <SpecPanel key={project} view={v} run={run}><Pages pages={rest} /></SpecPanel> : <div className="pn-slots">
+        {v && !v.slots.length && !rest.length && <p className="empty label">no slots yet</p>}
+        {v?.slots.map((s) => <SlotCard key={`${project}/${s.file}`} slot={s} compact={compact} run={run} project={project} pages={pages} canFeature={v.slots.filter((x) => x.featured).length < v.maxFeatured} />)}
         {!!v?.over.length && <p className="muted pn-over" data-testid="panel-over">{v.over.length} more {v.over.length === 1 ? "slot is" : "slots are"} waiting for room.</p>}
+        <Pages pages={rest} />
       </div>}
       {!agent && <Shelf list={list} onOpen={() => setTab("files")} />}
       {v && !v.fabrication && <Limit key={v.limit} view={v} onSet={(n) => run(api.panelLimit(project, n))} />}
@@ -82,8 +88,8 @@ function Limit({ view, onSet }: { view: PanelView; onSet: (n: number) => void })
   );
 }
 
-function SlotCard({ slot, project, compact, canFeature, run }: { slot: SlotView; project: string; compact: boolean; canFeature: boolean; run: (p: Promise<PanelView>) => void }) {
-  const [open, setOpen] = useState(!compact);
+function SlotCard({ slot, project, pages, compact, canFeature, run }: { slot: SlotView; project: string; pages: PageView[]; compact: boolean; canFeature: boolean; run: (p: Promise<PanelView>) => void }) {
+  const [open, setOpen] = useState(!compact || slot.body?.kind === "preview");
   const [menu, setMenu] = useState(false);
   const [mode, setMode] = useState<"rename" | "clear" | null>(null);
   const [title, setTitle] = useState(slot.title);
@@ -116,7 +122,7 @@ function SlotCard({ slot, project, compact, canFeature, run }: { slot: SlotView;
       )}
       {mode === "clear" && <div className="sl-menu"><span>Remove this slot?</span><button className="primary" onClick={() => { run(api.clearSlot(project, slot.file)); close(); }}>Clear</button><button onClick={close}>Cancel</button></div>}
       {(open || !compact) && <div className="sl-body">{slot.body
-        ? <Slot body={slot.body} onTick={(i, t, d) => run(api.tick(project, slot.file, i, t, d))} />
+        ? <Slot body={slot.body} pages={pages} onTick={(i, t, d) => run(api.tick(project, slot.file, i, t, d))} />
         : <p className="muted" data-testid="slot-error">Cannot draw this slot: {slot.error}.</p>}</div>}
     </article>
   );

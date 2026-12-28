@@ -1,7 +1,8 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
-import { Agent, request } from "node:http";
-import { writeFileSync } from "node:fs";
+import { Agent, createServer, request } from "node:http";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { openDb, Settings } from "../../server/state.ts";
 import { FAKE_BIN, tempHome, until } from "./helpers.ts";
@@ -65,4 +66,40 @@ describe("server process (T1)", () => {
       db.close();
     } finally { t.done(); }
   });
+
+  it("1.0.0 item 24: previews open on their own port and stop with the server; a taken port leaves Tidal running", async () => {
+    const t = tempHome("a");
+    const blocker = createServer();
+    try {
+      const port = 20000 + Math.floor(Math.random() * 20000), second = port + 1;
+      const configFile = join(t.home, "tidal.config.json");
+      writeFileSync(configFile, JSON.stringify({
+        allowedLogin: LOGIN, port, dataDir: "data", address: "https://tidal.example", previews: { port: second, address: "https://tidal.example:9443" },
+        ghostly: { bin: FAKE_BIN, home: t.home, identities: [{ id: "a", profile: "a" }] }, standing: { identity: "a", agents: [{ id: "alleniak", glyph: "al", chat: "c1" }] },
+        projects: { dir: "Projects" }, mirrors: { dir: "mirrors" },
+      }));
+      const site = join(t.home, "mirrors", "alleniak", ".tidal", "previews", "TT", "Site");
+      mkdirSync(site, { recursive: true });
+      writeFileSync(join(site, "index.html"), '{"page":true}');
+      const up = () => until(async () => (await http(port, "/api/health").catch(() => null))?.status === 200, 15_000, "server up");
+
+      const server = run(configFile);
+      await up();
+      const secret = () => { const db = openDb(join(t.home, "data", "tidal.db")); try { return new Settings(db).get<string>("previews.secret")!; } finally { db.close(); } };
+      const first = secret(), key = createHmac("sha256", first).update(JSON.stringify(["alleniak", "TT", "Site"])).digest("base64url");
+      const page = await until(() => http(second, `/${key}/alleniak/TT/Site/`).catch(() => null), 5000, "previews up");
+      expect([page.status, page.json()]).toEqual([200, { page: true }]);
+      expect((await http(second, "/alleniak/TT/Site/")).status).toBe(404);
+      server.child.kill("SIGTERM");
+      expect(await server.exited).toBe(0);
+
+      await new Promise<void>((done) => blocker.listen(second, "127.0.0.1", done));
+      const again = run(configFile);
+      await up();
+      await until(async () => again.log().includes("previews are off"), 5000, "the reason in the log");
+      expect(secret()).toBe(first); // a page keeps its address through a restart
+      again.child.kill("SIGTERM");
+      expect(await again.exited).toBe(0);
+    } finally { blocker.close(); t.done(); }
+  }, 40_000);
 });

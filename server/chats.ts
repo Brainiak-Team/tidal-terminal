@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import type { Bridge } from "./ghostly/bridge.ts";
 import { type ProjectStore } from "./projects.ts";
 import type { Db } from "./state.ts";
-import { SwitchError, type SwitchState, type SwitchStore } from "./switches.ts";
+import { SwitchError, type Switch, type SwitchState, type SwitchStore } from "./switches.ts";
 import type { GuestControl } from "./guests.ts";
 
 /**
@@ -35,11 +35,14 @@ export interface ChatControl {
   /** Latest message time per work-identity chat id, for sorting (D3). */
   lastMessages(): Promise<Map<string, number>>;
   /** Messages of a chat, the work identity's own marked `mine`; without it the kickoff is never repeated. */
-  history?(chat: string, limit: number): Promise<Array<{ mine: boolean; text: string }>>;
+  history?(chat: string, limit: number): Promise<Array<{ mine: boolean; text: string; file?: boolean }>>;
 }
 
 /** 0.5.1: how long the owner has to answer the kickoff before it goes out once more. */
 export const KICKOFF_WAIT = 45_000;
+/** 1.0.0 item 13: the kickoff's fixed opening, and the line before what he wrote while the chat was connecting. */
+const KICKOFF_OPENING = "Project chat opened:";
+const KICKOFF_ALSO = "Also sent while this chat was connecting:";
 
 export class ChatError extends Error {}
 
@@ -49,7 +52,7 @@ const STATE_TEXT: Record<SwitchState, string> = { direct: "Direct", approval: "A
 export function kickoffText(chat: string, project: string, state: SwitchState, others: Array<{ agent: string; state: SwitchState }>): string {
   const on = others.filter((o) => o.state !== "off");
   return [
-    `Project chat opened: "${chat}".`,
+    `${KICKOFF_OPENING} "${chat}".`,
     `Project: ${project} (files at /workspace/extra/projects/${project}).`,
     `Your access: ${STATE_TEXT[state]}.`,
     `Also switched on: ${on.length ? on.map((o) => `${o.agent} (${STATE_TEXT[o.state]})`).join(", ") : "nobody"}.`,
@@ -65,6 +68,9 @@ export class ChatStore extends EventEmitter {
   private readonly now: () => number;
   /** The owner is in a turn now: the kickoff arrived, so it is not sent again. */
   working: (agent: string) => boolean = () => false;
+
+  /** Updates whose one chat is being opened now. */
+  private readonly opening = new Set<string>();
 
   constructor(db: Db, control: ChatControl, switches: SwitchStore, projects: ProjectStore, now: () => number = Date.now) {
     super();
@@ -114,6 +120,14 @@ export class ChatStore extends EventEmitter {
     const header = this.switches.list(project);
     const me = header.find((s) => s.agent === owner);
     if (!me || me.state === "off") throw new ChatError(`${owner} is not switched on for ${project}`);
+    // 1.0.0 item 18: an update has exactly one chat, archived or not. Updates that already had several keep them.
+    if (!this.projects.list().find((p) => p.name === project)?.parent) return this.open(project, owner, clean, me.state, header);
+    if (this.opening.has(project) || this.list(project).length) throw new ChatError(`${project} already has its chat`);
+    this.opening.add(project);
+    try { return await this.open(project, owner, clean, me.state, header); } finally { this.opening.delete(project); }
+  }
+
+  private async open(project: string, owner: string, clean: string, state: SwitchState, header: Switch[]): Promise<ProjectChat> {
     const { chat, agentChat } = await this.control.open(owner, clean);
     // Any failure after open undoes the whole create, or each retry leaves a chat and a wiring behind (P3 test 2).
     let wired = false;
@@ -122,7 +136,7 @@ export class ChatStore extends EventEmitter {
       wired = true;
       this.db.prepare("INSERT INTO project_chats (id, project, owner, name, agent_chat, archived, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)")
         .run(chat, project, owner, clean, agentChat, this.now());
-      await this.control.send(chat, kickoffText(clean, project, me.state, header.filter((s) => s.agent !== owner)));
+      await this.control.send(chat, kickoffText(clean, project, state, header.filter((s) => s.agent !== owner)));
     } catch (err) {
       this.db.prepare("DELETE FROM project_chats WHERE id = ?").run(chat);
       if (wired) await this.control.unwire(owner, agentChat).catch(() => {});
@@ -130,21 +144,27 @@ export class ChatStore extends EventEmitter {
       throw err;
     }
     this.changed();
-    const timer = setTimeout(() => void this.repeatKickoff(chat).catch((err) => console.warn("chats: kickoff check failed:", err instanceof Error ? err.message : err)), KICKOFF_WAIT);
-    timer.unref();
+    // Twice: an agent restarting for its new folder can miss the first repeat too (1.0.0 item 13).
+    for (const wait of [KICKOFF_WAIT, KICKOFF_WAIT * 3]) {
+      setTimeout(() => void this.repeatKickoff(chat).catch((err) => console.warn("chats: kickoff check failed:", err instanceof Error ? err.message : err)), wait).unref();
+    }
     return this.get(chat);
   }
 
   /**
-   * 0.5.1: a kickoff sent before the new wiring is live is lost, and the chat stays silent. Sent once more when nothing
-   * but the kickoff is in the chat (Ghostly's own "joined" line aside) and the owner is not working on it.
+   * 0.5.1: a kickoff sent before the new wiring is live is lost, and the chat stays silent. Sent again while the agent
+   * has said nothing (Ghostly's own "joined" line aside) and is not working. 1.0.0 item 13: what he wrote meanwhile was
+   * lost the same way, so it goes along.
    */
   async repeatKickoff(id: string): Promise<boolean> {
     const chat = this.list().find((c) => c.id === id);
     if (!chat || chat.archived || this.frozen(chat) || !this.control.history || this.working(chat.owner)) return false;
-    const said = (await this.control.history(id, 20)).filter((m) => !m.text.startsWith("👋"));
-    if (said.length !== 1 || !said[0].mine) return false;
-    await this.control.send(id, said[0].text);
+    const said = (await this.control.history(id, 50)).filter((m) => !m.text.startsWith("👋"));
+    if (!said.length || said.some((m) => !m.mine) || !said[0].text.startsWith(KICKOFF_OPENING)) return false;
+    const his = said.filter((m) => !m.text.startsWith(KICKOFF_OPENING));
+    const texts = his.filter((m) => !m.file).map((m) => m.text.trim()).filter(Boolean), files = his.length - texts.length;
+    const also = [...texts, ...(files ? [`(${files} ${files === 1 ? "file or voice note" : "files or voice notes"}: ask for ${files === 1 ? "it" : "them"} again)`] : [])];
+    await this.control.send(id, also.length ? `${said[0].text}\n\n${KICKOFF_ALSO}\n${also.join("\n\n")}` : said[0].text);
     return true;
   }
 
@@ -363,7 +383,11 @@ export function ghostlyChats(bridge: Bridge, work: string, agentIdentity: (agent
     async open(owner, name) {
       const agent = bridge.get(identityOf(owner));
       const { chat, invite } = await bridge.get(work).call<{ chat: string; invite: string }>("invite.create", { label: `${owner} · ${name}` });
-      const joined = await agent.call<{ chat: string }>("invite.join", { invite, label: name });
+      // 1.0.0 item 12: a chat the agent never joined is of no use to anyone, so it does not stay behind.
+      const joined = await agent.call<{ chat: string }>("invite.join", { invite, label: name }).catch(async (err) => {
+        await bridge.get(work).call("chat.remove", { chat, yes: true }).catch(() => {});
+        throw new ChatError(`${owner} could not join the new chat, so it was not created: ${err instanceof Error ? err.message : err}`);
+      });
       return { chat, agentChat: joined.chat };
     },
     wire: (owner, agentChat, name) => run(commands.wire, owner, agentChat, name),
@@ -375,7 +399,7 @@ export function ghostlyChats(bridge: Bridge, work: string, agentIdentity: (agent
         .catch((err) => console.warn(`chats: the agent side of chat ${chat} was not removed:`, err instanceof Error ? err.message : err));
     },
     async send(chat, text) { await bridge.get(work).send(chat, text); },
-    async history(chat, limit) { return (await bridge.get(work).history(chat, limit)).map((m) => ({ mine: m.from === "me" || m.from === work, text: m.text })); },
+    async history(chat, limit) { return (await bridge.get(work).history(chat, limit)).map((m) => ({ mine: m.from === "me" || m.from === work, text: m.text, ...(m.file ? { file: true } : {}) })); },
     async lastMessages() {
       return new Map((await bridge.get(work).chats()).filter((c) => c.lastMessageAt !== null).map((c) => [c.id, c.lastMessageAt as number]));
     },

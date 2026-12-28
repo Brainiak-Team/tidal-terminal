@@ -1,12 +1,16 @@
 import { EventEmitter } from "node:events";
 import type { AgentConfig, Config } from "./config.ts";
 import type { Bridge, Message } from "./ghostly/bridge.ts";
+import type { Sent } from "./sessions.ts";
 import type { Settings } from "./state.ts";
 
 /** The status light (0.4.0 P1 D9, amends D21): none when idle; working; waiting on you; blockage. */
 export type Light = "idle" | "working" | "waiting" | "blockage";
 /** The glyph (P1 D9): lit when awake, unlit when sleeping, its light pulsing on and off when down. */
 export type GlyphState = "awake" | "sleeping" | "down";
+
+/** 1.0.0 item 11: where an agent works now: its standing chat, and other chats by the agent's own ids. */
+export interface BusyChats { standing: boolean; chats: string[] }
 
 /**
  * What says an agent is working now, and whether its NanoClaw side is down. Emits "change". 0.3.1 infers both from
@@ -24,12 +28,21 @@ export interface StatusSource extends EventEmitter {
   watch?(delta: 1 | -1): void;
   /** A fresh history of the agent's standing chat, as the work identity sees it. */
   take?(agent: string, messages: readonly Message[]): void;
+  /** Item 11: the chats the agent works in. A source without it knows the standing chat only. */
+  busyIn?(agent: string): BusyChats;
+  /** Item 9: what scheduled tasks sent to a chat (null = the standing chat). A new one emits "scheduled" (agent, chat). */
+  scheduled?(agent: string, chat: string | null): Sent[];
 }
 
 /** A working light set by hand: tests and the container build (D9). Emits "change". */
 export class FakeStatus extends EventEmitter implements StatusSource {
   private readonly flags = { working: new Set<string>(), blocked: new Set<string>(), asleep: new Set<string>(), down: new Set<string>() };
   watchers = 0;
+  /** Agent-side ids of chats an agent works in; an agent without an entry works in its standing chat. */
+  readonly chats = new Map<string, string[]>();
+  readonly sent = new Map<string, Sent[]>();
+  busyIn(agent: string): BusyChats { const chats = this.chats.get(agent); return { standing: !chats && this.working(agent), chats: this.working(agent) ? chats ?? [] : [] }; }
+  scheduled(agent: string, chat: string | null): Sent[] { return (this.sent.get(agent) ?? []).filter((s) => s.chat === (chat ?? "")); }
   working(agent: string): boolean { return this.flags.working.has(agent); }
   blocked(agent: string): boolean { return this.flags.blocked.has(agent); }
   asleep(agent: string): boolean { return this.flags.asleep.has(agent); }
@@ -109,7 +122,10 @@ export class RelayStatus extends EventEmitter implements StatusSource {
   }
 }
 
-export interface AgentView { id: string; glyph: string; chat: string; light: Light; state: GlyphState; waiting: string | null; unread: boolean; /** Has a panel: agents in NanoClaw (0.5.2). */ panel: boolean }
+/** 1.0.0 item 16: the custodian looks after the agents instead of working in projects. Her glyph from the design set (D68) marks her. */
+const CUSTODIAN_GLYPH = "ka";
+
+export interface AgentView { /** Set apart at the end of the strip, never moved by a drag (item 16). */ apart?: boolean; id: string; glyph: string; chat: string; light: Light; state: GlyphState; waiting: string | null; unread: boolean; /** Has a panel: agents in NanoClaw (0.5.2). */ panel: boolean; /** Item 11: Mainiak's ids of the chats the agent works in now. */ busy?: string[] }
 
 const ORDER_KEY = "strip.order";
 /** P1 D9 unread: per agent, the timestamp of the newest message Mainiak has seen in the standing chat. */
@@ -134,6 +150,8 @@ export class Standing extends EventEmitter {
   private readonly waiting = new Map<string, string | null>();
   private readonly newest = new Map<string, number>();
   private last = "";
+  /** Mainiak's chat id for an agent's own id of a project chat. */
+  chatOf: (agent: string, agentChat: string) => string | undefined = () => undefined;
 
   constructor(config: Config["standing"], bridge: Bridge, settings: Settings, status: StatusSource) {
     super();
@@ -148,11 +166,13 @@ export class Standing extends EventEmitter {
 
   agent(id: string): AgentConfig | undefined { return this.config.agents.find((a) => a.id === id); }
 
-  /** Mainiak's order: the saved one, without agents no longer configured, new agents at the end. */
+  /** Mainiak's order: the saved one, without agents no longer configured, new agents at the end, and the custodian after them all. */
   order(): string[] {
     const known = this.config.agents.map((a) => a.id);
     const saved = (this.settings.get<string[]>(ORDER_KEY) ?? []).filter((id) => known.includes(id));
-    return [...saved, ...known.filter((id) => !saved.includes(id))];
+    const all = [...saved, ...known.filter((id) => !saved.includes(id))];
+    const apart = (id: string) => this.agent(id)?.glyph === CUSTODIAN_GLYPH;
+    return [...all.filter((id) => !apart(id)), ...all.filter(apart)];
   }
 
   setOrder(order: unknown): string[] {
@@ -203,10 +223,18 @@ export class Standing extends EventEmitter {
   /** Clients connected (+1) or left (-1), passed to the status source (P1 D13). */
   watch(delta: 1 | -1): void { this.status.watch?.(delta); }
 
+  /** Item 11: the chats the agent works in, by Mainiak's ids. None while it is down. */
+  private busy(agent: AgentConfig): string[] {
+    if (this.state(agent) === "down") return [];
+    const { standing, chats } = this.status.busyIn?.(agent.id) ?? { standing: this.status.working(agent.id), chats: [] };
+    return [...(standing ? [agent.chat] : []), ...chats.map((c) => this.chatOf(agent.id, c)).filter((c) => c !== undefined)];
+  }
+
   agents(): AgentView[] {
     return this.order().map((id) => {
       const agent = this.agent(id)!;
-      return { id, glyph: agent.glyph, chat: agent.chat, light: this.light(agent), state: this.state(agent), waiting: this.waiting.get(id) ?? null, unread: this.unread(id), panel: !agent.hermes };
+      const busy = this.busy(agent);
+      return { id, glyph: agent.glyph, chat: agent.chat, light: this.light(agent), state: this.state(agent), waiting: this.waiting.get(id) ?? null, unread: this.unread(id), panel: !agent.hermes, ...(agent.glyph === CUSTODIAN_GLYPH ? { apart: true } : {}), ...(busy.length ? { busy } : {}) };
     });
   }
 

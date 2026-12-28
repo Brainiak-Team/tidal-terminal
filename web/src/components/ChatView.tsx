@@ -1,23 +1,31 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type AgentView, type ChatMessage, type GuestView, type Message } from "../lib/api.ts";
-import { latestPulse, seenBy } from "../lib/delivery.ts";
+import { connecting, LATE_MS, latestPulse, seenBy } from "../lib/delivery.ts";
+import { beginnings, markOf } from "../lib/marks.ts";
+import { LINGER_MS } from "../lib/scrollbars.ts";
+import { boxFrom } from "../lib/reveal.ts";
 import { statusLabel } from "../lib/glyphs.ts";
 import { Composer } from "./Composer.tsx";
 import { Glyph } from "./Glyph.tsx";
 import { MessageView } from "./Message.tsx";
+import { ReplyBox } from "./ReplyBox.tsx";
 import { SendPulse } from "./SendPulse.tsx";
 
 /**
  * A standing chat (D17, D24). Header: the agent card only, glyph, light and state (D2). Messages live from the
  * stream; cards answered here or anywhere show the chosen button (D4).
  */
-export function ChatView({ agent, identity, messages, loading, compact, touch, sideOpen, returnSends, onMenu, onToggleSide, onAgents, onChat, onPress, onSend, onVoice, onRetry, onDiscard, project, onPanel, panelOpen }: {
+export function ChatView({ agent, identity, messages, loading, compact, touch, sideOpen, returnSends, onMenu, onToggleSide, onAgents, onChat, onPress, onSend, onVoice, onRetry, onDiscard, project, onPanel, panelOpen, behind, fresh }: {
   agent: AgentView; identity: string; messages: ChatMessage[]; loading: boolean; compact: boolean; touch: boolean; sideOpen: boolean;
   /** 0.4.0 P3: a project chat. Frozen (owner Off or out, D11) and archived chats (D2) are readable, with no composer. */
-  project?: { id: string; name: string; project: string; frozen: boolean; archived: boolean };
+  project?: { id: string; name: string; /** Shown under the name. */ under: string; project: string; frozen: boolean; archived: boolean };
   returnSends: boolean;
   /** 0.5.0: shows or hides the project panel; absent where there is none. */
   onPanel?: () => void; panelOpen?: boolean;
+  /** 1.0.0: said above the text box when the agent's copy of his files may be behind. */
+  behind?: string | null;
+  /** 1.0.0 item 6: messages that arrived here just now and have not typed themselves in yet. */
+  fresh?: Set<string>;
   onMenu: () => void; onToggleSide: () => void; onAgents: () => void; onChat: () => void; onPress: (m: Message, button: string) => Promise<void>;
   onSend: (text: string) => void; onRetry: (m: ChatMessage) => void;
   onVoice: (note: Blob, name: string) => void; onDiscard: (m: ChatMessage) => void;
@@ -40,7 +48,8 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
       const bottom = el.getBoundingClientRect().bottom;
       const pill = composer.querySelector(".compose")!.getBoundingClientRect(), glow = composer.querySelector(".sw")?.getBoundingClientRect();
       // 0.5.1: the newest message rests just above the text box. One with something to press rests above the glow,
-      // which would take the press (its circle covers 84% of its box).
+      // which would take the press (its circle covers 84% of its box); so does one of mine, which sits on the
+      // glow's side (1.0.0 item 14).
       el.style.setProperty("--composer-h", `${Math.ceil(bottom - pill.top)}px`);
       if (glow) el.style.setProperty("--glow-h", `${Math.ceil(bottom - glow.top - glow.height * 0.08)}px`);
       toEnd(); // the room changed under the list: a list that followed the newest message keeps following it
@@ -62,6 +71,26 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
     ro.observe(msgs);
     return () => { ro.disconnect(); msgs.style.removeProperty("--sb-clear"); };
   }, [touch]);
+
+  // 1.0.0 item 5: on touch, our own scroll bar, from the top of the list to just above the glow (or the text box in a
+  // chat without one). Shown while the list scrolls.
+  const ownBar = useRef<HTMLDivElement>(null);
+  const barTimer = useRef(0);
+  const moveBar = () => {
+    const el = list.current, bar = ownBar.current;
+    if (!el || !bar) return;
+    const style = getComputedStyle(section.current!);
+    const room = el.clientHeight - Math.max(0, parseFloat(style.getPropertyValue("--glow-h")) || 0) - 8;
+    const most = el.scrollHeight - el.clientHeight;
+    if (most <= 0 || room < 40) return bar.classList.remove("on");
+    const height = Math.max(28, (room * el.clientHeight) / el.scrollHeight);
+    bar.style.height = `${height}px`;
+    bar.style.transform = `translateY(${el.offsetTop + 4 + (room - height) * Math.min(1, Math.max(0, el.scrollTop / most))}px)`;
+    bar.classList.add("on");
+    clearTimeout(barTimer.current);
+    barTimer.current = window.setTimeout(() => bar.classList.remove("on"), LINGER_MS);
+  };
+  useEffect(() => () => clearTimeout(barTimer.current), []);
 
   const chosen = useMemo(() => {
     const out = new Map<string, string>();
@@ -90,10 +119,34 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) stick.current = true;
     else if (el.scrollTop < lastTop.current) stick.current = false;
     lastTop.current = el.scrollTop;
+    moveBar();
   };
   // After I send, the list goes to my message, wherever I was reading.
   const sendText = (text: string) => { stick.current = true; onSend(text); };
   const sendVoice = (note: Blob, name: string) => { stick.current = true; onVoice(note, name); };
+
+  const open = !!project && !project.archived && !project.frozen;
+  const joining = open ? connecting(messages, agent.light === "working", Date.now()) : null;
+  const [, again] = useState(0);
+  useEffect(() => {
+    if (joining !== "connecting") return;
+    const t = setTimeout(() => again((n) => n + 1), Math.max(0, messages[0].timestamp + LATE_MS - Date.now()) + 1000);
+    return () => clearTimeout(t);
+  }, [joining, messages[0]?.id]);
+
+  // 1.0.0 item 11: the box where the reply will land, in the chats the agent works in now.
+  const busy = !!agent.busy?.includes(agent.chat) && !project?.archived && !project?.frozen;
+  const from = useMemo(() => boxFrom(messages, (id) => chosen.has(id)), [messages, chosen]);
+  const waits = busy && from !== null && from > Date.now();
+  useEffect(() => {
+    if (!waits) return;
+    const t = setTimeout(() => again((n) => n + 1), from! - Date.now() + 50);
+    return () => clearTimeout(t);
+  }, [waits, from]);
+
+  // 1.0.0 item 27: where a voice note began, while it records and once it is sent.
+  const [began, setBegan] = useState<number | null>(null);
+  const starts = useMemo(() => beginnings(messages, began), [messages, began]);
 
   const label = `# ${agent.id}`;
   // 0.4.0 P4: guest calls for this project chat; refreshed as its messages change (tags, copy-backs and notes are messages).
@@ -121,10 +174,12 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
         <Glyph code={agent.glyph} light={agent.light} state={agent.state} />
         <div className="ttl">
           <b>{project ? project.name : label}</b>
-          <small>{project ? `${project.project} · ${agent.id} · ${project.archived ? "archived" : project.frozen ? "frozen" : statusLabel(agent)}` : `standing chat · ${statusLabel(agent)}`}</small>
+          <small>{project ? `${project.under} · ${agent.id} · ${project.archived ? "archived" : project.frozen ? "frozen" : statusLabel(agent)}` : `standing chat · ${statusLabel(agent)}`}</small>
         </div>
         {onPanel && <button className="ib" onClick={onPanel} aria-label={panelOpen ? "Hide panel" : "Show panel"} title={panelOpen ? "Hide panel" : "Show panel"} data-testid="panel-toggle"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M10 2.5v11" /></svg></button>}
       </header>
+      {joining && <div className="behind" role="status" data-testid="connecting">{joining === "late" ? `${agent.id} has not answered yet. ⚙ on the project shows whether it is connected.` : `Connecting. What you send now is delivered once ${agent.id} is connected.`}</div>}
+      {behind && !joining && !project?.archived && !project?.frozen && <div className="behind" role="status" data-testid="behind">{behind}</div>}
       <SendPulse pulse={pulse} id={pulseId} />
       {!touch && <div className="glow" aria-hidden="true" data-testid="glow" />}
       <div className="msgs" ref={list} onScroll={scrolled}>
@@ -133,15 +188,19 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
         {!loading && !messages.length && <div className="empty label">no messages yet</div>}
         {messages.map((m) => (
           <div key={m.id} className="msg-wrap">
-            <MessageView message={m} identity={identity} agent={agent.id} glyph={agent.glyph} isSeen={isSeen} chosen={chosen.get(m.id) ?? null} onPress={onPress} onRetry={onRetry} onDiscard={onDiscard} project={project && !project.archived ? project.project : undefined} />
+            <MessageView message={m} identity={identity} agent={agent.id} glyph={agent.glyph} isSeen={isSeen} chosen={chosen.get(m.id) ?? null} onPress={onPress} onRetry={onRetry} onDiscard={onDiscard} project={project && !project.archived ? project.project : undefined} fresh={fresh?.has(m.id)} onTyped={() => fresh?.delete(m.id)} />
+            {starts.has(m.id) && <div className="voice-mark" data-testid="voice-mark">{starts.get(m.id) === "now" ? "your voice note began here" : "a voice note began here"}</div>}
             {guests && <GuestNotes view={guests} message={m.id} acting={acting} onAct={guestAct} />}
           </div>
         ))}
+        <ReplyBox key={chatKey} on={busy && from !== null && !waits} replied={from !== 0} agent={agent.id} glyph={agent.glyph} />
         </div>
       </div>
+      {touch && <div className="own-bar" ref={ownBar} aria-hidden="true" data-testid="own-bar" />}
       {project && (project.archived || project.frozen)
         ? <div className="frozen-note muted" data-testid="chat-frozen">{project.archived ? "Archived: readable, no new messages. Unarchive from the sidebar." : `Frozen: ${agent.id} is Off or out of ${project.project}. Readable until switched back on.`}</div>
-        : <Composer key={`${agent.id}/${agent.chat}`} identity={identity} chat={agent.chat} label={label} touch={touch} returnSends={returnSends} sending={pulse === "sending"} onSend={sendText} onVoice={sendVoice} onAgents={onAgents} onChat={onChat} tags={guests?.eligible} />}
+        : <Composer key={`${agent.id}/${agent.chat}`} identity={identity} chat={agent.chat} label={label} touch={touch} returnSends={returnSends} sending={pulse === "sending"} onSend={sendText} onVoice={sendVoice} onAgents={onAgents} onChat={onChat} tags={guests?.eligible}
+            newest={() => markOf(messages, agent.id)} onBegan={setBegan} />}
     </section>
   );
 }

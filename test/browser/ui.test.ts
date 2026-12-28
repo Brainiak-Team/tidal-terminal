@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { deflateSync } from "node:zlib";
-import type { Server } from "node:http";
+import { createServer, type Server } from "node:http";
 import puppeteer, { type Browser, type BrowserContext, type Page } from "puppeteer-core";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../../server/app.ts";
@@ -50,20 +50,44 @@ let raw: DaemonConnection;
 let proxy: Server;
 let browser: Browser;
 let base = "";
+let whisper: Server;
+let hear: () => Promise<string | null> = async () => null;
+const status = new FakeStatus();
 const card = { kind: "buttons" as const, id: "ask-1", buttons: [{ id: "a", label: "A · Seal (rec.)" }, { id: "b", label: "B · Hold" }, { id: "o", label: "Other" }] };
 
 const receive = (chat: string, text: string, extra: object = {}) => raw.call<{ messageId: string }>("test.receive", { chat, text, ...extra });
 const history = async (chat: string) => (await app.inject({ url: `/api/identities/work/chats/${chat}/history`, headers: H })).json().messages as Message[];
 const working = (agent: string, on: boolean, flag = "working") => app.inject({ method: "POST", url: "/api/dev/working", headers: H, payload: { agent, working: on, flag } });
 
+/** Starts a voice note from the corner; the finger is still down when it returns. */
+const recordNote = async (page: Page) => {
+  const sw = (await (await page.$("[data-testid=switcher]"))!.boundingBox())!;
+  const x = sw.x + sw.width * 0.32, y = sw.y + sw.height * 0.32;
+  await page.mouse.move(x, y); await page.mouse.down();
+  await page.waitForSelector(".radial");
+  await page.mouse.move(x - 70, y, { steps: 4 });
+  await page.waitForSelector("[data-testid=switcher].rec", { timeout: 3000 });
+  await pause(1200);
+  return { x: x - 70, y };
+};
+
 beforeAll(async () => {
   mkdirSync(OUT, { recursive: true });
   t = tempHome("work");
+  // Item 22: a stand-in for the transcription service; `hear` answers when the test lets it.
+  whisper = createServer((req, res) => { req.resume(); req.on("end", async () => { const text = await hear(); res.writeHead(text === null ? 500 : 200).end(JSON.stringify({ text })); }); });
+  await new Promise<void>((r) => whisper.listen(0, "127.0.0.1", r));
+  writeFileSync(join(t.home, "token"), "t");
   const config = resolveConfig({
     allowedLogin: LOGIN, dev: true,
     ghostly: { bin: FAKE_BIN, home: t.home, identities: [{ id: "work", profile: "work" }] },
-    standing: { identity: "work", agents: AGENTS.map(([id, glyph], i) => ({ id, glyph, chat: `c${i + 1}` })) },
+    standing: { identity: "work", agents: AGENTS.map(([id, glyph], i) => ({ id, glyph, chat: `c${i + 1}`, ...(id === "alleniak" ? { group: "g-al" } : {}) })) },
+    sessions: { dir: join(t.home, "sessions"), transcripts: null },
+    transcription: { url: `http://127.0.0.1:${(whisper.address() as { port: number }).port}/`, tokenFile: join(t.home, "token") },
   }, t.home);
+  mkdirSync(join(t.home, "sessions/g-al/s1"), { recursive: true });
+  const command = (name: string, hint = "", aliases: string[] = []) => ({ name, description: `What ${name} does, in one line that is long enough to be cut on a phone`, hint, aliases, owner: true });
+  writeFileSync(join(t.home, "sessions/g-al/s1/.commands.json"), JSON.stringify({ version: 1, updatedAt: new Date().toISOString(), commands: [command("clear"), command("compact", "<instructions>"), command("context"), command("rename", "[name]", ["title"]), ...Array.from({ length: 30 }, (_, i) => command(`skill-${i}`))] }));
   // The fake daemon starts with these chats, one standing chat per agent.
   const chats = AGENTS.map(([id], i) => ({ id: `c${i + 1}`, name: id, live: true, lastMessageAt: null, pairing: null }));
   writeFileSync(join(t.home, "profiles", "work", "fake-state.json"), JSON.stringify({ seq: 0, journal: [], chats, messages: [] }));
@@ -71,7 +95,7 @@ beforeAll(async () => {
   bridge = new Bridge();
   const daemon = new ManagedDaemon({ bin: FAKE_BIN, home: t.home, profile: "work", backoffMs: 100 });
   bridge.add(new IdentityBridge("work", daemon, new Settings(db)));
-  app = await buildApp({ config, db, bridge, metrics: new Metrics(db), status: new FakeStatus(), webDir: WEB });
+  app = await buildApp({ config, db, bridge, metrics: new Metrics(db), status, webDir: WEB });
   await app.listen({ host: "127.0.0.1", port: 0 });
   await bridge.start();
   await until(() => bridge.status()[0].connected, 10_000, "connected");
@@ -98,6 +122,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await browser?.close();
   proxy?.close();
+  whisper?.closeAllConnections();
+  whisper?.close();
   raw?.close();
   await bridge?.stop();
   await app?.close();
@@ -243,9 +269,13 @@ describe("T17 send-switcher", () => {
     // Hold: the radial; release on Agents opens the drawer.
     await page.mouse.move(x, y); await page.mouse.down();
     await page.waitForSelector(".radial", { timeout: 2000 });
-    expect(await page.$$eval(".radial .opt", (o) => o.map((e) => e.textContent))).toEqual(["Voice", "Agents", "Chat"]);
+    expect(await page.$$eval(".radial .opt", (o) => o.map((e) => [(e as HTMLElement).dataset.opt, !!e.querySelector("svg"), e.textContent]))).toEqual([["voice", true, ""], ["agents", true, ""], ["chat", true, ""]]); // images, no words (1.0.0 item 23)
     await page.mouse.move(x - 55, y - 55, { steps: 4 });
-    expect(await page.$eval(".radial .opt.on", (e) => e.textContent)).toBe("Agents");
+    expect(await page.$eval(".radial .opt.on", (e) => (e as HTMLElement).dataset.opt)).toBe("agents");
+    await pause(300);
+    const [bloom, corner] = await page.evaluate(() => ["[data-testid=bloom]", "[data-testid=switcher]"].map((q) => { const r = document.querySelector(q)!.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width }; }));
+    expect(bloom.w).toBeGreaterThan(corner.w * 1.5);
+    expect(Math.abs(bloom.x - corner.x) + Math.abs(bloom.y - corner.y)).toBeLessThan(2);
     await shot(page, "t17-radial");
     await page.mouse.up();
     expect(await page.$(".radial")).toBeNull();
@@ -345,9 +375,14 @@ describe("T21 voice notes", () => {
     expect(await page.$("[data-testid=switcher].rec")).not.toBeNull();
     expect(await page.$eval(".rec-time", (e) => e.textContent)).toMatch(/^0:0[1-9]/);
     await shot(page, "t21-recording");
-    // A tap does nothing while recording.
+    // 1.0.0 item 25: a tap pauses, and the time stands still; another goes on.
     await page.mouse.click(x, y);
-    expect(await page.$("[data-testid=switcher].rec")).not.toBeNull();
+    await page.waitForSelector("[data-testid=switcher].paused");
+    const still = await page.$eval(".rec-time", (e) => e.textContent);
+    await pause(1300);
+    expect(await page.$eval(".rec-time", (e) => e.textContent)).toBe(still);
+    await page.mouse.click(x, y);
+    await page.waitForSelector("[data-testid=switcher].recording");
     await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y - 70, { steps: 5 }); await page.mouse.up();
     await page.waitForSelector("[data-testid=switcher]:not(.rec)");
     const sent = await until(async () => (await history("c6")).find((m) => m.file?.voice), 8000, "voice note sent");
@@ -520,6 +555,75 @@ describe("T15 (D11) floating composer", () => {
   }
 });
 
+describe("1.0.0 message shades (item 7)", () => {
+  it("mine and the agent's differ by brightness alone, and my text stays easy to read, in both themes", async () => {
+    const page = await open({ width: 390, height: 844, touch: true });
+    await receive("c4", "From the agent, with a [link](https://example.com).");
+    await choose(page, "lignorum");
+    await page.type(".compose textarea", "From me, with a [link](https://example.com)");
+    const sw = (await (await page.$("[data-testid=switcher]"))!.boundingBox())!;
+    const x = sw.x + sw.width * 0.32, y = sw.y + sw.height * 0.32;
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - 4, y - 70, { steps: 5 }); await page.mouse.up();
+    await page.waitForSelector(".msgs .m.me a");
+    for (const theme of ["dark", "light"]) {
+      const c = await page.evaluate((t) => {
+        document.documentElement.dataset.theme = t;
+        const lum = (rgb: string) => { const [r, g, b] = rgb.match(/[\d.]+/g)!.map(Number).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+        const ratio = (a: string, b: string) => { const [hi, lo] = [lum(a), lum(b)].sort((p, q) => q - p); return (hi + 0.05) / (lo + 0.05); };
+        const css = (q: string) => getComputedStyle(document.querySelector(q)!);
+        const mine = css(".m.me .bub"), theirs = css(".m:not(.me) .bub");
+        return { apart: ratio(mine.backgroundColor, theirs.backgroundColor), text: ratio(mine.color, mine.backgroundColor), link: ratio(css(".m.me .bub a").color, mine.backgroundColor) };
+      }, theme);
+      expect(c.apart).toBeGreaterThan(1.6);
+      expect(c.text).toBeGreaterThan(7);
+      expect(c.link).toBeGreaterThan(4.5);
+      await shot(page, `100-shades-${theme}`);
+    }
+  });
+});
+
+describe("1.0.0 the corner glow and the list (items 5, 14)", () => {
+  for (const [name, size] of [["phone", { width: 390, height: 844 }], ["tablet", { width: 1280, height: 800 }]] as const) {
+    it(`${name}: my newest message and the scroll bar stay above the glow`, async () => {
+      const page = await open({ ...size, touch: true });
+      for (let i = 0; i < 14; i++) await receive("c5", `Line ${i}\n\nof a long conversation\n\nthat scrolls.`);
+      if (name === "phone") await choose(page, "crispatus"); else await page.click('.strip .ag[data-agent="crispatus"]');
+      await page.waitForFunction(() => document.querySelector(".chat .msgs")!.textContent!.includes("Line 13"));
+      await page.type(".compose textarea", "Mine, on the right");
+      const sw = (await (await page.$("[data-testid=switcher]"))!.boundingBox())!;
+      const x = sw.x + sw.width * 0.32, y = sw.y + sw.height * 0.32;
+      await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - 4, y - 70, { steps: 5 }); await page.mouse.up();
+      await page.waitForFunction(() => [...document.querySelectorAll(".msgs .m.me")].some((e) => e.textContent?.includes("Mine, on the right")));
+      await pause(400);
+      const at = await page.evaluate(() => {
+        const list = document.querySelector<HTMLElement>(".chat .msgs")!, r = (q: string) => document.querySelector(q)!.getBoundingClientRect();
+        list.scrollTop = list.scrollHeight;
+        return new Promise<Record<string, unknown>>((done) => setTimeout(() => {
+          const s = r(".composer.touch .sw"), glow = s.top + s.height * 0.08, bar = r("[data-testid=own-bar]");
+          done({ glow, last: [...document.querySelectorAll(".msgs .m")].at(-1)!.getBoundingClientRect().bottom, bar: bar.bottom, height: bar.height,
+            on: document.querySelector("[data-testid=own-bar]")!.classList.contains("on"), native: getComputedStyle(list).scrollbarWidth });
+        }, 100));
+      });
+      expect(at.native).toBe("none");
+      expect(at.on).toBe(true);
+      expect(at.height).toBeGreaterThan(20);
+      expect(at.last).toBeLessThanOrEqual((at.glow as number) + 1);
+      expect(at.bar).toBeLessThanOrEqual(at.glow as number);
+      expect(at.bar).toBeGreaterThan((at.glow as number) - 30); // at the end of the list it reaches down to the glow
+      await shot(page, `100-glow-clear-${name}`);
+      await page.evaluate(() => { document.querySelector(".chat .msgs")!.scrollTop = 0; });
+      await pause(100);
+      expect(await page.evaluate(() => document.querySelector("[data-testid=own-bar]")!.getBoundingClientRect().top - document.querySelector(".chat .msgs")!.getBoundingClientRect().top)).toBeLessThan(12);
+      await page.mouse.move(x, y); await page.mouse.down();
+      await page.waitForSelector(".radial"); await pause(350);
+      await shot(page, `100-glow-menu-${name}`);
+      await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+      await shot(page, `100-glow-menu-${name}-light`);
+      await page.mouse.up();
+    });
+  }
+});
+
 describe("0.4.0 P1 D9 strip signals", () => {
   const unread = (p: Page, id: string) => p.$(`.strip .ag[data-agent="${id}"] [data-testid=unread]`).then((e) => !!e);
   it("T8: the unread dot sets on an unseen message and clears on opening the chat", async () => {
@@ -546,9 +650,21 @@ describe("0.4.0 P1 D9 strip signals", () => {
     await working("lignorum", false, "asleep");
     await working("lignorum", false, "blocked");
     await working("picta", true, "down");
+    await page.waitForSelector('.strip .ag[data-agent="picta"] .glyph[data-state=down]');
+    await pause(500);
     await working("crispatus", true, "down");
     await page.waitForSelector('.strip .ag[data-agent="crispatus"] .glyph[data-state=down]');
     await page.waitForSelector('.strip .ag[data-agent="picta"] .glyph[data-state=down]');
+    // Redrawing the strip leaves running pulses alone: they went down half a second apart and still agree.
+    await working("lignorum", true);
+    await until(async () => Object.fromEntries(await lights(page)).lignorum === "working", 5000, "redraw");
+    await working("lignorum", false);
+    const apart = await page.$$eval('.strip .glyph[data-state=down] svg', (els) => {
+      const [a, b] = els.map((e) => { const an = e.getAnimations()[0]; return ((an.currentTime as number) - an.effect!.getTiming().delay!) % 1200; });
+      const d = Math.abs(a - b);
+      return Math.min(d, 1200 - d);
+    });
+    expect(apart).toBeLessThan(200); // one clock. Comparing the drawn opacities instead fails whenever a sample lands on the step, a frame apart
     const sample = () => page.$$eval('.strip .glyph[data-state=down]', (els) => els.map((e) => {
       const svg = e.querySelector("svg")!;
       const r = e.getBoundingClientRect();
@@ -557,7 +673,6 @@ describe("0.4.0 P1 D9 strip signals", () => {
     const seen = new Set<string>();
     for (let i = 0; i < 12; i++) {
       const s = await sample();
-      expect(new Set(s.map((x) => x.opacity)).size).toBe(1); // one clock: both glyphs in the same phase
       expect(s.every((x) => x.w === s[0].w && x.h === s[0].h)).toBe(true);
       seen.add(s[0].opacity);
       await pause(150);
@@ -574,17 +689,6 @@ describe("0.5.1 repairs", () => {
     const m = document.querySelector(".chat .msgs")!;
     return { gap: m.scrollHeight - m.clientHeight - m.scrollTop, last: [...document.querySelectorAll(".msgs .m")].at(-1)!.getBoundingClientRect().bottom, pill: document.querySelector(".compose")!.getBoundingClientRect().top };
   });
-  const recordNote = async (page: Page) => {
-    const sw = (await (await page.$("[data-testid=switcher]"))!.boundingBox())!;
-    const x = sw.x + sw.width * 0.32, y = sw.y + sw.height * 0.32;
-    await page.mouse.move(x, y); await page.mouse.down();
-    await page.waitForSelector(".radial");
-    await page.mouse.move(x - 70, y, { steps: 4 });
-    await page.waitForSelector("[data-testid=switcher].rec", { timeout: 3000 });
-    await pause(1200);
-    return { x: x - 70, y };
-  };
-
   it("phone: a long chat opens at its end, sending jumps to it, the other device sees it, and sides are clear", async () => {
     for (let i = 0; i < 40; i++) await receive("c4", `Line ${i}. ${"Shell logic holds. ".repeat(1 + (i % 6))}`);
     const page = await open({ width: 390, height: 844, touch: true });
@@ -625,10 +729,11 @@ describe("0.5.1 repairs", () => {
     const page = await open({ width: 320, height: 568, touch: true });
     await choose(page, "crispatus");
     const at = await recordNote(page);
-    const time = await page.$eval(".rec-time", (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: innerWidth, h: innerHeight, sw: document.querySelector(".compose")!.getBoundingClientRect().top }; });
+    const time = await page.$eval(".rec-time", (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: innerWidth, h: innerHeight, in: document.querySelector(".compose")!.getBoundingClientRect().toJSON() as DOMRect, box: document.querySelector(".compose textarea")!.getBoundingClientRect().width }; });
     await shot(page, "051-recording-small");
+    expect(time.box).toBeGreaterThan(80); // Room to type while it records.
     expect(time.l).toBeGreaterThanOrEqual(0); expect(time.r).toBeLessThanOrEqual(time.w);
-    expect(time.t).toBeGreaterThan(0); expect(time.b).toBeLessThanOrEqual(time.sw);
+    expect(time.t).toBeGreaterThanOrEqual(time.in.top); expect(time.b).toBeLessThanOrEqual(time.in.bottom);
     await page.mouse.move(at.x, at.y - 90, { steps: 6 }); await page.mouse.up();
     await until(async () => (await history("c5")).some((m) => m.file?.voice), 8000, "voice note sent from the same hold");
   });
@@ -676,8 +781,332 @@ describe("0.5.1 repairs", () => {
   });
 });
 
+describe("1.0.0 talking while chatting (items 8, 25, 27)", () => {
+  it("phone: text goes back and forth while a note records; the box fills, the corner sends what the box holds, the note says where it began and ended", async () => {
+    const page = await open({ width: 390, height: 844, touch: true });
+    await choose(page, "regalis");
+    await receive("c2", "the first question");
+    await page.waitForFunction(() => /the first question/.test(document.querySelector(".msgs")!.textContent!));
+    const at = await recordNote(page);
+    await page.mouse.up();
+    const swipe = async (dy: number) => { const cx = at.x + 70; await page.mouse.move(cx, at.y); await page.mouse.down(); await page.mouse.move(cx, at.y + dy, { steps: 5 }); await page.mouse.up(); };
+    const fill = () => page.$eval("[data-testid=talk-fill]", (e) => ({ p: Number(getComputedStyle(e).getPropertyValue("--p")), pulse: getComputedStyle(e.querySelector("i")!).animationPlayState }));
+    const first = await fill();
+    await page.type(".compose textarea", "an answer by text");
+    await swipe(-70);
+    await until(async () => (await history("c2")).some((m) => m.text === "an answer by text"), 5000, "the text sent");
+    expect(await page.$("[data-testid=switcher].recording")).not.toBeNull();
+    const later = await fill();
+    expect(later.p).toBeGreaterThan(first.p); expect(later.pulse).toBe("running");
+    await page.waitForSelector("[data-testid=voice-mark]");
+    // A slip downward with text in the box throws nothing away.
+    await page.type(".compose textarea", "x"); await swipe(70);
+    expect(await page.$("[data-testid=switcher].recording")).not.toBeNull();
+    await page.keyboard.press("Backspace");
+    await receive("c2", "and a second one");
+    await page.waitForFunction(() => /and a second one/.test(document.querySelector(".msgs")!.textContent!));
+    await shot(page, "100-talk");
+    const pill = (await (await page.$("[data-testid=record]"))!.boundingBox())!, x = pill.x + pill.width / 2, y = pill.y + pill.height / 2;
+    await page.mouse.click(x, y);
+    await page.waitForSelector(".compose.paused");
+    const still = await fill();
+    expect(still.pulse).toBe("paused");
+    await pause(700);
+    expect((await fill()).p).toBe(still.p);
+    // Pictured as it looks near the limit, in both themes.
+    await page.addStyleTag({ content: ".talk-fill{--p:.85!important}" });
+    await shot(page, "100-talk-paused");
+    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await shot(page, "100-talk-light");
+    // The pill sends the note even with text in the box.
+    await page.type(".compose textarea", "still here");
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y - 70, { steps: 5 }); await page.mouse.up();
+    const note = await until(async () => (await history("c2")).find((m) => / began /.test(m.file?.name ?? "")), 8000, "the note sent");
+    expect(note.file!.name).toMatch(/began after peer \(the first question\) finished after peer \(and a second one\)\./);
+    expect(await page.$eval(".compose textarea", (e) => (e as HTMLTextAreaElement).value)).toBe("still here");
+    await page.waitForFunction(() => /began after peer: “the first question”/.test([...document.querySelectorAll("[data-testid=note-marks]")].at(-1)?.textContent ?? ""));
+    await pause(400);
+    await shot(page, "100-talk-sent");
+    await swipe(-70);
+  });
+});
+
+describe("1.0.0 transcription (item 22)", () => {
+  const value = (p: Page) => p.$eval(".compose textarea", (e) => (e as HTMLTextAreaElement).value);
+  const mode = (p: Page) => p.$eval(".compose", (e) => e.className);
+  const drag = async (p: Page, sel: string, dx: number, dy: number, fx = 0.5, fy = 0.5) => {
+    const r = (await (await p.$(sel))!.boundingBox())!, x = r.x + r.width * fx, y = r.y + r.height * fy;
+    await p.mouse.move(x, y); await p.mouse.down();
+    await p.mouse.move(x + dx, y + dy, { steps: 6 }); await p.mouse.up();
+  };
+
+  it("phone: a swipe left puts the words after the text in the box; a failure keeps the note; leaving the chat loses nothing", async () => {
+    const page = await open({ width: 390, height: 844, touch: true });
+    await choose(page, "lignorum");
+    const before = (await history("c4")).length;
+    let answer: (t: string | null) => void = () => {};
+    hear = () => new Promise((r) => { answer = r; });
+    await recordNote(page); // the thumb goes left to Voice, and that is no swipe
+    await page.mouse.up();
+    expect(await mode(page)).toContain("recording");
+    await page.type(".compose textarea", "Noted:");
+    await drag(page, "[data-testid=switcher]", -70, 0, 0.32, 0.32);
+    await page.waitForSelector(".compose.busy", { timeout: 3000 });
+    expect(await page.$eval(".cstatus", (e) => e.textContent)).toMatch(/^transcribing 0:0/);
+    await shot2(page, "i22-phone-busy");
+    await pause(700);
+    answer(null); // the service fails
+    await page.waitForSelector(".cstatus.err", { timeout: 5000 });
+    expect(await page.$eval(".cstatus", (e) => e.textContent)).toBe("not transcribed: the transcription service failed (500). The recording is kept.");
+    expect(await mode(page)).toContain("held");
+    await shot2(page, "i22-phone-failed");
+    // Again, from the pill this time; the text waits in the chat he left.
+    await drag(page, "[data-testid=record]", -60, 0);
+    await page.waitForSelector(".compose.busy", { timeout: 3000 });
+    await pause(700);
+    await choose(page, "picta");
+    expect(await mode(page)).not.toContain("talk");
+    answer("the tide is out");
+    await pause(1800);
+    await choose(page, "lignorum");
+    expect(await value(page)).toBe("Noted: the tide is out");
+    await pause(500);
+    expect(await mode(page)).not.toContain("talk");
+    expect((await history("c4")).length).toBe(before);
+    await page.reload({ waitUntil: "networkidle0" });
+    await choose(page, "lignorum");
+    await pause(500);
+    expect(await value(page)).toBe("Noted: the tide is out");
+    expect(await mode(page)).not.toContain("talk");
+  }, 60_000);
+
+  it("laptop: a drag left or the left arrow does the same; the note can still be sent meanwhile", async () => {
+    const page = await open({ width: 1440, height: 900 });
+    await page.click('.strip .ag[data-agent="lignorum"]');
+    const voices = async () => (await history("c4")).filter((m) => m.file?.voice).length, before = await voices();
+    const record = async () => {
+      const r = (await (await page.$("[data-testid=record]"))!.boundingBox())!;
+      await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2); await page.mouse.down();
+      await page.waitForSelector("[data-testid=record].rec", { timeout: 2000 });
+      await page.mouse.up();
+      await pause(1200);
+    };
+    hear = async () => "first words";
+    await record();
+    expect(await page.$eval("[data-testid=record] .arrows", (e) => e.textContent)).toBe("←↑↓");
+    await shot2(page, "i22-laptop");
+    await drag(page, "[data-testid=record]", -70, 0);
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".compose textarea")!.value === "first words", { timeout: 8000 });
+    expect(await page.$("[data-testid=record].rec")).toBeNull();
+    hear = () => new Promise(() => {}); // never answers
+    await record();
+    await page.focus("[data-testid=record]");
+    await page.keyboard.press("ArrowLeft");
+    await page.waitForSelector(".compose.busy", { timeout: 3000 });
+    await page.keyboard.press("Enter");
+    await until(async () => (await voices()) === before + 1, 8000, "sent instead");
+    expect(await page.$(".compose.busy")).toBeNull();
+    expect(await value(page)).toBe("first words");
+  }, 60_000);
+});
+
+describe("1.0.0 drafts (item 21)", () => {
+  it("text and a recording stay with their chat, through a chat switch and a reload, until sent or discarded", async () => {
+    const page = await open({ width: 1440, height: 900 });
+    const go = (a: string) => page.click(`.strip .ag[data-agent="${a}"]`);
+    const box = () => page.$eval(".compose textarea", (e) => (e as HTMLTextAreaElement).value);
+    const drag = async (dy: number) => {
+      const r = (await (await page.$("[data-testid=record]"))!.boundingBox())!, x = r.x + r.width / 2, y = r.y + r.height / 2;
+      await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + dy, { steps: 5 }); await page.mouse.up();
+    };
+    const record = async () => {
+      const r = (await (await page.$("[data-testid=record]"))!.boundingBox())!;
+      await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2); await page.mouse.down();
+      await page.waitForSelector("[data-testid=record].recording"); await page.mouse.up();
+      await pause(2300);
+    };
+    const notes = async () => (await history("c3")).filter((m) => m.file?.voice).length;
+    await go("picta");
+    await page.type(".compose textarea", "half a thought");
+    await record();
+    const before = await notes();
+    await go("lignorum");
+    expect(await box()).toBe("");
+    expect(await page.$("[data-testid=record].rec")).toBeNull();
+    await go("picta");
+    await page.waitForSelector("[data-testid=record].held");
+    expect(await box()).toBe("half a thought");
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector("[data-testid=record].held");
+    expect(await box()).toBe("half a thought");
+    expect(await page.$eval("[data-testid=record]", (e) => e.textContent)).toMatch(/^0:0[2-4]/);
+    await shot(page, "100-draft");
+    await drag(-70);
+    await until(async () => (await notes()) === before + 1, 8000, "the kept note sent");
+    await page.focus(".compose textarea"); await page.keyboard.press("Enter");
+    await until(async () => (await history("c3")).some((m) => m.text === "half a thought"), 5000, "the kept text sent");
+    await page.reload({ waitUntil: "networkidle0" });
+    await pause(400);
+    expect(await box()).toBe("");
+    expect(await page.$("[data-testid=record].rec")).toBeNull();
+    // The page goes away in the middle of a recording: what was recorded comes back, and dragging down throws it away for good.
+    await record();
+    await pause(4000);
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector("[data-testid=record].held");
+    await drag(70);
+    await page.waitForSelector("[data-testid=record]:not(.rec)");
+    await pause(300);
+    await page.reload({ waitUntil: "networkidle0" });
+    await pause(400);
+    expect(await page.$("[data-testid=record].rec")).toBeNull();
+    expect(await notes()).toBe(before + 1);
+  });
+});
+
 // Last: it stops the daemon.
+describe("1.0.0 items 6, 9, 11, 15: the reply box, typing, the task mark, sounds", () => {
+  const heard = (page: Page) => page.evaluate(() => (window as unknown as { heard: string[] }).heard);
+  const listen = (page: Page) => page.evaluate(() => { const w = window as unknown as { heard: string[] }; w.heard = []; addEventListener("tidal:sound", (e) => w.heard.push((e as CustomEvent).detail)); });
+  const say = async (page: Page, text: string) => { await page.focus(".composer textarea"); await page.keyboard.type(text); await page.keyboard.press("Enter"); };
+  const go = async (page: Page, agent: string) => { await page.click(`.strip .ag[data-agent="${agent}"]`); await page.waitForFunction((id) => document.querySelector(".chat .bar b")?.textContent === `# ${id}`, {}, agent); };
+
+  it("laptop: the box glows in that chat only, the reply takes its place and types; both sounds play", async () => {
+    const page = await open({ width: 1280, height: 800 });
+    await go(page, "crispatus");
+    await listen(page);
+    await say(page, "status?");
+    await working("crispatus", true);
+    await page.waitForSelector("[data-testid=reply-box]:not(.leaving)");
+    expect(await page.$eval(".msgs-in", (e) => e.lastElementChild!.getAttribute("data-testid"))).toBe("reply-box");
+    expect(await page.$eval("[data-testid=reply-box] i", (e) => getComputedStyle(e).animationIterationCount)).toBe("infinite");
+    await pause(1300);
+    await shot(page, "reply-box-dark");
+    await go(page, "lignorum");
+    expect(await page.$("[data-testid=reply-box]")).toBeNull();
+    await go(page, "crispatus");
+    await page.waitForSelector("[data-testid=reply-box]");
+    const words = Array.from({ length: 120 }, (_, i) => `word${i}`).join(" ");
+    await receive("c5", words);
+    await page.waitForSelector(".m[data-typing]");
+    expect(await page.$("[data-testid=reply-box]")).toBeNull();
+    const part = await page.$eval(".m[data-typing] .md", (e) => e.textContent!.length);
+    expect(part).toBeLessThan(words.length);
+    await page.waitForFunction((w) => !document.querySelector(".m[data-typing]") && [...document.querySelectorAll(".md")].at(-1)?.textContent === w, { timeout: 5000 }, words);
+    expect(await heard(page)).toEqual(["send", "reply"]);
+    await working("crispatus", false);
+  }, 30_000);
+
+  it("a turn that ends without a message fades the box out", async () => {
+    const page = await open({ width: 1280, height: 800, theme: "light" });
+    await go(page, "crispatus");
+    await say(page, "nothing to say");
+    await working("crispatus", true);
+    await page.waitForSelector("[data-testid=reply-box]:not(.leaving)");
+    await pause(1300);
+    await shot(page, "reply-box-light");
+    await working("crispatus", false);
+    await page.waitForSelector("[data-testid=reply-box].leaving");
+    await page.waitForFunction(() => !document.querySelector("[data-testid=reply-box]"), { timeout: 3000 });
+  }, 20_000);
+
+  it("reduced motion: the box is still and a reply shows at once; the switches silence each sound", async () => {
+    const page = await open({ width: 1280, height: 800, motion: "reduce" });
+    await go(page, "crispatus");
+    await page.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Settings")!.click());
+    await page.waitForSelector("[data-testid=sound-send]");
+    await shot(page, "settings-sounds");
+    await page.click("[data-testid=sound-send]"); await page.click("[data-testid=sound-reply]");
+    await page.click(".settings .done");
+    await listen(page);
+    await say(page, "quiet");
+    await working("crispatus", true);
+    await page.waitForSelector("[data-testid=reply-box]");
+    expect(await page.$eval("[data-testid=reply-box] i", (e) => getComputedStyle(e).animationName)).toBe("none");
+    await receive("c5", "silent answer in several words that would have typed");
+    await page.waitForFunction(() => [...document.querySelectorAll(".md")].at(-1)?.textContent?.startsWith("silent answer"));
+    expect(await page.$eval(".msg-wrap:last-of-type .md", (e) => e.textContent)).toBe("silent answer in several words that would have typed");
+    await pause(300);
+    expect(await heard(page)).toEqual([]);
+    await working("crispatus", false);
+  }, 20_000);
+
+  it("a scheduled message arrives in silence, also when its mark comes later; a message out of the blue still sounds", async () => {
+    const page = await open({ width: 1280, height: 800 });
+    await go(page, "crispatus");
+    await page.click(".composer textarea"); // the browser lets the page make sound after this
+    await listen(page);
+    const { messageId } = await receive("c4", "Nightly report.");
+    await pause(1500);
+    status.sent.set("lignorum", [{ id: messageId, chat: "", from: 0, to: 0, task: true }]);
+    status.emit("scheduled", "lignorum", null);
+    await pause(2500);
+    expect(await heard(page)).toEqual([]);
+    await receive("c4", "By the way.");
+    await pause(1000);
+    expect(await heard(page)).toEqual([]);
+    await page.waitForFunction(() => (window as unknown as { heard: string[] }).heard.length === 1, { timeout: 4000 });
+    expect(await heard(page)).toEqual(["reply"]);
+  }, 20_000);
+
+  it("phone: a scheduled task's message is marked, a live reply is not", async () => {
+    const { messageId } = await receive("c4", "Morning report: all quiet.");
+    await receive("c4", "A live reply.");
+    status.sent.set("lignorum", [{ id: messageId, chat: "", from: 0, to: 0, task: true }]);
+    const page = await open({ width: 412, height: 880, touch: true });
+    await choose(page, "lignorum");
+    await page.waitForSelector("[data-testid=scheduled]");
+    expect(await page.$$eval("[data-testid=scheduled]", (e) => e.map((x) => x.closest(".m")!.getAttribute("data-id")))).toEqual([messageId]);
+    await say(page, "next");
+    await page.waitForSelector("[data-testid=switcher]");
+    await working("lignorum", true);
+    await pause(500);
+    await shot(page, "phone-scheduled");
+    await working("lignorum", false);
+  }, 20_000);
+});
+
 describe("T15 down lights", () => {
+  it("item 10: a slash opens the agent's commands, filtered while typing; keys and a tap insert one; no list, no menu", async () => {
+    const laptop = await open({ width: 1280, height: 800 });
+    const value = (p: Page) => p.$eval(".compose textarea", (e) => (e as HTMLTextAreaElement).value);
+    const rows = (p: Page) => p.$$eval('[data-testid="commands"] b', (l) => l.map((e) => e.textContent));
+    await laptop.click("[data-agent=alleniak]");
+    await laptop.waitForSelector(".compose textarea");
+    await laptop.type(".compose textarea", "/");
+    await laptop.waitForSelector('[data-testid="commands"]');
+    expect(await rows(laptop)).toHaveLength(34);
+    await laptop.keyboard.press("ArrowUp"); // from the first to the last, scrolled into view
+    expect(await laptop.$eval('[data-testid="commands"]', (e) => { const r = e.querySelector(".on")!.getBoundingClientRect(), b = e.getBoundingClientRect(); return r.top >= b.top - 1 && r.bottom <= b.bottom + 1; })).toBe(true);
+    await laptop.type(".compose textarea", "co");
+    expect(await rows(laptop)).toEqual(["/compact", "/context"]);
+    await laptop.screenshot({ path: `${OUT}/commands-laptop.png` });
+    await laptop.keyboard.press("ArrowDown");
+    await laptop.keyboard.press("Enter");
+    expect(await value(laptop)).toBe("/context ");
+    expect(await laptop.$('[data-testid="commands"]')).toBeNull();
+    // Typed in full, Enter sends it as it stands.
+    await laptop.keyboard.press("Backspace");
+    await laptop.waitForSelector('[data-testid="commands"]');
+    await laptop.keyboard.press("Enter");
+    await until(async () => (await history("c1")).some((m) => m.from === "me" && m.text === "/context"), 5000, "command sent");
+    expect(await value(laptop)).toBe("");
+    await laptop.click("[data-agent=picta]");
+    await laptop.waitForFunction(() => document.querySelector("textarea")?.getAttribute("aria-label")?.includes("picta"));
+    await laptop.type(".compose textarea", "/co");
+    await pause(500);
+    expect(await laptop.$('[data-testid="commands"]')).toBeNull();
+
+    const phone = await open({ width: 412, height: 880, touch: true });
+    await phone.tap("[data-agent=alleniak]").catch(() => {});
+    await phone.waitForSelector(".compose textarea");
+    await phone.type(".compose textarea", "/ti");
+    await phone.waitForSelector('[data-testid="commands"]');
+    await phone.screenshot({ path: `${OUT}/commands-phone.png` });
+    await phone.tap('[data-testid="commands"] button');
+    expect(await value(phone)).toBe("/rename ");
+  }, 60_000);
+
   it("all agents show down when the work identity is away", async () => {
     const page = await open({ width: 1440, height: 900 });
     await bridge.get("work").stop();

@@ -2,12 +2,23 @@ import { describe, expect, it } from "vitest";
 import type { Message, Reaction } from "../../server/ghostly/bridge.ts";
 import {
   SEEN_EMOJI, deliveryLook, enterSends, landed, latestPulse, newPending, prune, reactionRow, seenBy, withPending,
+  connecting, LATE_MS,
 } from "../../web/src/lib/delivery.ts";
 
 /** Release 2 (Send Feedback), client rules: T6–T8. */
 let n = 0;
 const msg = (from: string, text: string, extra: Partial<Message> = {}): Message =>
   ({ id: `m${++n}`, chat: "c1", from, text, timestamp: n, delivery: from === "me" ? "delivered" : null, nick: null, ...extra }) as Message;
+
+it("1.0.0 item 13: a new project chat is connecting until its agent speaks or works", () => {
+  const m = (from: string, text: string) => ({ id: text, chat: "c", from, text, timestamp: 1000, delivery: null, nick: null });
+  expect(connecting([], false, 1000)).toBeNull();
+  const silent = [m("me", "Project chat opened"), m("regalis", "👋 joined"), m("me", "hi")];
+  expect(connecting(silent, false, 2000)).toBe("connecting");
+  expect(connecting(silent, true, 2000)).toBeNull();
+  expect(connecting(silent, false, 1000 + LATE_MS + 1)).toBe("late");
+  expect(connecting([...silent, m("regalis", "Confirmed.")], false, 2000)).toBeNull();
+});
 
 describe("T6 pending sends", () => {
   it("shows a pending send at the end until history holds it, matched by id", () => {

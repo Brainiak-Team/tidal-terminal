@@ -24,7 +24,7 @@ import { FAKE_BIN, tempHome, until } from "../unit/helpers.ts";
 const LOGIN = "mainiak@example.com";
 const WEB = resolve(import.meta.dirname, "../../web/dist");
 const OUT = resolve(import.meta.dirname, "../../test-output/p2");
-const AGENTS = ["alleniak", "regalis", "picta", "lignorum", "crispatus"];
+const AGENTS = ["alleniak", "regalis", "picta", "lignorum", "crispatus", "kaempferi"];
 let t: ReturnType<typeof tempHome>, app: FastifyInstance, bridge: Bridge, proxy: Server, browser: Browser, base: string;
 let switches: SwitchStore;
 let chats: ChatStore;
@@ -32,6 +32,7 @@ let guests: GuestStore;
 let setup: MountSetup;
 let clock = 0; // for the 1:25 between tries
 let refuse = false;
+let failOpen = false;
 let db: ReturnType<typeof openDb>;
 let mirrors: Mirrors;
 let pstore: ProjectStore;
@@ -70,7 +71,7 @@ beforeAll(async () => {
   bridge.add(new IdentityBridge("work", daemon, new Settings(db)));
   let n = 0;
   const control: ChatControl = {
-    open: async () => { n++; return { chat: `p${n}`, agentChat: `a${n}` }; },
+    open: async () => { if (failOpen) throw new Error("no answer"); n++; return { chat: `p${n}`, agentChat: `a${n}` }; },
     wire: async (_o, c) => { wired.push(`wire ${c}`); }, unwire: async (_o, c) => { wired.push(`unwire ${c}`); },
     rename: async () => {}, remove: async (_o, c) => { wired.push(`remove ${c}`); }, send: async () => {}, lastMessages: async () => new Map(lastAt),
   };
@@ -95,6 +96,14 @@ beforeAll(async () => {
 
 afterAll(async () => { await browser?.close(); proxy?.close(); await bridge?.stop(); await app?.close(); t?.done(); });
 
+/** The same window at phone size, for the screenshots only. */
+const phoneShot = async (page: Page, name: string) => {
+  await page.setViewport({ width: 412, height: 880 });
+  await new Promise((r) => setTimeout(r, 350));
+  await page.screenshot({ path: `${OUT}/${name}.png` });
+  await page.setViewport({ width: 1280, height: 900 });
+  await new Promise((r) => setTimeout(r, 150));
+};
 const text = (page: Page, sel: string) => page.$eval(sel, (e) => (e as HTMLElement).innerText);
 const pressed = (page: Page, id: string) => page.$eval(`[data-testid="${id}"]`, (e) => e.getAttribute("aria-checked"));
 
@@ -206,6 +215,49 @@ describe("project header (0.4.0 P2 T11)", () => {
     await page.close();
   }, 60_000);
 
+  it("1.0.0 items 12, 13, 18: a project and an update are made with their agent; the update's row is its one chat", async () => {
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => console.error("pageerror:", e));
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto(base, { waitUntil: "networkidle0" });
+    const make = async (name: string, inside: string | null, agent: string) => {
+      await page.click('[data-testid="new-project"]');
+      await page.waitForSelector('[data-testid="project-name"]');
+      await page.type('[data-testid="project-name"]', name);
+      if (inside) await page.select('[data-testid="project-dialog"] select', inside);
+      await page.select('[data-testid="project-agent"]', agent);
+      await page.screenshot({ path: `${OUT}/18-new-${inside ? "update" : "project"}.png` });
+      await page.click('[data-testid="dialog-go"]');
+    };
+    await make("Garden", null, "regalis");
+    await page.waitForSelector('[aria-label="Project chat Main"]');
+    await make("Fence", "Garden", "picta");
+    await page.waitForSelector('[aria-label="Project chat Fence"]');
+    expect(chats.list("Fence")).toMatchObject([{ owner: "picta", name: "Fence" }]);
+    const fence = '[data-testid="project-Fence"] > .prow';
+    expect(await page.$eval(fence, (e) => ({ on: e.classList.contains("on"), folds: !!e.querySelector(".caret"), text: e.querySelector(".nm")!.textContent }))).toEqual({ on: true, folds: false, text: "Fencepicta" });
+    expect(await page.$('[data-testid="chat-Fence"]')).toBeNull();
+    await page.click(`${fence} .menu > .ib`);
+    await page.waitForSelector(`${fence} .menu-list button`);
+    expect(await page.$$eval(`${fence} .menu-list button`, (b) => b.map((e) => e.textContent))).toEqual(["History", "Rename…", "Promote…", "Archive chat", "Delete chat…", "Delete…"]);
+    await page.screenshot({ path: `${OUT}/18-one-chat.png` });
+    // Its chat deleted, the update offers to start it again.
+    await chats.remove(chats.list("Fence")[0].id, "Fence");
+    await page.waitForFunction((s) => document.querySelector(s)?.textContent?.includes("no chat"), {}, fence);
+    await page.click(`${fence} .nm`);
+    await page.waitForSelector('[data-testid="chat-agent"]');
+    await page.click('[data-testid="dialog-go"]');
+    await page.waitForFunction((s) => !document.querySelector(s)?.textContent?.includes("no chat"), {}, fence);
+    // An agent that cannot join leaves nothing behind.
+    failOpen = true;
+    await make("Nothing", null, "regalis");
+    await page.waitForSelector(".toast.err");
+    failOpen = false;
+    expect(pstore.list().map((p) => p.name)).not.toContain("Nothing");
+    await chats.deleteProject("Garden", "Garden");
+    await page.close();
+  }, 60_000);
+
   it("T10 (P4): a project chat shows pending, queued and guest-reply labels; Approve calls the guest; tag suggestions", async () => {
     // The fake daemon has one chat, c1: it stands in as a project chat owned by regalis.
     if (!switches.state("Tidal Terminal", "picta")) switches.add("Tidal Terminal", "picta");
@@ -303,25 +355,135 @@ describe("project header (0.4.0 P2 T11)", () => {
     expect(order[0]).toMatch(/Conflict/);
     const first = mirrors.items("crispatus").find((i) => i.kind === "approval")!;
     const sel = `[data-testid="ap-item-${first.id}"]`;
+    // 1.0.0 item 1: pressing the request shows what it changes before anything can be approved.
+    expect(await page.$(`${sel} [data-testid="ap-approve"]`)).toBeNull();
+    await page.$eval(`${sel} [data-testid="ap-open"]`, (e) => (e as HTMLElement).click());
+    await page.waitForFunction((x) => document.querySelectorAll(`${x} .df-line.add`).length === 2, {}, sel);
     const boxes = await page.$$(`${sel} input[type=checkbox]`);
     expect(boxes).toHaveLength(2);
     await boxes[1].evaluate((e) => (e as HTMLElement).click());
-    await page.type(`${sel} [data-testid="ap-reason"]`, "b not needed");
     await page.$eval(`${sel} [data-testid="ap-approve"]`, (e) => (e as HTMLElement).click());
     await until(() => pstore.git(["log", "-1", "--format=%an|%s"]).trim() === "crispatus|crispatus: Tidal Terminal/a.md", 3000, "approved a.md");
-    expect(mirrors.items("crispatus").find((i) => i.status === "rejected")?.note).toBe("b not needed");
+    // 1.0.0: the file left out is still waiting, and can be approved or rejected, until he decides it.
+    expect(mirrors.items("crispatus").find((i) => i.id === first.id)).toMatchObject({ status: "open", files: [{ path: "Tidal Terminal/b.md" }] });
+    await page.waitForFunction((x) => { const b = document.querySelector<HTMLButtonElement>(`${x} [data-testid="ap-approve"]`); return b?.textContent === "Approve" && !b.disabled; }, {}, sel);
+    await page.type(`${sel} [data-testid="ap-reason"]`, "b not needed");
+    await page.$eval(`${sel} [data-testid="ap-reject"]`, (e) => (e as HTMLElement).click());
+    await until(() => mirrors.items("crispatus").find((i) => i.status === "rejected")?.note === "b not needed", 3000, "rejected b.md");
     await page.screenshot({ path: `${OUT}/p5-approvals.png` });
+    await phoneShot(page, "p5-approvals-phone");
     await page.$eval('[data-testid="ap-resolve"]', (e) => (e as HTMLElement).click());
-    await page.waitForSelector('[data-testid="cv-result"]');
+    // 1.0.0 item 2: named choices, each with its text; Save waits for the decision.
+    await page.waitForSelector('[data-testid="cv-spot"]');
+    expect(await page.$$eval('.cv-spot>.cv-pick', (els) => els.map((e) => e.textContent))).toEqual(["crispatus's changemine", "Your changetheirs"]);
+    expect(await page.$eval('[data-testid="cv-save"]', (e) => (e as HTMLButtonElement).disabled)).toBe(true);
+    await phoneShot(page, "p5-conflict-phone");
     await page.screenshot({ path: `${OUT}/p5-conflict.png` });
-    await page.$eval('[data-testid="cv-result"]', (e) => { (e as HTMLTextAreaElement).value = ""; });
-    await page.$eval('[data-testid="cv-mine"] .link', (e) => (e as HTMLElement).click());
+    await page.$eval('[data-testid="cv-mine"]', (e) => (e as HTMLElement).click());
+    await page.waitForFunction(() => !(document.querySelector('[data-testid="cv-save"]') as HTMLButtonElement).disabled);
     await page.$eval('[data-testid="cv-save"]', (e) => (e as HTMLElement).click());
     await until(() => pstore.git(["log", "-1", "--format=%an|%s"]).trim() === "Mainiak|Resolve conflict: Tidal Terminal/c.md", 3000, "resolved");
     await page.waitForSelector('[data-testid="ap-agent-crispatus"]', { hidden: true });
     expect(await page.$('[data-testid="approvals-badge"]')).toBeNull();
     await page.waitForSelector('[data-testid="gear-dot-Tidal Terminal"]', { hidden: true });
     await page.close();
+  }, 60_000);
+
+  it("1.0.0 item 26: a project's history by day and person, and one change opened", async () => {
+    writeFileSync(join(pstore.root, "Tidal Terminal/h.md"), "# Plan\n\nThe first line.\nThe second line.\n");
+    pstore.commitPaths(["Tidal Terminal/h.md"], "x", { name: "regalis", email: "regalis@localhost" });
+    writeFileSync(join(pstore.root, "Tidal Terminal/h.md"), "# Plan\n\nThe first line.\nThe second line, reworded.\n");
+    pstore.commitPaths(["Tidal Terminal/h.md"], "x", OBSIDIAN_AUTHOR);
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto(base, { waitUntil: "networkidle0" });
+    await page.click('[data-testid="project-Tidal Terminal"] .prow [aria-label="More"]');
+    await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-testid="menu-list"] button')].find((b) => b.innerText === "History")!.click());
+    await page.waitForSelector('[data-testid="hi-open"]');
+    const rows = await page.$$eval('[data-testid="hi-open"] .ap-name', (els) => els.map((e) => (e as HTMLElement).innerText.replace(/\n+/g, " | ")));
+    expect(rows.slice(0, 2)).toEqual(["You, in Obsidian | h.md", "regalis | h.md"]);
+    expect(await text(page, ".hi-day")).toBe("Today");
+    await page.click('[data-testid="hi-open"]');
+    await page.waitForSelector('[data-testid="history"] .df-line.add');
+    expect(await text(page, '[data-testid="history"] .df-line.add .df-text')).toContain("reworded");
+    await new Promise((r) => setTimeout(r, 300));
+    await page.screenshot({ path: `${OUT}/100-history.png` });
+    await page.close();
+    // On the phone the row menu lives in the drawer; the window must open over it.
+    const phone = await browser.newPage();
+    await phone.setViewport({ width: 412, height: 880, hasTouch: true, isMobile: true });
+    await phone.goto(base, { waitUntil: "networkidle0" });
+    await phone.$eval('.chat .bar button', (e) => (e as HTMLElement).click());
+    await phone.waitForSelector('[data-testid="project-Tidal Terminal"]');
+    await phone.$eval('[data-testid="project-Tidal Terminal"] .prow [aria-label="More"]', (e) => (e as HTMLElement).click());
+    await phone.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-testid="menu-list"] button')].find((b) => b.innerText === "History")!.click());
+    await phone.waitForSelector('[data-testid="hi-open"]');
+    await phone.$eval('[data-testid="hi-open"]', (e) => (e as HTMLElement).click());
+    await phone.waitForSelector('[data-testid="history"] .df-line.add');
+    await new Promise((r) => setTimeout(r, 400));
+    await phone.screenshot({ path: `${OUT}/100-history-phone.png` });
+    expect(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await phone.close();
+  }, 30_000);
+
+  it("1.0.0 items 16, 17: the custodian stays last, apart; holding a glyph lists that agent's chats, a press returns", async () => {
+    const chat = await chats.create("Tidal Terminal", "alleniak", "Held list");
+    const id = chats.list().find((c) => c.name === "Held list")!.id;
+    expect(chat).toBeTruthy();
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => console.error("pageerror:", e));
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto(base, { waitUntil: "networkidle0" });
+    const order = () => page.$$eval(".strip .ag", (els) => els.map((e) => e.getAttribute("data-agent")));
+    const middle = async (sel: string) => { const r = (await (await page.$(sel))!.boundingBox())!; return [r.x + r.width / 2, r.y + r.height / 2] as const; };
+    const glyph = (a: string) => `.strip .ag[data-agent="${a}"]`;
+    expect((await order()).at(-1)).toBe("kaempferi");
+    const [kx, ky] = await middle(glyph("kaempferi"));
+    // Dragging another agent below her leaves her last; dragging her does nothing.
+    const [ax, ay] = await middle(glyph("alleniak"));
+    await page.mouse.move(ax, ay); await page.mouse.down(); await page.mouse.move(ax, ky + 20, { steps: 8 }); await page.mouse.up();
+    await until(async () => (await order()).at(-2) === "alleniak", 3000, "alleniak moved to the end of the others");
+    expect((await order()).at(-1)).toBe("kaempferi");
+    await page.mouse.move(kx, ky); await page.mouse.down(); await page.mouse.move(kx, 60, { steps: 8 }); await page.mouse.up();
+    expect((await order()).at(-1)).toBe("kaempferi");
+    // The sidebar lists only projects.
+    expect(await text(page, ".side")).not.toMatch(/standing|# regalis/i);
+    // Hold without moving: that agent's chats. Letting go opens nothing.
+    const before = await text(page, ".chat .bar b");
+    const hold = async (a: string) => { const [x, y] = await middle(glyph(a)); await page.mouse.move(x, y); await page.mouse.down(); await new Promise((r) => setTimeout(r, 650)); await page.mouse.up(); };
+    await hold("alleniak");
+    await page.waitForSelector('[data-testid="agent-chats"]');
+    expect(await text(page, ".chat .bar b")).toBe(before);
+    expect(await text(page, '[data-testid="agent-chats"]')).toMatch(/alleniak[\s\S]*Standing chat[\s\S]*Held list\s*Tidal Terminal/);
+    await page.screenshot({ path: `${OUT}/17-agent-chats.png` });
+    await page.click('[data-testid="chat-Held list"] .nm');
+    await page.waitForSelector('[aria-label="Project chat Held list"]');
+    await page.waitForSelector('[data-testid="agent-chats"]');
+    // Pressing the glyph, even from the agent's own project chat, opens the standing chat and brings the projects back.
+    await page.click(glyph("alleniak"));
+    await until(async () => (await text(page, ".chat .bar b")) === "# alleniak", 3000, "standing chat");
+    expect(await page.$('[data-testid="agent-chats"]')).toBeNull();
+    await page.waitForSelector('[data-testid="project-Tidal Terminal"]');
+    // The back arrow returns too, and the open chat stays.
+    await hold("picta");
+    await page.click('[data-testid="list-back"]');
+    expect(await text(page, ".chat .bar b")).toBe("# alleniak");
+    await page.close();
+    // Phone: the same in the drawer.
+    const phone = await browser.newPage();
+    await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    await phone.goto(base, { waitUntil: "networkidle0" });
+    await phone.$eval(".chat .bar button", (e) => (e as HTMLElement).click());
+    await phone.waitForSelector(".drawer-wrap.open .grid .apart");
+    await new Promise((r) => setTimeout(r, 350));
+    const r = (await (await phone.$('.grid .ag[data-agent="alleniak"]'))!.boundingBox())!;
+    const finger = await phone.touchscreen.touchStart(r.x + 40, r.y + 30);
+    await new Promise((done) => setTimeout(done, 650));
+    await finger.end();
+    await phone.waitForSelector('.drawer-wrap.open [data-testid="agent-chats"]');
+    await phone.screenshot({ path: `${OUT}/17-agent-chats-phone.png` });
+    await phone.close();
+    await chats.remove(id, "Held list");
   }, 60_000);
 
   it("0.4.2: a row menu near the bottom of the screen opens upward and stays on screen", async () => {
@@ -331,6 +493,7 @@ describe("project header (0.4.0 P2 T11)", () => {
     await page.goto(base, { waitUntil: "networkidle0" });
     const row = '[data-testid="project-Tidal Terminal"]';
     await page.waitForSelector(row);
+    await page.addStyleTag({ content: ".tree{padding-top:320px}" }); // a row low on the screen, as in a long list
     const bottom = await page.$eval(`${row} .menu > .ib`, (e) => e.getBoundingClientRect().bottom);
     await page.setViewport({ width: 1280, height: Math.ceil(bottom) + 40 });
     await page.click(`${row} .menu > .ib`);
@@ -426,7 +589,7 @@ describe("project header (0.4.0 P2 T11)", () => {
       await page.setViewport({ width: 1280, height: 800 });
       await page.goto(base, { waitUntil: "networkidle0" });
       await page.waitForSelector(".strip .ag");
-      expect(await page.$$eval(".strip>div", (els) => els.map((e) => { const s = getComputedStyle(e); return [s.borderTopWidth, s.backgroundColor, s.padding].join(" "); }))).toEqual(AGENTS.map(() => "0px rgba(0, 0, 0, 0) 0px"));
+      expect(await page.$$eval(".strip>.ag-cell", (els) => els.map((e) => { const s = getComputedStyle(e); return [s.borderTopWidth, s.backgroundColor, s.padding].join(" "); }))).toEqual(AGENTS.map(() => "0px rgba(0, 0, 0, 0) 0px"));
       await page.addStyleTag({ content: ".msgs-in{min-height:3000px}" });
       await new Promise((r) => setTimeout(r, 1600));
       const area = await page.$eval(".msgs", (e) => { const r = e.getBoundingClientRect(); return { width: (e as HTMLElement).offsetWidth - e.clientWidth, x: r.right - 9, y: r.top, h: r.height, bottom: r.bottom, chat: e.closest(".chat")!.getBoundingClientRect().bottom, color: getComputedStyle(e).getPropertyValue("--sb") }; });

@@ -6,6 +6,11 @@ import type { SwitchState } from "../../../server/switches.ts";
 import type { ProjectChat } from "../../../server/chats.ts";
 import type { PanelView, SlotView } from "../../../server/panel.ts";
 import type { DeletedList, FileHistory, FileKind, FileList, FileVersion, ProjectFile } from "../../../server/files.ts";
+import type { Behind } from "./behind.ts";
+import type { PreviewList } from "../../../server/previews.ts";
+import type { Command } from "../../../server/commands.ts";
+import type { TranscriptView } from "../../../server/transcribe.ts";
+import type { MergeView } from "../../../server/mirrors.ts";
 import type { GuestCall } from "../../../server/guests.ts";
 
 /** 0.4.0 P4: a chat's guest calls and who a tag may name. */
@@ -15,7 +20,9 @@ export interface GuestView { calls: GuestCall[]; eligible: string[] }
 export interface SidebarChat extends ProjectChat { frozen: boolean; lastMessageAt: number }
 export interface SidebarData { order: string[]; archivedProjects: string[]; chats: SidebarChat[]; seen: Record<string, number> }
 
-export type { DeletedList, FileHistory, FileVersion, FileKind, FileList, ProjectFile, PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
+export type { Command, MergeView, DeletedList, FileHistory, FileVersion, FileKind, FileList, PreviewList, ProjectFile, PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
+export type { ChangedFile, FileChangeView, ProjectChange, ProjectLog } from "../../../server/project-history.ts";
+import type { FileChangeView, ProjectLog } from "../../../server/project-history.ts";
 /** A message as the chat shows it: from history, or `local`, a send history does not hold yet (D1). */
 export type ChatMessage = Message & { local?: boolean; /** A voice note not in history yet, played from this device (0.5.1). */ audio?: { name: string; url: string } };
 
@@ -34,7 +41,6 @@ const chatPath = (identity: string, chat: string) => `/api/identities/${encodeUR
 
 export interface ApprovalFile { path: string; base: string | null; proposed: string | null; theirs?: string | null }
 export interface ApprovalItem { id: number; agent: string; project: string; kind: "approval" | "conflict"; reason: string; files: ApprovalFile[]; status: string; at: number; note: string | null }
-export interface MergeView { base: string; mine: string; theirs: string; merged: string; clean: boolean }
 type Items = { items: ApprovalItem[] };
 
 export const api = {
@@ -43,26 +49,38 @@ export const api = {
   panelLimit: (project: string, slots: number) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/panel`, json("PUT", { slots })),
   setSlot: (project: string, file: string, change: { title?: string; featured?: boolean; locked?: boolean }) => call<PanelView>(slotPath(project, file), json("PUT", change)),
   tick: (project: string, file: string, index: number, text: string, done: boolean) => call<PanelView>(`${slotPath(project, file)}/tick`, json("POST", { index, text, done })),
+  previews: (project: string) => call<PreviewList>(`/api/projects/${encodeURIComponent(project)}/previews`),
   files: (project: string) => call<FileList>(`/api/projects/${encodeURIComponent(project)}/files`),
   deletedFiles: (project: string) => call<DeletedList>(`/api/projects/${encodeURIComponent(project)}/files/deleted`),
   fileHistory: (project: string, path: string) => call<FileHistory>(`/api/projects/${encodeURIComponent(project)}/file/history?path=${encodeURIComponent(path)}`),
+  projectHistory: (project: string, skip = 0) => call<ProjectLog>(`/api/projects/${encodeURIComponent(project)}/history?skip=${skip}`),
+  projectChange: (project: string, commit: string, path: string) => call<FileChangeView>(`/api/projects/${encodeURIComponent(project)}/history/change?commit=${commit}&path=${encodeURIComponent(path)}`),
   restoreFile: (project: string, path: string, commit: string) => call<unknown>(`/api/projects/${encodeURIComponent(project)}/file/restore`, json("POST", { path, commit })),
   writeFile: (project: string, path: string, text: string, base: string) => call<unknown>(`/api/projects/${encodeURIComponent(project)}/file`, json("PUT", { path, text, base })),
   saveToProject: (project: string, identity: string, file: MessageFile) => call<{ path: string }>(`/api/projects/${encodeURIComponent(project)}/attachments`, json("POST", { identity, file: file.id, name: file.name })),
   promote: (project: string, category: string, slots: string[]) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/promote`, json("POST", { category, slots })),
+  undoPromotion: (project: string) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/promote`, { method: "DELETE" }),
   tickSpec: (project: string, line: number, text: string, done: boolean) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/spec/tick`, json("POST", { line, text, done })),
   clearSlot: (project: string, file: string) => call<PanelView>(slotPath(project, file), { method: "DELETE" }),
   approvals: () => call<Items>("/api/approvals"),
+  behind: () => call<Behind>("/api/behind"),
   approvalFile: (id: number, path: string) => call<MergeView>(`/api/approvals/${id}/file?path=${encodeURIComponent(path)}`),
-  approve: (id: number, paths?: string[], reason?: string) => call<Items>(`/api/approvals/${id}/approve`, json("POST", { paths, reason })),
+  approve: (id: number, paths?: string[]) => call<Items>(`/api/approvals/${id}/approve`, json("POST", { paths })),
   reject: (id: number, reason?: string) => call<Items>(`/api/approvals/${id}/reject`, json("POST", { reason })),
   approveAll: (agent: string, project?: string) => call<Items>("/api/approvals/approve-all", json("POST", { agent, project })),
-  resolve: (id: number, path: string, content: string) => call<Items>(`/api/approvals/${id}/resolve`, json("POST", { path, content })),
+  resolve: (id: number, path: string, answer: { content?: string; keep?: string; seen: string | null }) => call<Items>(`/api/approvals/${id}/resolve`, json("POST", { path, ...answer })),
   agents: () => call<{ identity: string | null; agents: AgentView[] }>("/api/agents"),
   setOrder: (order: string[]) => call<{ order: string[] }>("/api/strip", json("PUT", { order })),
   seen: (agent: string) => call<{ ok: true }>(`/api/agents/${encodeURIComponent(agent)}/seen`, { method: "POST" }),
   history: (identity: string, chat: string) => call<{ messages: Message[] }>(`${chatPath(identity, chat)}/history?limit=200`),
   send: (identity: string, chat: string, text: string) => call<{ chat: string; messageId: string; delivery: string | null }>(`${chatPath(identity, chat)}/send`, json("POST", { text })),
+  /** Item 10: what the `/` menu offers here. */
+  commands: (identity: string, chat: string) => call<{ commands: Command[] }>(`${chatPath(identity, chat)}/commands`),
+  health: () => call<{ ok: boolean; version: string; transcription: boolean }>("/api/health"),
+  /** Item 22: the recording as raw bytes; the id asks for its text. */
+  transcribe: (note: Blob, signal?: AbortSignal) => call<{ id: string }>("/api/transcriptions", { method: "POST", headers: { "content-type": note.type || "audio/webm" }, body: note, signal }),
+  transcript: (id: string) => call<TranscriptView>(`/api/transcriptions/${encodeURIComponent(id)}`),
+  dropTranscript: (id: string) => call<unknown>(`/api/transcriptions/${encodeURIComponent(id)}`, { method: "DELETE" }),
   /** Sends a failed message of mine again under the same id (D6). */
   retry: (identity: string, chat: string, message: string) => call<{ chat: string; messageId: string }>(`${chatPath(identity, chat)}/messages/${encodeURIComponent(message)}/retry`, json("POST", {})),
   press: (identity: string, chat: string, message: string, button: string) => call<unknown>(`${chatPath(identity, chat)}/press`, json("POST", { message, button })),
@@ -94,7 +112,7 @@ export const api = {
   chatAction: (id: string, action: "archive" | "unarchive") => call<SidebarData>(`/api/chats/${encodeURIComponent(id)}/${action}`, json("POST", {})),
   renameChat: (id: string, name: string) => call<SidebarData>(`/api/chats/${encodeURIComponent(id)}`, json("PUT", { name })),
   deleteChat: (id: string, confirm: string) => call<SidebarData>(`/api/chats/${encodeURIComponent(id)}`, json("DELETE", { confirm })),
-  newProject: (name: string, parent: string | null) => call<{ projects: HeaderProject[] }>("/api/projects", json("POST", { name, parent })),
+  newProject: (name: string, parent: string | null, agent: string) => call<{ projects: HeaderProject[]; chat?: string; sidebar?: SidebarData }>("/api/projects", json("POST", { name, parent, agent })),
   projectAction: (project: string, action: "archive" | "unarchive") => call<SidebarData>(`/api/projects/${encodeURIComponent(project)}/${action}`, json("POST", {})),
   renameProject: (project: string, name: string) => call<SidebarData>(`/api/projects/${encodeURIComponent(project)}/name`, json("PUT", { name })),
   deleteImpact: (project: string) => call<{ updates: string[]; chats: string[] }>(`/api/projects/${encodeURIComponent(project)}/delete-impact`),
