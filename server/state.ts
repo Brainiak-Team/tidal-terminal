@@ -84,6 +84,8 @@ const migrations: string[] = [
    CREATE TABLE panel_settings (project TEXT PRIMARY KEY, slots INTEGER NOT NULL DEFAULT 5, seen_at INTEGER NOT NULL DEFAULT 0, quiet INTEGER NOT NULL DEFAULT 0);`,
   // 0.5.0 part 2: promotion to the Fabrication panel. Mainiak only, so it lives here and not in an agent-writable file.
   `ALTER TABLE panel_settings ADD COLUMN category TEXT;`,
+  // 1.0.0: a top-level project's main chat stays the same one for as long as the project exists.
+  `ALTER TABLE project_chats ADD COLUMN main INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export type Db = Database.Database;

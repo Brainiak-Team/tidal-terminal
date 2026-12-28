@@ -291,7 +291,10 @@ export class GuestStore extends EventEmitter {
   }
 
   private chatName(id: string): string {
-    return this.chats.list().find((c) => c.id === id)?.name ?? id;
+    const chat = this.chats.list().find((c) => c.id === id);
+    if (!chat) return id;
+    const label = this.chats.label(chat);
+    return label === chat.name ? label : `${label} of ${chat.project}`;
   }
 
   /** The guest's first message after a call answers it; copied into the chat (D3), then the next in line goes (D4). */

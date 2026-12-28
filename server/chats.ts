@@ -94,9 +94,36 @@ export class ChatStore extends EventEmitter {
     return toChat(row);
   }
 
+  /**
+   * A top-level project's main chat: the one its row opens. The first open chat becomes it and keeps the place, so only
+   * archiving or deleting the project archives or deletes it. Null for an update, or while there is no open chat.
+   */
+  mainOf(project: string): string | null {
+    const kept = this.db.prepare("SELECT id FROM project_chats WHERE project = ? AND main = 1 ORDER BY created_at").get(project) as { id: string } | undefined;
+    if (kept) return kept.id;
+    const p = this.projects.list().find((x) => x.name === project);
+    if (!p || p.parent) return null;
+    // In an archived project, the chats that were open when it was archived count as open.
+    const row = this.db.prepare("SELECT switches FROM archived_projects WHERE project = ?").get(project) as { switches: string } | undefined;
+    const open = new Set(row ? (JSON.parse(row.switches) as { chats: string[] }).chats : []);
+    const first = this.list(project).find((c) => !c.archived || open.has(c.id));
+    if (!first) return null;
+    this.db.prepare("UPDATE project_chats SET main = 1 WHERE id = ?").run(first.id);
+    return first.id;
+  }
+
+  /** What a chat is called on screen: a main chat goes by its project's name, so it is only "Main chat" here. */
+  label(chat: ProjectChat): string {
+    return this.mainOf(chat.project) === chat.id ? "Main chat" : chat.name;
+  }
+
+  private refuseMain(c: ProjectChat, verb: string): void {
+    if (this.mainOf(c.project) === c.id) throw new ChatError(`the main chat stays with its project; ${verb} ${c.project} instead`);
+  }
+
   /** Names of the agent's open (not archived) chats in a project: the P2 Off and remove confirmations name them. */
   owned(project: string, agent: string): string[] {
-    return this.list(project).filter((c) => c.owner === agent && !c.archived).map((c) => c.name);
+    return this.list(project).filter((c) => c.owner === agent && !c.archived).map((c) => this.label(c));
   }
 
   /** P2 D11: a chat is frozen while its owner is Off or out of the project. Readable, no new messages. */
@@ -171,9 +198,9 @@ export class ChatStore extends EventEmitter {
   /** D2: archived = readable, no new messages, wiring removed. */
   async archive(id: string): Promise<void> {
     const c = this.get(id);
+    this.refuseMain(c, "archive");
     if (c.archived) return;
-    await this.control.unwire(c.owner, c.agentChat);
-    this.db.prepare("UPDATE project_chats SET archived = 1 WHERE id = ?").run(id);
+    await this.archiveChat(c);
     this.changed();
   }
 
@@ -197,6 +224,7 @@ export class ChatStore extends EventEmitter {
   /** D2: typed confirmation (the chat's name). The chat and its history are gone for good. */
   async remove(id: string, confirm: string): Promise<void> {
     const c = this.get(id);
+    this.refuseMain(c, "delete");
     if (confirm !== c.name) throw new ChatError(`type "${c.name}" to delete this chat`);
     await this.dropChat(c);
     this.changed();
@@ -264,10 +292,10 @@ export class ChatStore extends EventEmitter {
       }
     }
     // Chats archived as part of the project return with it; chats archived by hand stay archived.
-    const open = this.list().filter((x) => family.includes(x.project) && !x.archived).map((x) => x.id);
-    for (const id of open) await this.archive(id);
+    const open = this.list().filter((x) => family.includes(x.project) && !x.archived);
+    for (const c of open) await this.archiveChat(c);
     this.db.prepare("INSERT INTO archived_projects (project, switches, at) VALUES (?, ?, ?)")
-      .run(project, JSON.stringify({ switches: saved, chats: open }), this.now());
+      .run(project, JSON.stringify({ switches: saved, chats: open.map((c) => c.id) }), this.now());
     for (const s of saved) if (s.state !== "off") this.switches.set(s.project, s.agent, "off");
     this.changed();
   }
@@ -294,6 +322,7 @@ export class ChatStore extends EventEmitter {
     this.db.transaction(() => {
       // Rows that a project of the new name left when its folder was deleted by hand would block the move.
       if (renamed.name !== project) for (const t of ["sidebar_order", "archived_projects", "panel_slots", "panel_settings"]) this.db.prepare(`DELETE FROM ${t} WHERE project = ?`).run(renamed.name);
+      if (renamed.name !== project) this.db.prepare("UPDATE project_chats SET main = 0 WHERE project = ?").run(renamed.name);
       for (const t of ["project_chats", "sidebar_order", "archived_projects", "guest_channels", "guest_calls", "panel_slots", "panel_settings"]) {
         this.db.prepare(`UPDATE ${t} SET project = ? WHERE project = ?`).run(renamed.name, project);
       }
@@ -304,7 +333,7 @@ export class ChatStore extends EventEmitter {
   /** What a project delete takes with it, for the typed confirmation (mockup 3). */
   deleteImpact(project: string): { updates: string[]; chats: string[] } {
     const family = this.family(project);
-    return { updates: family.slice(1), chats: this.list().filter((c) => family.includes(c.project)).map((c) => c.name) };
+    return { updates: family.slice(1), chats: this.list().filter((c) => family.includes(c.project)).map((c) => this.label(c)) };
   }
 
   /** Delete (typed confirmation): the folder leaves the repo in one commit; chats and updates go with it, for good. */
@@ -338,6 +367,11 @@ export class ChatStore extends EventEmitter {
     const p = all.find((x) => x.name === project);
     if (!p) throw new ChatError(`no project named "${project}"`);
     return p.parent ? [project] : [project, ...all.filter((x) => x.parent === project).map((x) => x.name)];
+  }
+
+  private async archiveChat(c: ProjectChat): Promise<void> {
+    await this.control.unwire(c.owner, c.agentChat);
+    this.db.prepare("UPDATE project_chats SET archived = 1 WHERE id = ?").run(c.id);
   }
 
   private async dropChat(c: ProjectChat): Promise<void> {

@@ -13,10 +13,10 @@ const cleanups: Array<() => unknown> = [];
 afterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c(); });
 
 describe("commit on send (1.0.0 item 4)", () => {
-  const make = (commit: (p: string[]) => string[]) => {
+  const make = (commit: (p: string) => string[]) => {
     const log: string[] = [];
     const c = new CommitOnSend({
-      projectsOf: (chat) => (chat === "p" ? ["TT"] : chat === "s" ? ["TT", "Hub"] : []),
+      projectOf: (chat) => (chat === "p" ? "TT" : undefined),
       commit: (p) => { log.push(`commit ${p}`); return commit(p); },
       copyOut: async (f) => { log.push(`out ${f}`); },
       behind: () => ({}),
@@ -25,14 +25,14 @@ describe("commit on send (1.0.0 item 4)", () => {
     return { c, log };
   };
 
-  it("commits the chat's projects, then copies out; nothing outstanding, nothing copied; other chats untouched", async () => {
+  it("commits the chat's project, then copies out; nothing outstanding, nothing copied; a standing chat commits nothing", async () => {
     let files = ["TT/a.md"];
     const { c, log } = make(() => files);
     await c.before("p");
     files = [];
-    await c.before("s");
-    await c.before("elsewhere");
-    expect(log).toEqual(["commit TT", "out TT/a.md", "commit TT,Hub"]);
+    await c.before("p");
+    await c.before("standing");
+    expect(log).toEqual(["commit TT", "out TT/a.md", "commit TT"]);
   });
 
   it("never throws; the notice stays until a commit goes through", async () => {

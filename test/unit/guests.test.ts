@@ -190,7 +190,7 @@ describe("guests (0.4.0 P4)", () => {
       s.post(s.chat.id, "mainiak", "@alleniak quick check on the header?");
       s.post(s.chat.id, "mainiak", "@alleniak and a third");
       await s.guests.observe(s.chat.id);
-      expect(s.guests.calls().map((c) => [c.state, c.queuedBehind])).toEqual([["sent", null], ["queued", "Host brief"], ["queued", "Plan"]]);
+      expect(s.guests.calls().map((c) => [c.state, c.queuedBehind])).toEqual([["sent", null], ["queued", "Host brief"], ["queued", "Main chat of TT"]]);
       const g = s.guestChat("alleniak");
       s.post(g, "alleniak-id", "one");
       await s.guests.observe(g);
@@ -285,12 +285,12 @@ describe("guests (0.4.0 P4)", () => {
     try {
       const other = await s.chats.create("TT", "regalis", "Other");
       await s.guests.observe(other.id);
-      s.post(s.chat.id, ME, "@picta first");
-      await s.guests.observe(s.chat.id);
-      s.post(other.id, ME, "@picta second");
+      s.post(other.id, ME, "@picta first");
       await s.guests.observe(other.id);
+      s.post(s.chat.id, ME, "@picta second");
+      await s.guests.observe(s.chat.id);
       expect(s.guests.calls().map((c) => c.state)).toEqual(["sent", "queued"]);
-      await s.chats.remove(s.chat.id, "Plan");
+      await s.chats.remove(other.id, "Other");
       await s.guests.sync();
       expect(s.guests.calls().map((c) => c.state)).toEqual(["dropped", "sent"]);
       expect(s.last(s.guestChat("picta")).text).toMatch(/second$/);
@@ -300,19 +300,21 @@ describe("guests (0.4.0 P4)", () => {
   it("0.4.2: an archived chat takes no tags and gets no posts; a reply that lands after archive is dropped", async () => {
     const s = await withChat();
     try {
-      s.post(s.chat.id, ME, "@picta one thing");
-      await s.guests.observe(s.chat.id);
+      const chat = await s.chats.create("TT", "regalis", "Side"); // the main chat is archived only with its project
+      await s.guests.observe(chat.id);
+      s.post(chat.id, ME, "@picta one thing");
+      await s.guests.observe(chat.id);
       expect(s.guests.calls()[0].state).toBe("sent");
-      await s.chats.archive(s.chat.id);
-      const before = s.histories.get(s.chat.id)!.length;
-      s.post(s.chat.id, ME, "@lignorum and you");
-      await s.guests.observe(s.chat.id);
+      await s.chats.archive(chat.id);
+      const before = s.histories.get(chat.id)!.length;
+      s.post(chat.id, ME, "@lignorum and you");
+      await s.guests.observe(chat.id);
       expect(s.guests.calls()).toHaveLength(1);
       const g = s.guestChat("picta");
       s.post(g, "picta-id", "Late answer.");
       await s.guests.observe(g);
       expect(s.guests.calls()[0].state).toBe("dropped");
-      expect(s.histories.get(s.chat.id)!.length).toBe(before + 1); // only Mainiak's own message
+      expect(s.histories.get(chat.id)!.length).toBe(before + 1); // only Mainiak's own message
     } finally { s.done(); }
   });
 

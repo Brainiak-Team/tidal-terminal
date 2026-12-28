@@ -147,10 +147,12 @@ export function registerSwitchRoutes(app: FastifyInstance, deps: SwitchDeps, sta
 
 async function sidebarOf(chats: ChatStore) {
   const last = await chats.lastMessages().catch(() => new Map<string, number>());
+  const list = chats.list();
+  const mains = new Set([...new Set(list.map((c) => c.project))].map((p) => chats.mainOf(p)));
   return {
     order: chats.order(),
     archivedProjects: chats.archivedProjects(),
-    chats: chats.list().map((c) => ({ ...c, frozen: chats.frozen(c), lastMessageAt: last.get(c.id) ?? c.createdAt })),
+    chats: list.map((c) => ({ ...c, main: mains.has(c.id), frozen: chats.frozen(c), lastMessageAt: last.get(c.id) ?? c.createdAt })),
     seen: Object.fromEntries(chats.seen()),
   };
 }

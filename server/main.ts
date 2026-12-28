@@ -125,15 +125,10 @@ if (config.projects.dir) {
     slots.onWrite = () => void sync!.outsideCommit();
     const copyOut = async () => { slots.emit("change"); await sync!.outsideCommit(); };
     watcher.onCommit = () => { commitOnSend!.committed(); void copyOut(); };
-    const flips = switches, driver = sync;
+    const driver = sync;
     commitOnSend = new CommitOnSend({
-      projectsOf: (chat) => {
-        const own = chats?.list().find((c) => c.id === chat);
-        if (own) return [own.project];
-        const agent = nano.find((a) => a.chat === chat);
-        return agent ? [...flips.forAgent(agent.id)].filter(([, s]) => s !== "off").map(([p]) => p) : [];
-      },
-      commit: (projects) => w.commitFor(projects),
+      projectOf: (chat) => chats?.list().find((c) => c.id === chat)?.project,
+      commit: (project) => w.commitFor([project]),
       copyOut,
       behind: () => driver.behind(),
       onError: (err) => console.warn("commit on send:", err instanceof Error ? err.message : err),

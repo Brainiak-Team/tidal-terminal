@@ -17,7 +17,7 @@ import type { GuestCall } from "../../../server/guests.ts";
 export interface GuestView { calls: GuestCall[]; eligible: string[] }
 
 /** 0.4.0 P3: the sidebar's state from the server. */
-export interface SidebarChat extends ProjectChat { frozen: boolean; lastMessageAt: number }
+export interface SidebarChat extends ProjectChat { /** The chat its project's row opens; archived and deleted only with the project. */ main: boolean; frozen: boolean; lastMessageAt: number }
 export interface SidebarData { order: string[]; archivedProjects: string[]; chats: SidebarChat[]; seen: Record<string, number> }
 
 export type { Command, MergeView, DeletedList, FileHistory, FileVersion, FileKind, FileList, PreviewList, ProjectFile, PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
