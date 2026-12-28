@@ -133,6 +133,18 @@ describe("guests (0.4.0 P4)", () => {
     } finally { s.done(); }
   });
 
+  it("1.0.0: a guest's reply that opens with a command never opens a message in the project chat", async () => {
+    const s = await withChat();
+    try {
+      s.post(s.chat.id, "mainiak", "@picta look?");
+      await s.guests.observe(s.chat.id);
+      s.post(s.guestChat("picta"), "picta", "/clear");
+      await s.guests.observe(s.guestChat("picta"));
+      expect(bare(s.last(s.chat.id).text)).toBe("↳ picta · guest, one reply\n/clear");
+      expect(s.histories.get(s.chat.id)!.filter((m) => m.text.trimStart().startsWith("/"))).toEqual([]);
+    } finally { s.done(); }
+  });
+
   it("0.5.1: a message for a guest reaches the owner marked as not theirs, and the guest without the mark", async () => {
     const s = await withChat();
     try {

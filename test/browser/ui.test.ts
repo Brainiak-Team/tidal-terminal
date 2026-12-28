@@ -637,9 +637,21 @@ describe("0.4.0 P1 D9 strip signals", () => {
     await working("lignorum", false, "asleep");
     await working("lignorum", false, "blocked");
     await working("picta", true, "down");
+    await page.waitForSelector('.strip .ag[data-agent="picta"] .glyph[data-state=down]');
+    await pause(500);
     await working("crispatus", true, "down");
     await page.waitForSelector('.strip .ag[data-agent="crispatus"] .glyph[data-state=down]');
     await page.waitForSelector('.strip .ag[data-agent="picta"] .glyph[data-state=down]');
+    // Redrawing the strip leaves running pulses alone: they went down half a second apart and still agree.
+    await working("lignorum", true);
+    await until(async () => Object.fromEntries(await lights(page)).lignorum === "working", 5000, "redraw");
+    await working("lignorum", false);
+    const apart = await page.$$eval('.strip .glyph[data-state=down] svg', (els) => {
+      const [a, b] = els.map((e) => { const an = e.getAnimations()[0]; return ((an.currentTime as number) - an.effect!.getTiming().delay!) % 1200; });
+      const d = Math.abs(a - b);
+      return Math.min(d, 1200 - d);
+    });
+    expect(apart).toBeLessThan(200); // one clock. Comparing the drawn opacities instead fails whenever a sample lands on the step, a frame apart
     const sample = () => page.$$eval('.strip .glyph[data-state=down]', (els) => els.map((e) => {
       const svg = e.querySelector("svg")!;
       const r = e.getBoundingClientRect();
@@ -648,7 +660,6 @@ describe("0.4.0 P1 D9 strip signals", () => {
     const seen = new Set<string>();
     for (let i = 0; i < 12; i++) {
       const s = await sample();
-      expect(new Set(s.map((x) => x.opacity)).size).toBe(1); // one clock: both glyphs in the same phase
       expect(s.every((x) => x.w === s[0].w && x.h === s[0].h)).toBe(true);
       seen.add(s[0].opacity);
       await pause(150);

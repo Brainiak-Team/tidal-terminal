@@ -1,10 +1,14 @@
-import type { CSSProperties } from "react";
+import { useMemo, type CSSProperties } from "react";
 import { GLYPHS, glyphShape, LIGHT_LABEL, LIGHT_SHAPES, pulseDelay, type GlyphState, type Light as LightState } from "../lib/glyphs.ts";
+
+/** Read once per state: a new delay on a running animation makes it jump, and two pulses drift apart. */
+const useSync = (state: string) => useMemo(pulseDelay, [state]);
 
 /** A status light (D21, P1 D9): shape and fill carry the state, the hue only adds light. Idle shows none. */
 export function Light({ state, inline = false }: { state: LightState; inline?: boolean }) {
+  const sync = useSync(state);
   if (state === "idle") return null;
-  const style = { "--sync": pulseDelay() } as CSSProperties;
+  const style = { "--sync": sync } as CSSProperties;
   return (
     <span className={`light ${state}${inline ? " inline" : ""}`} style={style} title={LIGHT_LABEL[state]} role="img" aria-label={LIGHT_LABEL[state]} data-light={state}>
       <svg viewBox="0 0 12 12">
@@ -22,7 +26,8 @@ export function Light({ state, inline = false }: { state: LightState; inline?: b
  */
 export function Glyph({ code, light, state = "awake", unread = false, size }: { code: string; light?: LightState; state?: GlyphState; unread?: boolean; size?: "sm" }) {
   const shape = glyphShape(code);
-  const style = { "--acc": GLYPHS.includes(code) ? `var(--acc-${code})` : "var(--ink)", "--sync": pulseDelay() } as CSSProperties;
+  const sync = useSync(state);
+  const style = { "--acc": GLYPHS.includes(code) ? `var(--acc-${code})` : "var(--ink)", "--sync": sync } as CSSProperties;
   return (
     <span className={`glyph ${state}${size ? ` ${size}` : ""}`} style={style} data-state={state}>
       <svg viewBox="0 0 20 20" overflow="visible" aria-hidden="true">
