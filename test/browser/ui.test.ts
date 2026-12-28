@@ -541,6 +541,33 @@ describe("T15 (D11) floating composer", () => {
   }
 });
 
+describe("1.0.0 message shades (item 7)", () => {
+  it("mine and the agent's differ by brightness alone, and my text stays easy to read, in both themes", async () => {
+    const page = await open({ width: 390, height: 844, touch: true });
+    await receive("c4", "From the agent, with a [link](https://example.com).");
+    await choose(page, "lignorum");
+    await page.type(".compose textarea", "From me, with a [link](https://example.com)");
+    const sw = (await (await page.$("[data-testid=switcher]"))!.boundingBox())!;
+    const x = sw.x + sw.width * 0.32, y = sw.y + sw.height * 0.32;
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - 4, y - 70, { steps: 5 }); await page.mouse.up();
+    await page.waitForSelector(".msgs .m.me a");
+    for (const theme of ["dark", "light"]) {
+      const c = await page.evaluate((t) => {
+        document.documentElement.dataset.theme = t;
+        const lum = (rgb: string) => { const [r, g, b] = rgb.match(/[\d.]+/g)!.map(Number).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+        const ratio = (a: string, b: string) => { const [hi, lo] = [lum(a), lum(b)].sort((p, q) => q - p); return (hi + 0.05) / (lo + 0.05); };
+        const css = (q: string) => getComputedStyle(document.querySelector(q)!);
+        const mine = css(".m.me .bub"), theirs = css(".m:not(.me) .bub");
+        return { apart: ratio(mine.backgroundColor, theirs.backgroundColor), text: ratio(mine.color, mine.backgroundColor), link: ratio(css(".m.me .bub a").color, mine.backgroundColor) };
+      }, theme);
+      expect(c.apart).toBeGreaterThan(1.6);
+      expect(c.text).toBeGreaterThan(7);
+      expect(c.link).toBeGreaterThan(4.5);
+      await shot(page, `100-shades-${theme}`);
+    }
+  });
+});
+
 describe("1.0.0 the corner glow and the list (items 5, 14)", () => {
   for (const [name, size] of [["phone", { width: 390, height: 844 }], ["tablet", { width: 1280, height: 800 }]] as const) {
     it(`${name}: my newest message and the scroll bar stay above the glow`, async () => {

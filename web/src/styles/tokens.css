@@ -2,7 +2,7 @@
 :root{
   --ground:#0a0e13; --frame:#0f151c; --panel:#141b24; --raise:#1a2330; --line:#263241; --line-hi:#3a4a5e;
   --ink:#e6ecf2; --ink-2:#a9b6c4; --muted:#6f7e8f; --read:#18202b; --read-ink:#f1f5f9;
-  --signal:#7fd4ff; --signal-dim:#2b5d78; --mine:#1e2a38;
+  --signal:#7fd4ff; --signal-dim:#2b5d78; --mine:#33556f;
   --acc-pa:#c9a3ff; --acc-al:#ff9f6b; --acc-re:#7ee0b5; --acc-pi:#ff8fb8; --acc-li:#e6d37a; --acc-cr:#8fb4ff; --acc-ka:#a6e05c;
   --mono:ui-monospace,"JetBrains Mono","SFMono-Regular",Menlo,Consolas,monospace;
   --sans:Inter,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans",sans-serif;
@@ -12,7 +12,7 @@
 [data-theme=light]{
   --ground:#e9edf1; --frame:#f4f6f8; --panel:#ffffff; --raise:#f2f4f7; --line:#c9d1da; --line-hi:#8995a3;
   --ink:#0b1016; --ink-2:#2f3a46; --muted:#5b6774; --read:#ffffff; --read-ink:#05080b;
-  --signal:#005f8f; --signal-dim:#9cc3d8; --mine:#e3e9ef;
+  --signal:#005f8f; --signal-dim:#9cc3d8; --mine:#b5c8d8;
   --soft:0 1px 2px rgba(20,30,45,.06),0 8px 22px -14px rgba(20,30,45,.35);
   --l-idle:#5b6774; --l-work:#0079b8; --l-wait:#b86a00; --l-down:#c62828; --glow:.55;
 }

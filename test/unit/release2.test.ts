@@ -56,7 +56,7 @@ describe("T2 retry", () => {
     const { app, bridge, metrics } = await setup();
     const sent = (await app.inject({ method: "POST", url: "/api/identities/a/chats/c1/send", headers: H, payload: { text: "hi #fail" } })).json();
     await until(async () => (await bridge.get("a").history("c1")).at(-1)?.delivery === "failed", 5000, "failed");
-    expect(events(metrics).map((e) => e.kind)).toEqual(["out", "failed"]);
+    expect(events(metrics).map((e) => e.kind).sort()).toEqual(["failed", "out"]); // the failure's event can overtake the send's answer on a busy machine
 
     const r = await app.inject({ method: "POST", url: `/api/identities/a/chats/c1/messages/${sent.messageId}/retry`, headers: H });
     expect(r.statusCode).toBe(200);

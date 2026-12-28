@@ -85,7 +85,9 @@ button:disabled:hover{background:var(--raise)}
 .m .who .fail{color:var(--l-down)}
 .m .bub{background:var(--read);color:var(--read-ink);border-radius:var(--rr) var(--rr) var(--rr) 6px;padding:10px 15px;font-size:14px;line-height:1.5;box-shadow:var(--soft);max-width:100%;overflow-wrap:anywhere}
 .m.me{align-self:flex-end;align-items:flex-end}.m.me .who{margin:0 4px 4px 0}
-.m.me .bub{background:var(--mine);border-radius:var(--rr) var(--rr) 6px var(--rr)}
+/* 1.0.0 item 7: mine is plainly lighter (darker in the light theme) than the agent's, by brightness alone, so it holds without colour */
+.m.me .bub{background:var(--mine);border-radius:var(--rr) var(--rr) 6px var(--rr);--muted:#c3d0dc;--line:#6d8ba3;--signal:#a8e2ff}
+[data-theme=light] .m.me .bub{--muted:#3a4753;--line:#7f97aa;--signal:#004a70}
 .m .bub.bare{padding:6px}
 .m.has-card{max-width:min(560px,90%)}
 .md>*+*{margin-top:.55em}
@@ -96,7 +98,7 @@ button:disabled:hover{background:var(--raise)}
 .md blockquote{border-left:3px solid var(--line-hi);padding-left:10px;color:var(--ink-2)}
 .md .md-h{font-weight:700}
 .md a{color:var(--signal)}
-.pressed{font-size:13px;color:var(--ink-2);background:var(--mine);border-radius:999px;padding:5px 12px}
+.pressed{font-size:13px;color:var(--read-ink);--muted:var(--read-ink);background:var(--mine);border-radius:999px;padding:5px 12px}
 .pressed .label{margin-right:4px}
 
 /* cards (D4) */
