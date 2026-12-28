@@ -77,12 +77,14 @@ beforeAll(async () => {
   writeFileSync(site("index.html"), HTML("Lighthouse"));
   writeFileSync(site("app.js"), HOSTILE());
   mkdirSync(folder("Other")); writeFileSync(folder("Other", "index.html"), "secret");
+  mkdirSync(slotFile(), { recursive: true }); writeFileSync(slotFile("page.md"), ALL);
   browser = await puppeteer.launch({ executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium", headless: true, args: ["--no-sandbox"] });
 }, 60_000);
 afterAll(async () => { await browser?.close(); tidal?.server.close(); second?.server.close(); await bridge?.stop(); await pages?.close(); await app?.close(); t?.done(); });
 
 const slotFile = (...p: string[]) => join(t.home, "Projects", "Tidal Terminal", "panel", ...p);
 const names = (page: Page, within: string) => page.$$eval(`${within} [data-testid="preview"] em`, (els) => els.map((e) => e.textContent));
+const ALL = "---\ntitle: Pages\nkind: preview\n---\n";
 async function open(width: number, height: number, touch = false): Promise<Page> {
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
@@ -122,11 +124,10 @@ describe("page previews (1.0.0 item 24)", () => {
     await (await page.$('[data-testid="previews"]'))!.screenshot({ path: join(OUT, "i24-box-light.png") });
     await page.close();
   });
-  it("a preview slot holds the pages it names; the rest follow the slots; a promoted project lists them after its spec", async () => {
+  it("a preview slot holds the pages it names; a page no slot names is not shown; a promoted project lists them after its spec", async () => {
     const page = await open(1440, 900);
     await page.waitForSelector(BUTTON);
     expect(await names(page, ".pn-slots")).toHaveLength(2);
-    mkdirSync(slotFile(), { recursive: true });
     writeFileSync(slotFile("page.md"), "---\ntitle: Landing\nkind: preview\n---\n- Landing page\n- Not built\n");
     writeFileSync(slotFile("zz.md"), "---\ntitle: Last\nkind: note\n---\nBelow the page.\n");
     await page.reload({ waitUntil: "load" });
@@ -134,14 +135,13 @@ describe("page previews (1.0.0 item 24)", () => {
     await page.waitForSelector(`${slot} [data-testid="preview"]`);
     expect(await names(page, slot)).toEqual(["Landing page"]);
     expect(await page.$eval(slot, (e) => (e as HTMLElement).innerText)).toContain("Not built: no finished page yet");
-    expect(await names(page, ".pn-slots > .previews")).toEqual(["Other"]);
-    expect(await page.$$eval(".pn-slots > *", (els) => els.map((e) => (e as HTMLElement).dataset.file ?? (e as HTMLElement).dataset.testid))).toEqual(["page.md", "zz.md", "previews"]);
+    expect(await names(page, '[data-testid="panel"]')).toEqual(["Landing page"]);
+    expect(await page.$$eval(".pn-slots > *", (els) => els.map((e) => (e as HTMLElement).dataset.file ?? (e as HTMLElement).dataset.testid))).toEqual(["page.md", "zz.md"]);
     await page.screenshot({ path: join(OUT, "i24-slot.png") });
-    writeFileSync(slotFile("page.md"), "---\ntitle: Pages\nkind: preview\n---\n");
+    writeFileSync(slotFile("page.md"), ALL);
     await page.reload({ waitUntil: "load" });
     await page.waitForSelector(`${slot} [data-testid="preview"]`);
     expect((await names(page, slot)).sort()).toEqual(["Landing page", "Other"]);
-    expect(await page.$(".pn-slots > .previews")).toBeNull();
     panel.promote("Tidal Terminal", "Tool", []);
     await page.waitForSelector('[data-testid="spec"] > .previews');
     expect(await names(page, '[data-testid="spec"]')).toHaveLength(2);

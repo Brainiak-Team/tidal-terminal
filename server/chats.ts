@@ -94,9 +94,15 @@ export class ChatStore extends EventEmitter {
     return toChat(row);
   }
 
+  /** What a chat is called on screen: a top-level project's main chat (the oldest not archived) goes by the project's name, so it is only "Main chat" here. */
+  label(chat: ProjectChat): string {
+    const top = !this.projects.list().find((p) => p.name === chat.project)?.parent;
+    return top && this.list(chat.project).find((c) => !c.archived)?.id === chat.id ? "Main chat" : chat.name;
+  }
+
   /** Names of the agent's open (not archived) chats in a project: the P2 Off and remove confirmations name them. */
   owned(project: string, agent: string): string[] {
-    return this.list(project).filter((c) => c.owner === agent && !c.archived).map((c) => c.name);
+    return this.list(project).filter((c) => c.owner === agent && !c.archived).map((c) => this.label(c));
   }
 
   /** P2 D11: a chat is frozen while its owner is Off or out of the project. Readable, no new messages. */
@@ -304,7 +310,7 @@ export class ChatStore extends EventEmitter {
   /** What a project delete takes with it, for the typed confirmation (mockup 3). */
   deleteImpact(project: string): { updates: string[]; chats: string[] } {
     const family = this.family(project);
-    return { updates: family.slice(1), chats: this.list().filter((c) => family.includes(c.project)).map((c) => c.name) };
+    return { updates: family.slice(1), chats: this.list().filter((c) => family.includes(c.project)).map((c) => this.label(c)) };
   }
 
   /** Delete (typed confirmation): the folder leaves the repo in one commit; chats and updates go with it, for good. */

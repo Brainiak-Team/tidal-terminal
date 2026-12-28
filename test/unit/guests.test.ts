@@ -190,7 +190,7 @@ describe("guests (0.4.0 P4)", () => {
       s.post(s.chat.id, "mainiak", "@alleniak quick check on the header?");
       s.post(s.chat.id, "mainiak", "@alleniak and a third");
       await s.guests.observe(s.chat.id);
-      expect(s.guests.calls().map((c) => [c.state, c.queuedBehind])).toEqual([["sent", null], ["queued", "Host brief"], ["queued", "Plan"]]);
+      expect(s.guests.calls().map((c) => [c.state, c.queuedBehind])).toEqual([["sent", null], ["queued", "Host brief"], ["queued", "Main chat of TT"]]);
       const g = s.guestChat("alleniak");
       s.post(g, "alleniak-id", "one");
       await s.guests.observe(g);

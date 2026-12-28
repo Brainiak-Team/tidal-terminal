@@ -18,7 +18,7 @@ import { SendPulse } from "./SendPulse.tsx";
 export function ChatView({ agent, identity, messages, loading, compact, touch, sideOpen, returnSends, onMenu, onToggleSide, onAgents, onChat, onPress, onSend, onVoice, onRetry, onDiscard, project, onPanel, panelOpen, behind, fresh }: {
   agent: AgentView; identity: string; messages: ChatMessage[]; loading: boolean; compact: boolean; touch: boolean; sideOpen: boolean;
   /** 0.4.0 P3: a project chat. Frozen (owner Off or out, D11) and archived chats (D2) are readable, with no composer. */
-  project?: { id: string; name: string; /** Shown under the name. */ under: string; project: string; frozen: boolean; archived: boolean };
+  project?: { id: string; name: string; /** Shown under the name; null when the name already is the project's. */ under: string | null; project: string; frozen: boolean; archived: boolean };
   returnSends: boolean;
   /** 0.5.0: shows or hides the project panel; absent where there is none. */
   onPanel?: () => void; panelOpen?: boolean;
@@ -174,7 +174,7 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
         <Glyph code={agent.glyph} light={agent.light} state={agent.state} />
         <div className="ttl">
           <b>{project ? project.name : label}</b>
-          <small>{project ? `${project.under} · ${agent.id} · ${project.archived ? "archived" : project.frozen ? "frozen" : statusLabel(agent)}` : `standing chat · ${statusLabel(agent)}`}</small>
+          <small>{project ? `${project.under ? `${project.under} · ` : ""}${agent.id} · ${project.archived ? "archived" : project.frozen ? "frozen" : statusLabel(agent)}` : `standing chat · ${statusLabel(agent)}`}</small>
         </div>
         {onPanel && <button className="ib" onClick={onPanel} aria-label={panelOpen ? "Hide panel" : "Show panel"} title={panelOpen ? "Hide panel" : "Show panel"} data-testid="panel-toggle"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M10 2.5v11" /></svg></button>}
       </header>

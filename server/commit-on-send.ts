@@ -1,12 +1,12 @@
 /**
  * 1.0.0 item 4: sending commits Mainiak's outstanding edits first, so the agent reads what he just wrote. A project chat
- * commits that project only; a standing chat commits every project the agent is switched on for. A failure never holds a
+ * commits that project only; a standing chat commits nothing, and those edits wait for the five-minute commit. A failure never holds a
  * message back: it is kept as a notice until a later commit of the same project succeeds.
  */
 export interface CommitOnSendDeps {
-  /** The projects a chat stands for; empty when it is neither a project chat nor a standing chat. */
-  projectsOf: (chat: string) => string[];
-  commit: (projects: string[]) => string[];
+  /** The project a chat belongs to; none for a standing chat. */
+  projectOf: (chat: string) => string | undefined;
+  commit: (project: string) => string[];
   /** The committed edits go out to the agents' copies. */
   copyOut: (files: string[]) => Promise<void>;
   behind: () => Record<string, "working" | "failed">;
@@ -25,16 +25,16 @@ export class CommitOnSend {
 
   /** Runs before a message leaves. Never throws. */
   async before(chat: string): Promise<void> {
-    let projects: string[] = [];
+    let project: string | undefined;
     try {
-      projects = this.deps.projectsOf(chat);
-      if (!projects.length) return;
-      const files = this.deps.commit(projects);
-      this.mark(projects, false);
+      project = this.deps.projectOf(chat);
+      if (!project) return;
+      const files = this.deps.commit(project);
+      this.mark([project], false);
       if (files.length) await this.deps.copyOut(files);
     } catch (err) {
       this.deps.onError?.(err);
-      this.mark(projects, true);
+      if (project) this.mark([project], true);
     }
   }
 

@@ -106,7 +106,7 @@ describe("project chats (0.4.0 P3 B1–B2)", () => {
       expect(s.calls).toEqual(["open regalis Plan", "wire regalis a1"]);
       expect(s.sent).toEqual([{ chat: "w1", text: kickoffText("Plan", "TT", "approval", [{ agent: "picta", state: "direct" }, { agent: "lignorum", state: "off" }]) }]);
       expect(s.sent[0].text).toContain("Also switched on: picta (Direct).");
-      expect(s.chats.owned("TT", "regalis")).toEqual(["Plan"]);
+      expect(s.chats.owned("TT", "regalis")).toEqual(["Main chat"]);
       // An inherited agent owns chats in an update.
       expect((await s.chats.create("U", "picta", "Sub")).project).toBe("U");
     } finally { s.done(); }
@@ -235,7 +235,7 @@ describe("project chats (0.4.0 P3 B1–B2)", () => {
       s.switches.add("U", "picta");
       await s.chats.create("TT", "regalis", "Plan");
       await s.chats.create("U", "picta", "Sub");
-      expect(s.chats.deleteImpact("TT")).toEqual({ updates: ["U"], chats: ["Plan", "Sub"] });
+      expect(s.chats.deleteImpact("TT")).toEqual({ updates: ["U"], chats: ["Main chat", "Sub"] });
       await expect(s.chats.deleteProject("TT", "tt")).rejects.toThrow(/type "TT"/);
       const before = Number(s.projects.git(["rev-list", "--count", "HEAD"]).trim());
       await s.chats.deleteProject("TT", "TT");

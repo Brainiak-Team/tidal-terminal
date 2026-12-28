@@ -17,6 +17,7 @@ import { statusLabel } from "./lib/glyphs.ts";
 import { arrivals } from "./lib/reveal.ts";
 import { BUSY_TAIL_MS, MARK_WAIT_MS, noteBusy, play, readySounds } from "./lib/sounds.ts";
 import { useDeviceSettings, useLayout } from "./lib/settings.ts";
+import { mainChat } from "./lib/main-chat.ts";
 
 const LAST = "tidal.agent";
 
@@ -99,6 +100,8 @@ export function App() {
   }, [projectChat?.id, projectChat?.lastMessageAt]);
   // 1.0.0 item 18: an update's one chat goes by the update's name.
   const above = projectChat && sidebar?.chats.filter((c) => c.project === projectChat.project).length === 1 ? projects?.projects.find((p) => p.name === projectChat.project)?.parent ?? null : null;
+  // A top-level project's main chat goes by the project's name.
+  const isMain = !!projectChat && mainChat(projectChat.project, sidebar?.chats ?? [], projects?.projects ?? [])?.id === projectChat.id;
   const key = identity && agent ? `${identity}/${agent.chat}` : null;
 
   now.current = { chats, key, sound: settings.soundReply, reduce };
@@ -263,7 +266,7 @@ export function App() {
           onPanel={panelProps ? () => (compact ? setPanelDrawer(true) : setPanel((p) => !p)) : undefined} panelOpen={compact ? panelDrawer : panel}
           onAgents={() => setDrawer(true)} onChat={closeDrawer} onPress={press}
           behind={behindText(behind, agent.id, projectChat ? [projectChat.project] : (projects?.projects ?? []).filter((p) => p.switches.some((s) => s.agent === agent.id && s.state !== "off")).map((p) => p.name))}
-          project={projectChat ? { id: projectChat.id, name: above ? projectChat.project : projectChat.name, under: above ?? projectChat.project, project: projectChat.project, frozen: projectChat.frozen, archived: projectChat.archived } : undefined}
+          project={projectChat ? { id: projectChat.id, name: above || isMain ? projectChat.project : projectChat.name, under: isMain ? null : above ?? projectChat.project, project: projectChat.project, frozen: projectChat.frozen, archived: projectChat.archived } : undefined}
         />
       ) : (
         <section className="chat"><div className="empty label">{live ? "no standing chats configured" : "connecting"}</div></section>

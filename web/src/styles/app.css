@@ -318,10 +318,14 @@ button:disabled:hover{background:var(--raise)}
 .side .top.sub{display:flex;justify-content:space-between;align-items:center;padding:14px 4px 4px 8px}
 .tree .proj .c{padding-right:4px}
 .tree .c .nm{background:none;color:inherit;font:inherit;text-align:left;flex:1;padding:0}
-.tree .c .nm small{font:10px var(--mono);color:var(--muted);margin-left:auto}
+.tree .c .nm small{font:10px var(--mono);color:var(--muted);margin-left:auto;min-width:0;flex-shrink:99999;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tree .pc-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tree .kids{padding-left:14px;display:flex;flex-direction:column;gap:2px}
-.tree .caret{width:12px;color:var(--muted)}
+.tree .prow{gap:4px}.app.compact .tree .kids{padding-left:40px}.app.compact .tree .kids .kids{padding-left:14px}
+.tree .kids{padding-left:28px;display:flex;flex-direction:column;gap:2px}
+.tree .caret{width:28px;height:28px;flex:none;display:grid;place-items:center;margin:-4px 0 -4px -6px;padding:0;border-radius:50%;background:none;color:var(--ink-2)}
+.tree .caret svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@media (hover:hover){.tree button.caret:hover{background:var(--raise);color:var(--ink)}}
+.app.compact .tree .caret{width:44px;height:44px;margin:-4px 0 -4px -10px}.app.compact .tree .caret svg{width:20px;height:20px}
 .tree .dot{width:7px;height:7px;border-radius:50%;background:var(--signal);flex:none}
 .tree .wait{font-style:normal;color:var(--muted);font-size:11px}
 .tree .frozen{opacity:.6}

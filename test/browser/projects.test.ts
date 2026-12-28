@@ -162,7 +162,7 @@ describe("project header (0.4.0 P2 T11)", () => {
     await page.close();
   }, 60_000);
 
-  it("T8–T10 (P3): new chat from the row menu, open it, frozen when Off, archive and typed delete", async () => {
+  it("T8–T10 (P3): new chat from the row menu; the project's row opens its first chat and the arrow folds; frozen when Off, archive and typed delete", async () => {
     const page = await browser.newPage();
     page.on("pageerror", (e) => console.error("pageerror:", e));
     await page.setViewport({ width: 1280, height: 900 });
@@ -174,28 +174,80 @@ describe("project header (0.4.0 P2 T11)", () => {
       await page.evaluate((sel, t) => { const b = Array.from(document.querySelectorAll<HTMLElement>(sel)); const hit = b.find((e) => e.textContent === t); if (!hit) throw new Error(`no ${t} in ${b.map((e) => e.textContent).join("|")}`); hit.click(); }, `${rowSel} .menu-list button`, item);
     };
     await page.waitForSelector(row);
-    await menu(row, "New chat…");
-    await page.waitForSelector('[data-testid="chat-name"]');
-    await page.type('[data-testid="chat-name"]', "Roadmap");
-    await page.select('[data-testid="project-dialog"] select', "regalis");
+    const newChat = async (name: string) => {
+      await menu(row, "New chat…");
+      await page.waitForSelector('[data-testid="chat-name"]');
+      await page.type('[data-testid="chat-name"]', name);
+      await page.select('[data-testid="project-dialog"] select', "regalis");
+      await page.click('[data-testid="dialog-go"]');
+    };
+    expect(await text(page, row)).toContain("no chat");
+    // The main chat is asked for no name and shows none but the project's.
+    await menu(row, "Start its chat…");
+    await page.waitForSelector('[data-testid="chat-agent"]');
+    expect(await page.$('[data-testid="chat-name"]')).toBeNull();
+    await page.select('[data-testid="chat-agent"]', "regalis");
     await page.click('[data-testid="dialog-go"]');
-    await page.waitForSelector('[data-testid="chat-Roadmap"]');
-    expect(chats.list()[0]).toMatchObject({ name: "Roadmap", owner: "regalis", project: "Tidal Terminal" });
+    await page.waitForFunction((s) => document.querySelector(s)?.textContent?.includes("regalis"), {}, row);
+    expect(chats.list()[0]).toMatchObject({ name: "Main", owner: "regalis", project: "Tidal Terminal" });
     expect(wired).toContain("wire a1");
-    await page.click('[data-testid="chat-Roadmap"] .nm');
-    await page.waitForSelector('[aria-label="Project chat Roadmap"]');
+    await newChat("Later");
+    const later = '[data-testid="chat-Later"]', arrow = '[data-testid="fold-Tidal Terminal"]';
+    await page.waitForSelector(later);
+    expect(await page.$('[data-testid="chat-Main"]')).toBeNull();
+    // The arrow folds and opens nothing; the row opens the first chat and folds nothing.
+    await page.click(`${later} .nm`);
+    await page.waitForSelector('[aria-label="Project chat Later"]');
+    await page.click(arrow);
+    await page.waitForSelector(later, { hidden: true });
+    expect(await page.$('[aria-label="Project chat Later"]')).not.toBeNull();
+    await page.click(`${row} .nm`);
+    await page.waitForSelector('[aria-label="Project chat Tidal Terminal"]');
+    expect([await page.$(later), await page.$eval(row, (e) => e.classList.contains("on"))]).toEqual([null, true]);
+    expect(await text(page, ".chat .bar .ttl")).toMatch(/^Tidal Terminal\s*regalis · /);
+    expect(await text(page, ".side")).not.toContain("Main");
+    await page.click(`${row} .menu > .ib`);
+    await page.waitForSelector(`${row} .menu-list button`);
+    expect(await page.$$eval(`${row} .menu-list button`, (b) => b.map((e) => e.textContent).filter((t) => t!.includes("chat")))).toEqual(["New chat…", "Archive chat", "Delete chat…"]);
+    await page.click(`${row} .menu > .ib`);
+    await menu(row, "Delete chat…");
+    await page.waitForSelector('[data-testid="confirm-text"]');
+    expect(await text(page, '[data-testid="project-dialog"]')).toContain("Delete the main chat of Tidal Terminal?");
+    await page.type('[data-testid="confirm-text"]', "Main chat");
+    expect(await page.$eval('[data-testid="dialog-go"]', (e) => (e as HTMLButtonElement).disabled)).toBe(false);
+    await page.click('[data-testid="dialog-close"]');
+    await page.waitForSelector('[data-testid="project-dialog"]', { hidden: true });
+    await page.click(arrow);
+    await page.waitForSelector(later);
+    expect(await page.$eval(arrow, (e) => { const b = e.getBoundingClientRect(); return Math.min(b.width, b.height); })).toBeGreaterThanOrEqual(28);
+    await page.click(`${row} .nm`);
+    await page.waitForSelector('[aria-label="Project chat Tidal Terminal"]');
     await page.screenshot({ path: `${OUT}/p3-chat.png` });
     switches.set("Tidal Terminal", "regalis", "off");
     await page.waitForSelector('[data-testid="chat-frozen"]');
     switches.set("Tidal Terminal", "regalis", "approval");
-    await menu('[data-testid="chat-Roadmap"]', "Archive");
-    await until(() => chats.list()[0].archived, 3000, "archived");
+    await page.screenshot({ path: `${OUT}/s-row.png` });
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    await page.waitForSelector(".app.compact");
+    await page.$eval(".chat .bar button", (e) => (e as HTMLElement).click());
+    await page.waitForSelector(".drawer-wrap.open .tree");
+    await new Promise((r) => setTimeout(r, 350));
+    expect(await page.$eval(`.drawer-wrap.open ${arrow}`, (e) => { const b = e.getBoundingClientRect(); return Math.min(b.width, b.height); })).toBeGreaterThanOrEqual(44);
+    await page.screenshot({ path: `${OUT}/s-row-phone.png` });
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForSelector(later);
+    await menu(row, "Archive chat");
+    await until(() => chats.list().find((c) => c.name === "Main")!.archived, 3000, "archived");
+    // The next oldest chat takes the row.
+    await page.waitForSelector(later, { hidden: true });
+    await chats.remove(chats.list().find((c) => c.name === "Later")!.id, "Later");
     await page.waitForSelector('[data-testid="project-Tidal Terminal"] details.arch summary');
     await page.$eval('[data-testid="project-Tidal Terminal"] details.arch summary', (e) => (e as HTMLElement).click());
-    await menu('[data-testid="chat-Roadmap"]', "Delete…");
+    await menu('[data-testid="chat-Main"]', "Delete…");
     await page.waitForSelector('[data-testid="confirm-text"]');
     expect(await page.$eval('[data-testid="dialog-go"]', (e) => (e as HTMLButtonElement).disabled)).toBe(true);
-    await page.type('[data-testid="confirm-text"]', "Roadmap");
+    await page.type('[data-testid="confirm-text"]', "Main");
     await page.click('[data-testid="dialog-go"]');
     await until(() => chats.list().length === 0, 3000, "deleted");
     expect(wired).toContain("remove p1");
@@ -230,7 +282,7 @@ describe("project header (0.4.0 P2 T11)", () => {
       await page.click('[data-testid="dialog-go"]');
     };
     await make("Garden", null, "regalis");
-    await page.waitForSelector('[aria-label="Project chat Main"]');
+    await page.waitForSelector('[aria-label="Project chat Garden"]');
     await make("Fence", "Garden", "picta");
     await page.waitForSelector('[aria-label="Project chat Fence"]');
     expect(chats.list("Fence")).toMatchObject([{ owner: "picta", name: "Fence" }]);
@@ -275,18 +327,19 @@ describe("project header (0.4.0 P2 T11)", () => {
     chats.emit("change");
     // 0.4.2: a second device shows the unread dot, and loses it when the first device opens the chat (no reload).
     lastAt.set("c1", 5000);
+    const room = '[data-testid="project-Tidal Terminal"] > .prow'; // the project's first chat is its row
     const other = await browser.newPage();
     await other.setViewport({ width: 1280, height: 900 });
     await other.goto(base, { waitUntil: "networkidle0" });
-    await other.waitForSelector('[data-testid="chat-Guest room"] .dot');
+    await other.waitForSelector(`${room} .dot`);
     const page = await browser.newPage();
     page.on("pageerror", (e) => console.error("pageerror:", e));
     await page.setViewport({ width: 1280, height: 900 });
     await page.goto(base, { waitUntil: "networkidle0" });
-    await page.waitForSelector('[data-testid="chat-Guest room"]');
-    await page.click('[data-testid="chat-Guest room"] .nm');
+    await page.waitForSelector(room);
+    await page.click(`${room} .nm`);
     await other.bringToFront(); // a second device is a screen of its own, not a throttled background tab
-    await other.waitForSelector('[data-testid="chat-Guest room"] .dot', { hidden: true, timeout: 5000 });
+    await other.waitForSelector(`${room} .dot`, { hidden: true, timeout: 5000 });
     await other.close();
     await page.waitForSelector('[data-testid="guest-pending"]');
     expect(await page.$eval('[data-testid="guest-queued"]', (e) => e.textContent)).toBe('↳ picta · queued behind "Host brief"');
