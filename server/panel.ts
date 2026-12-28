@@ -268,7 +268,7 @@ export class PanelStore extends EventEmitter {
   }
 
   /**
-   * Standard panel to Fabrication panel (PRD Step 15). One way. The ticked slots go into `spec.md`; every slot file then
+   * Standard panel to Fabrication panel (PRD Step 15); `demote` undoes it. The ticked slots go into `spec.md`; every slot file then
    * leaves the folder and stays in git. An existing spec keeps its text and gains the carried section at its end.
    */
   promote(name: string, category: unknown, carry: unknown): void {
@@ -292,10 +292,54 @@ export class PanelStore extends EventEmitter {
     writeFileSync(path, spec);
     for (const f of files) unlinkSync(join(this.dir(p), f));
     this.projects.commitPaths([...paths, `${p.path}/${SPEC_FILE}`], `Promote ${name}: ${specLabel(category as Category)}`, MAINIAK_AUTHOR);
+    // The slots' rows stay: their order, featured marks and locks return with `demote` (1.0.0 item 19).
     this.db.prepare("INSERT INTO panel_settings (project, category) VALUES (?, ?) ON CONFLICT(project) DO UPDATE SET category = excluded.category").run(name, category);
-    this.db.prepare("DELETE FROM panel_slots WHERE project = ?").run(name);
     this.onWrite?.();
     this.emit("change");
+  }
+
+  /**
+   * 1.0.0 item 19: undoes a promotion. The slot files come back as they were just before it; one written since under
+   * the same name is kept. `spec.md` stays, and promoting again continues from it.
+   */
+  demote(name: string): void {
+    const p = this.project(name);
+    if (!this.category(name)) throw new PanelError(`"${name}" is not promoted`);
+    const back: string[] = [];
+    if (!this.nested(p)) {
+      const dir = this.dir(p);
+      if (existsSync(dir) && !lstatSync(dir).isDirectory()) throw new PanelError(`${PANEL_DIR} is not a folder`);
+      for (const [file, blob] of this.beforePromotion(p)) {
+        if (existsSync(join(dir, file))) continue;
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, file), blob);
+        back.push(`${p.path}/${PANEL_DIR}/${file}`);
+      }
+    }
+    if (back.length) this.projects.commitPaths(back, `Undo promotion: ${name}`, MAINIAK_AUTHOR);
+    this.db.prepare("UPDATE panel_settings SET category = NULL, quiet = 0 WHERE project = ?").run(name);
+    this.onWrite?.();
+    this.emit("change");
+  }
+
+  /** The slot files the last promotion took out, from git. The spec is followed back through renames of the project. */
+  private beforePromotion(p: Project): Array<[string, Buffer]> {
+    let old = "";
+    const log = this.projects.git(["log", "--follow", "-z", "--name-only", "--format=%x01%H%x1f%an%x1f%s", "--", `${p.path}/${SPEC_FILE}`]);
+    const hit = log.split("\x01").slice(1).map((e) => {
+      const [head, ...paths] = e.split("\0");
+      const [commit, by, subject] = head.split("\x1f");
+      return { commit, by, subject, path: paths.map((x) => x.trim()).find(Boolean) ?? "" };
+    }).find((c) => c.by === MAINIAK_AUTHOR.name && /^Promote .+: /.test(c.subject));
+    if (!hit) return [];
+    old = hit.path.slice(0, -SPEC_FILE.length) + `${PANEL_DIR}/`;
+    const gone = this.projects.git(["diff-tree", "-r", "--no-renames", "--no-commit-id", "--diff-filter=D", "--raw", "--no-abbrev", "-z", hit.commit]).split("\0");
+    const out: Array<[string, Buffer]> = [];
+    for (let i = 0; i + 1 < gone.length; i += 2) {
+      const blob = /^:100\d+ \d+ ([0-9a-f]+) /.exec(gone[i])?.[1], path = gone[i + 1];
+      if (blob && path.startsWith(old) && validSlotFile(path.slice(old.length))) out.push([path.slice(old.length), this.projects.blob(blob)]);
+    }
+    return out;
   }
 
   /** Ticks a box anywhere in the spec. */
@@ -367,7 +411,7 @@ export class PanelStore extends EventEmitter {
   }
 
   isLocked(project: string, file: string): boolean {
-    return !!this.db.prepare("SELECT 1 FROM panel_slots WHERE project = ? AND file = ? AND locked = 1").get(project, file);
+    return !this.category(project) && !!this.db.prepare("SELECT 1 FROM panel_slots WHERE project = ? AND file = ? AND locked = 1").get(project, file);
   }
 
   /** An agent's commit: marks its slots changed, restarts the reminder count, and says plainly what will not draw. */

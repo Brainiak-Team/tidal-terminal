@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type AgentView, type ChatMessage, type GuestView, type Message } from "../lib/api.ts";
-import { latestPulse, seenBy } from "../lib/delivery.ts";
+import { connecting, LATE_MS, latestPulse, seenBy } from "../lib/delivery.ts";
 import { statusLabel } from "../lib/glyphs.ts";
 import { Composer } from "./Composer.tsx";
 import { Glyph } from "./Glyph.tsx";
@@ -14,7 +14,7 @@ import { SendPulse } from "./SendPulse.tsx";
 export function ChatView({ agent, identity, messages, loading, compact, touch, sideOpen, returnSends, onMenu, onToggleSide, onAgents, onChat, onPress, onSend, onVoice, onRetry, onDiscard, project, onPanel, panelOpen, behind }: {
   agent: AgentView; identity: string; messages: ChatMessage[]; loading: boolean; compact: boolean; touch: boolean; sideOpen: boolean;
   /** 0.4.0 P3: a project chat. Frozen (owner Off or out, D11) and archived chats (D2) are readable, with no composer. */
-  project?: { id: string; name: string; project: string; frozen: boolean; archived: boolean };
+  project?: { id: string; name: string; /** Shown under the name. */ under: string; project: string; frozen: boolean; archived: boolean };
   returnSends: boolean;
   /** 0.5.0: shows or hides the project panel; absent where there is none. */
   onPanel?: () => void; panelOpen?: boolean;
@@ -97,6 +97,15 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
   const sendText = (text: string) => { stick.current = true; onSend(text); };
   const sendVoice = (note: Blob, name: string) => { stick.current = true; onVoice(note, name); };
 
+  const open = !!project && !project.archived && !project.frozen;
+  const joining = open ? connecting(messages, agent.light === "working", Date.now()) : null;
+  const [, again] = useState(0);
+  useEffect(() => {
+    if (joining !== "connecting") return;
+    const t = setTimeout(() => again((n) => n + 1), Math.max(0, messages[0].timestamp + LATE_MS - Date.now()) + 1000);
+    return () => clearTimeout(t);
+  }, [joining, messages[0]?.id]);
+
   const label = `# ${agent.id}`;
   // 0.4.0 P4: guest calls for this project chat; refreshed as its messages change (tags, copy-backs and notes are messages).
   const [guests, setGuests] = useState<GuestView | null>(null);
@@ -123,11 +132,12 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
         <Glyph code={agent.glyph} light={agent.light} state={agent.state} />
         <div className="ttl">
           <b>{project ? project.name : label}</b>
-          <small>{project ? `${project.project} · ${agent.id} · ${project.archived ? "archived" : project.frozen ? "frozen" : statusLabel(agent)}` : `standing chat · ${statusLabel(agent)}`}</small>
+          <small>{project ? `${project.under} · ${agent.id} · ${project.archived ? "archived" : project.frozen ? "frozen" : statusLabel(agent)}` : `standing chat · ${statusLabel(agent)}`}</small>
         </div>
         {onPanel && <button className="ib" onClick={onPanel} aria-label={panelOpen ? "Hide panel" : "Show panel"} title={panelOpen ? "Hide panel" : "Show panel"} data-testid="panel-toggle"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2" /><path d="M10 2.5v11" /></svg></button>}
       </header>
-      {behind && !project?.archived && !project?.frozen && <div className="behind" role="status" data-testid="behind">{behind}</div>}
+      {joining && <div className="behind" role="status" data-testid="connecting">{joining === "late" ? `${agent.id} has not answered yet. ⚙ on the project shows whether it is connected.` : `Connecting. What you send now is delivered once ${agent.id} is connected.`}</div>}
+      {behind && !joining && !project?.archived && !project?.frozen && <div className="behind" role="status" data-testid="behind">{behind}</div>}
       <SendPulse pulse={pulse} id={pulseId} />
       {!touch && <div className="glow" aria-hidden="true" data-testid="glow" />}
       <div className="msgs" ref={list} onScroll={scrolled}>

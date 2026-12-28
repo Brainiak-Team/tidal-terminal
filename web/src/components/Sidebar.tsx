@@ -11,6 +11,7 @@ import { History } from "./History.tsx";
 
 type Dialog =
   | { kind: "new-chat"; project: string }
+  | { kind: "start-chat"; project: string }
   | { kind: "new-project" }
   | { kind: "rename-project"; project: string }
   | { kind: "delete-project"; project: string; updates: string[]; chats: string[] }
@@ -18,7 +19,11 @@ type Dialog =
   | { kind: "delete-chat"; chat: SidebarChat }
   | { kind: "switches"; project: string }
   | { kind: "promote"; project: string }
+  | { kind: "undo-promotion"; project: string }
   | { kind: "history"; project: string };
+
+/** What an action answers with. A new project also names its first chat, which then opens (1.0.0 item 18). */
+type Result = SidebarData | { projects: HeaderProject[]; chat?: string; sidebar?: SidebarData };
 
 /**
  * 0.4.0 P3 sidebar (mockup 1): standing chats, then projects in Mainiak's drag order (D3). A project row folds; inside
@@ -36,7 +41,7 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
   const [showArchived, setShowArchived] = useState(false);
   // 0.5.1: opening a chat takes seconds. The dialog closes at once, a row says so, and a failure shows as an error.
   const [making, setMaking] = useState<Array<{ key: number; project: string | null; name: string }>>([]);
-  const make = (project: string | null, name: string, fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => {
+  const make = (project: string | null, name: string, fn: () => Promise<Result>) => {
     const key = Date.now();
     setMaking((m) => [...m, { key, project, name }]);
     void run(fn).finally(() => setMaking((m) => m.filter((x) => x.key !== key)));
@@ -50,8 +55,17 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
   };
   // P3 6B: seen is kept on the server, the same on every device.
   const seen = data?.seen ?? {};
-  const run = async (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => {
-    try { const r = await fn(); if ("order" in r) onData(r); else onProjects(r.projects); return true; } catch (e) { onError((e as Error).message); return false; }
+  const run = async (fn: () => Promise<Result>) => {
+    try {
+      const r = await fn();
+      if ("order" in r) onData(r);
+      else {
+        onProjects(r.projects);
+        if (r.sidebar) onData(r.sidebar);
+        if (r.chat) onSelect(`pc:${r.chat}`);
+      }
+      return true;
+    } catch (e) { onError((e as Error).message); return false; }
   };
   const fold = (p: string) => setFolded((f) => { const n = { ...f, [p]: !f[p] }; localStorage.setItem("tidal.folded", JSON.stringify(n)); return n; });
   const agentOf = (id: string) => agents.find((a) => a.id === id);
@@ -104,26 +118,37 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
     const r = rollup(p);
     const open = !folded[p];
     const profile = projects.find((x) => x.name === p)?.profile;
+    // 1.0.0 item 18: an update has one chat, so its row is that chat. One that already had several still folds.
+    const all = update ? [...chatsOf(p), ...chatsOf(p, true)] : [];
+    const only = all.length === 1 && chatsOf(p).length === 1 ? all[0] : null;
+    const bare = update && all.length === 0;
+    const flat = !!only || bare;
+    const startChat = () => setDialog({ kind: "start-chat", project: p });
+    const chatItems: Array<[string, () => void]> = !update ? [["New chat…", () => setDialog({ kind: "new-chat", project: p })]] : bare && !isArchived ? [["Start its chat…", startChat]] : [];
     return (
       <div key={p} className={`proj${update ? " upd" : ""}`} draggable={!update && !isArchived} onDragStart={(e) => { e.dataTransfer?.setData("text/plain", p); setDragging(p); }} onDragEnd={() => setDragging(null)}
         onContextMenu={(e) => e.preventDefault()}
         onDragOver={(e) => { if (!update && dragging) e.preventDefault(); }} onDrop={() => drop(p)} data-testid={`project-${p}`}>
-        <div className="c prow">
-          <button className="nm" onClick={() => fold(p)} aria-expanded={open}>
+        <div className={`c prow${only ? ` pc${current === `pc:${only.id}` ? " on" : ""}${only.frozen ? " frozen" : ""}` : ""}`}>
+          {flat ? <button className="nm" onClick={() => (only ? onSelect(`pc:${only.id}`) : !isArchived && !making.some((m) => m.project === p) && startChat())}>
+            {only && unread(only) && <i className="dot" aria-label="unread" />}{only && waiting(only) && <i className="wait" aria-label="waiting">…</i>}
+            <span className="pc-name">{p}</span>{profile && <span className="tag" title={profile}>{profile.split(" ")[0]}</span>}<small>{only ? `${only.owner}${only.frozen ? " · frozen" : ""}` : "no chat"}</small>
+          </button> : <button className="nm" onClick={() => fold(p)} aria-expanded={open}>
             <span className="caret">{open ? "▾" : "▸"}</span><span className="pc-name">{p}</span>{profile && <span className="tag" title={profile}>{profile.split(" ")[0]}</span>}
             {!open && r.unread && <i className="dot" aria-label="unread" />}{!open && r.waiting && <i className="wait" aria-label="waiting">…</i>}
-          </button>
+          </button>}
           {!isArchived && <button className="ib gear" title="Agents and access" aria-label={`Switches for ${p}`} onClick={() => setDialog({ kind: "switches", project: p })} data-testid={`gear-${p}`}>⚙{failedIn(p) ? <i className="gear-alert" role="img" aria-label="an agent failed to connect" data-testid={`gear-alert-${p}`}><AlertTriangle size={12} /></i> : approvals.some((i) => i.project === p) && <i className="gear-dot" aria-label="approvals waiting" data-testid={`gear-dot-${p}`} />}</button>}
           <Menu items={isArchived
             ? [["Unarchive", () => flip(`p:${p}`, false, () => api.projectAction(p, "unarchive"))], ["History", () => setDialog({ kind: "history", project: p })], ["Delete…", () => void askDelete(p)]]
-            : [["New chat…", () => setDialog({ kind: "new-chat", project: p })], ["History", () => setDialog({ kind: "history", project: p })], ["Rename…", () => setDialog({ kind: "rename-project", project: p })],
-               ...(projects.find((x) => x.name === p)?.profile ? [] : [["Promote…", () => setDialog({ kind: "promote", project: p })] as [string, () => void]]),
+            : [...chatItems, ["History", () => setDialog({ kind: "history", project: p })], ["Rename…", () => setDialog({ kind: "rename-project", project: p })],
+               profile ? ["Undo promotion…", () => setDialog({ kind: "undo-promotion", project: p })] : ["Promote…", () => setDialog({ kind: "promote", project: p })],
+               ...(only ? [["Archive chat", () => flip(`c:${only.id}`, true, () => api.chatAction(only.id, "archive"))], ["Delete chat…", () => setDialog({ kind: "delete-chat", chat: only })]] as Array<[string, () => void]> : []),
                ...(update ? [] : [
                  ...(order.indexOf(p) > 0 ? [["Move up", () => move(p, -1)] as [string, () => void]] : []),
                  ...(order.indexOf(p) >= 0 && order.indexOf(p) < order.length - 1 ? [["Move down", () => move(p, 1)] as [string, () => void]] : []),
                  ["Archive", () => flip(`p:${p}`, true, () => api.projectAction(p, "archive"))] as [string, () => void]]), ["Delete…", () => void askDelete(p)]]} />
         </div>
-        {open && <div className="kids">
+        {flat ? <div className="kids">{makingRows(p)}</div> : open && <div className="kids">
           {makingRows(p)}
           {chatsOf(p).map(chatRow)}
           {!update && updatesOf(p).map((u) => projectRow(u.name, true, isArchived))}
@@ -184,8 +209,8 @@ function Menu({ items }: { items: Array<[string, () => void]> }) {
 /** D2, D4, D8 dialogs: new chat (named here), new project, renames, typed deletes, and the switch header (D25 = A). */
 function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, make, onProjects, approvals, onApprovals, onError }: {
   onError: (e: string) => void; dialog: Dialog; projects: HeaderProject[]; allAgents: string[]; onClose: () => void;
-  run: (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => Promise<boolean>;
-  make: (project: string | null, name: string, fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => void; onProjects: (p: HeaderProject[]) => void; approvals: ApprovalItem[]; onApprovals?: (project: string) => void;
+  run: (fn: () => Promise<Result>) => Promise<boolean>;
+  make: (project: string | null, name: string, fn: () => Promise<Result>) => void; onProjects: (p: HeaderProject[]) => void; approvals: ApprovalItem[]; onApprovals?: (project: string) => void;
 }) {
   const header = "project" in d ? projects.find((p) => p.name === d.project) : undefined;
   const owners = header?.switches.filter((s) => s.state !== "off").map((s) => s.agent) ?? [];
@@ -194,14 +219,18 @@ function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, make, onP
   const [parent, setParent] = useState("");
   // One request at a time: opening and wiring a chat can take seconds, and a second press made a second chat.
   const [busy, setBusy] = useState(false);
-  const go = async (fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => {
+  const go = async (fn: () => Promise<Result>) => {
     if (busy) return;
     setBusy(true);
     try { if (await run(fn)) onClose(); } finally { setBusy(false); }
   };
-  const start = (project: string | null, fn: () => Promise<SidebarData | { projects: HeaderProject[] }>) => { make(project, text.trim(), fn); onClose(); };
+  const start = (project: string | null, fn: () => Promise<Result>, name = text.trim()) => { make(project, name, fn); onClose(); };
+  // 1.0.0 item 18: who can have a new project's first chat. In an update: its parent's agents first; one Off there cannot.
+  const above = projects.find((p) => p.name === parent)?.switches ?? [];
+  const firsts = [...above.filter((s) => s.state !== "off").map((s) => s.agent), ...allAgents.filter((a) => !above.some((s) => s.agent === a))];
+  const first = firsts.includes(owner) ? owner : firsts[0] ?? "";
   let body: ReactNode;
-  const title = d.kind === "switches" ? d.project : d.kind === "new-chat" ? "New chat" : d.kind === "new-project" ? "New project" : d.kind === "rename-project" ? "Rename project" : d.kind === "rename-chat" ? "Rename chat" : d.kind === "delete-project" ? `Delete ${d.project}?` : d.kind === "delete-chat" ? `Delete "${d.chat.name}"?` : "";
+  const title = d.kind === "switches" ? d.project : d.kind === "new-chat" ? "New chat" : d.kind === "start-chat" ? `Start the chat of ${d.project}` : d.kind === "undo-promotion" ? `Undo the promotion of ${d.project}?` : d.kind === "new-project" ? "New project" : d.kind === "rename-project" ? "Rename project" : d.kind === "rename-chat" ? "Rename chat" : d.kind === "delete-project" ? `Delete ${d.project}?` : d.kind === "delete-chat" ? `Delete "${d.chat.name}"?` : "";
   let action: [string, () => void, boolean] | null = null;
   switch (d.kind) {
     case "switches":
@@ -215,11 +244,23 @@ function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, make, onP
         : <p className="muted">No agent is switched on for {d.project}. Use ⚙ to add one first.</p>;
       if (owners.length) action = ["Create", () => start(d.project, () => api.newChat(d.project, owner, text)), !text.trim()];
       break;
+    case "start-chat":
+      body = owners.length
+        ? <label>Agent<select value={owner} onChange={(e) => setOwner(e.target.value)} data-testid="chat-agent">{owners.map((a) => <option key={a}>{a}</option>)}</select></label>
+        : <p className="muted">No agent is switched on for {d.project}. Use ⚙ to add one first.</p>;
+      if (owners.length) action = ["Start", () => start(d.project, () => api.newChat(d.project, owner, d.project.slice(0, 80)), d.project), false];
+      break;
+    case "undo-promotion":
+      body = <><p>The standard panel comes back with the slots it had, and everything written since. The spec stays in the project as spec.md, no longer shown as the panel.</p>
+        <p className="muted">Promoting again later continues from that spec.</p></>;
+      action = ["Undo promotion", () => void go(async () => { await api.undoPromotion(d.project); return api.projects(); }), false];
+      break;
     case "new-project":
       body = <><label>Name<input autoFocus value={text} onChange={(e) => setText(e.target.value)} data-testid="project-name" /></label>
         <label>Inside<select value={parent} onChange={(e) => setParent(e.target.value)}><option value="">Top level (a project)</option>{projects.filter((p) => !p.parent).map((p) => <option key={p.name} value={p.name}>{p.name} (an update)</option>)}</select></label>
-        <p className="muted">It starts with no agents and goes at the end of the list.</p></>;
-      action = ["Create", () => start(parent || null, () => api.newProject(text, parent || null)), !text.trim()];
+        <label>Agent<select value={first} onChange={(e) => setOwner(e.target.value)} data-testid="project-agent">{firsts.map((a) => <option key={a}>{a}</option>)}</select></label>
+        <p className="muted">{parent ? "Its one chat opens with this agent." : "Its first chat opens with this agent."} Others join with ⚙.</p></>;
+      action = ["Create", () => start(parent || null, () => api.newProject(text, parent || null, first)), !text.trim() || !first];
       break;
     case "rename-project":
       body = <label>New name for {d.project}<input autoFocus value={text} onChange={(e) => setText(e.target.value)} /></label>;

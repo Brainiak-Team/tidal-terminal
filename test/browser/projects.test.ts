@@ -32,6 +32,7 @@ let guests: GuestStore;
 let setup: MountSetup;
 let clock = 0; // for the 1:25 between tries
 let refuse = false;
+let failOpen = false;
 let db: ReturnType<typeof openDb>;
 let mirrors: Mirrors;
 let pstore: ProjectStore;
@@ -70,7 +71,7 @@ beforeAll(async () => {
   bridge.add(new IdentityBridge("work", daemon, new Settings(db)));
   let n = 0;
   const control: ChatControl = {
-    open: async () => { n++; return { chat: `p${n}`, agentChat: `a${n}` }; },
+    open: async () => { if (failOpen) throw new Error("no answer"); n++; return { chat: `p${n}`, agentChat: `a${n}` }; },
     wire: async (_o, c) => { wired.push(`wire ${c}`); }, unwire: async (_o, c) => { wired.push(`unwire ${c}`); },
     rename: async () => {}, remove: async (_o, c) => { wired.push(`remove ${c}`); }, send: async () => {}, lastMessages: async () => new Map(lastAt),
   };
@@ -211,6 +212,49 @@ describe("project header (0.4.0 P2 T11)", () => {
     await menu(row, "Move down");
     await until(() => chats.order()[0] === "Second", 3000, "moved down");
     pstore.remove(second.path, "test cleanup");
+    await page.close();
+  }, 60_000);
+
+  it("1.0.0 items 12, 13, 18: a project and an update are made with their agent; the update's row is its one chat", async () => {
+    const page = await browser.newPage();
+    page.on("pageerror", (e) => console.error("pageerror:", e));
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto(base, { waitUntil: "networkidle0" });
+    const make = async (name: string, inside: string | null, agent: string) => {
+      await page.click('[data-testid="new-project"]');
+      await page.waitForSelector('[data-testid="project-name"]');
+      await page.type('[data-testid="project-name"]', name);
+      if (inside) await page.select('[data-testid="project-dialog"] select', inside);
+      await page.select('[data-testid="project-agent"]', agent);
+      await page.screenshot({ path: `${OUT}/18-new-${inside ? "update" : "project"}.png` });
+      await page.click('[data-testid="dialog-go"]');
+    };
+    await make("Garden", null, "regalis");
+    await page.waitForSelector('[aria-label="Project chat Main"]');
+    await make("Fence", "Garden", "picta");
+    await page.waitForSelector('[aria-label="Project chat Fence"]');
+    expect(chats.list("Fence")).toMatchObject([{ owner: "picta", name: "Fence" }]);
+    const fence = '[data-testid="project-Fence"] > .prow';
+    expect(await page.$eval(fence, (e) => ({ on: e.classList.contains("on"), folds: !!e.querySelector(".caret"), text: e.querySelector(".nm")!.textContent }))).toEqual({ on: true, folds: false, text: "Fencepicta" });
+    expect(await page.$('[data-testid="chat-Fence"]')).toBeNull();
+    await page.click(`${fence} .menu > .ib`);
+    await page.waitForSelector(`${fence} .menu-list button`);
+    expect(await page.$$eval(`${fence} .menu-list button`, (b) => b.map((e) => e.textContent))).toEqual(["History", "Rename…", "Promote…", "Archive chat", "Delete chat…", "Delete…"]);
+    await page.screenshot({ path: `${OUT}/18-one-chat.png` });
+    // Its chat deleted, the update offers to start it again.
+    await chats.remove(chats.list("Fence")[0].id, "Fence");
+    await page.waitForFunction((s) => document.querySelector(s)?.textContent?.includes("no chat"), {}, fence);
+    await page.click(`${fence} .nm`);
+    await page.waitForSelector('[data-testid="chat-agent"]');
+    await page.click('[data-testid="dialog-go"]');
+    await page.waitForFunction((s) => !document.querySelector(s)?.textContent?.includes("no chat"), {}, fence);
+    // An agent that cannot join leaves nothing behind.
+    failOpen = true;
+    await make("Nothing", null, "regalis");
+    await page.waitForSelector(".toast.err");
+    failOpen = false;
+    expect(pstore.list().map((p) => p.name)).not.toContain("Nothing");
+    await chats.deleteProject("Garden", "Garden");
     await page.close();
   }, 60_000);
 

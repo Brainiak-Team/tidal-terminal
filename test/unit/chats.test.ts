@@ -58,6 +58,38 @@ describe("project chats (0.4.0 P3 B1–B2)", () => {
     } finally { s.done(); }
   });
 
+  it("1.0.0 item 13: what he wrote while the agent was connecting goes along with the repeated kickoff", async () => {
+    const s = setup();
+    try {
+      s.switches.add("TT", "regalis");
+      const c = await s.chats.create("TT", "regalis", "Plan");
+      const kick = s.sent[0].text;
+      let said: Array<{ mine: boolean; text: string; file?: boolean }> = [{ mine: true, text: kick }, { mine: false, text: "👋 joined" }, { mine: true, text: "Start with the menu." }, { mine: true, text: "voice.webm", file: true }];
+      s.control.history = async () => said;
+      expect(await s.chats.repeatKickoff(c.id)).toBe(true);
+      const again = s.sent[1].text;
+      expect(again).toBe(`${kick}\n\nAlso sent while this chat was connecting:\nStart with the menu.\n\n(1 file or voice note: ask for it again)`);
+      // Still silent: the second repeat does not quote the first.
+      said = [...said, { mine: true, text: again }];
+      expect(await s.chats.repeatKickoff(c.id)).toBe(true);
+      expect(s.sent[2].text).toBe(again);
+    } finally { s.done(); }
+  });
+
+  it("1.0.0 item 18: an update has one chat; two presses at once make one", async () => {
+    const s = setup();
+    try {
+      s.switches.add("TT", "regalis");
+      const both = await Promise.allSettled([s.chats.create("U", "regalis", "U"), s.chats.create("U", "regalis", "U")]);
+      expect(both.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+      await s.chats.archive(s.chats.list("U")[0].id);
+      await expect(s.chats.create("U", "regalis", "More")).rejects.toThrow("U already has its chat");
+      await s.chats.create("TT", "regalis", "One");
+      await s.chats.create("TT", "regalis", "Two");
+      expect(s.chats.list("TT")).toHaveLength(2);
+    } finally { s.done(); }
+  });
+
   it("T2: only a switched-on agent owns a chat; open, wire, kickoff (D1, D5, D6)", async () => {
     const s = setup();
     try {

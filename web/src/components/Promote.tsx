@@ -3,7 +3,7 @@ import { Window } from "./Window.tsx";
 import { api, type HeaderProject, type PanelView } from "../lib/api.ts";
 import { BUILDS, LEAD, specLabel, type Build, type Category } from "../../../server/spec-doc.ts";
 
-/** Promote to Fabrication (PRD Step 15): one way, Mainiak only. */
+/** Promote to Fabrication (PRD Step 15): Mainiak only, undone from the same menu (1.0.0 item 19). */
 export function Promote({ project, header, onClose, onError }: { project: string; header?: HeaderProject; onClose: () => void; onError: (e: string) => void }) {
   const [view, setView] = useState<PanelView | null>(null);
   const [build, setBuild] = useState<Build | null>(null);
@@ -23,7 +23,7 @@ export function Promote({ project, header, onClose, onError }: { project: string
       <button onClick={onClose}>Cancel</button>
       <button className="primary" disabled={!category || !view || busy} onClick={() => void go()} data-testid="promote-go">{busy ? "Working…" : "Promote"}</button>
     </>}>
-      <p>One-way. The project becomes "{category ? specLabel(category) : "…"}" with {LEAD} as lead. Existing chats keep their owners. The standard panel is replaced by the spec dashboard. Ticked slots go into the spec as "Carried from panel"; {LEAD} folds them in during intake, then removes the section.</p>
+      <p>The project becomes "{category ? specLabel(category) : "…"}" with {LEAD} as lead. Existing chats keep their owners. The standard panel is replaced by the spec dashboard. Ticked slots go into the spec as "Carried from panel"; {LEAD} folds them in during intake, then removes the section. You can undo this later from the same menu.</p>
       {!leadOn && <p className="muted">{LEAD} is not switched on for this project. Use ⚙ to add the agent.</p>}
       <label>Panel type<select disabled><option>Fabrication Protocol</option></select></label>
       <fieldset className="builds"><legend>Build</legend>{(Object.keys(BUILDS) as Build[]).map((b) => (

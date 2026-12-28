@@ -77,6 +77,8 @@ export function App() {
   useEffect(() => {
     if (projectChat && (sidebar?.seen[projectChat.id] ?? 0) < projectChat.lastMessageAt) api.chatSeen(projectChat.id, projectChat.lastMessageAt).then(setSidebar, () => {});
   }, [projectChat?.id, projectChat?.lastMessageAt]);
+  // 1.0.0 item 18: an update's one chat goes by the update's name.
+  const above = projectChat && sidebar?.chats.filter((c) => c.project === projectChat.project).length === 1 ? projects?.projects.find((p) => p.name === projectChat.project)?.parent ?? null : null;
   const key = identity && agent ? `${identity}/${agent.chat}` : null;
 
   const [visible, setVisible] = useState(() => document.visibilityState === "visible");
@@ -232,7 +234,7 @@ export function App() {
           onPanel={panelProps ? () => (compact ? setPanelDrawer(true) : setPanel((p) => !p)) : undefined} panelOpen={compact ? panelDrawer : panel}
           onAgents={() => setDrawer(true)} onChat={closeDrawer} onPress={press}
           behind={behindText(behind, agent.id, projectChat ? [projectChat.project] : (projects?.projects ?? []).filter((p) => p.switches.some((s) => s.agent === agent.id && s.state !== "off")).map((p) => p.name))}
-          project={projectChat ? { id: projectChat.id, name: projectChat.name, project: projectChat.project, frozen: projectChat.frozen, archived: projectChat.archived } : undefined}
+          project={projectChat ? { id: projectChat.id, name: above ? projectChat.project : projectChat.name, under: above ?? projectChat.project, project: projectChat.project, frozen: projectChat.frozen, archived: projectChat.archived } : undefined}
         />
       ) : (
         <section className="chat"><div className="empty label">{live ? "no standing chats configured" : "connecting"}</div></section>
