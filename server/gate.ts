@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from "node:http";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Db } from "./state.ts";
 
@@ -18,14 +19,34 @@ export function judge(peer: string | undefined, login: string | string[] | undef
   return { ok: true, login: login.trim() };
 }
 
-export function installGate(app: FastifyInstance, opts: { allowedLogin: string; trustedProxies: string[]; db: Db }): void {
+/**
+ * 1.0.0 item 24: whether some other page made this request. The login header vouches for Mainiak's browser, not for the
+ * page in it, so a preview page (or any site he has open) would pass the gate without this. A browser names the page in
+ * `Origin` on every stream and every request that changes something, and says `Sec-Fetch-Site` on the rest. Following a
+ * link to Tidal still works: that shows Tidal itself, and tells the page it came from nothing.
+ */
+export function foreign(req: { method?: string; url?: string; headers: IncomingHttpHeaders }, address: string | null): boolean {
+  const { origin, host } = req.headers, site = req.headers["sec-fetch-site"];
+  if (origin !== undefined) {
+    if (address) return origin !== address;
+    return !host || (origin !== `http://${host}` && origin !== `https://${host}`);
+  }
+  if (site !== "same-site" && site !== "cross-site") return false;
+  const link = req.method === "GET" && req.headers["sec-fetch-mode"] === "navigate" && req.headers["sec-fetch-dest"] === "document";
+  return !link || /^\/+(api|ws)\b/i.test(decoded(req.url ?? ""));
+}
+const decoded = (url: string): string => { try { return decodeURIComponent(url.split("?")[0]!); } catch { return "/api"; } };
+
+/** `own`: refuse other pages' requests too; `address` is where Tidal itself is opened (null = the request's own host). */
+export function installGate(app: FastifyInstance, opts: { allowedLogin: string; trustedProxies: string[]; db: Db; own?: { address: string | null } }): void {
   const log = opts.db.prepare("INSERT INTO gate_log (at, peer, login, path, reason) VALUES (?, ?, ?, ?, ?)");
   app.addHook("onRequest", async (req: FastifyRequest, reply) => {
     const verdict = judge(req.socket.remoteAddress, req.headers[LOGIN_HEADER], opts.allowedLogin, opts.trustedProxies);
-    if (verdict.ok) return;
+    const reason = !verdict.ok ? verdict.reason : opts.own && foreign(req.raw, opts.own.address) ? "other-page" : null;
+    if (!reason) return;
     const login = req.headers[LOGIN_HEADER];
-    log.run(Date.now(), req.socket.remoteAddress ?? null, typeof login === "string" ? login.slice(0, 200) : null, req.url.slice(0, 200), verdict.reason);
-    req.log.warn({ reason: verdict.reason, peer: req.socket.remoteAddress }, "gate refused");
+    log.run(Date.now(), req.socket.remoteAddress ?? null, typeof login === "string" ? login.slice(0, 200) : null, req.url.slice(0, 200), reason);
+    req.log.warn({ reason, peer: req.socket.remoteAddress }, "gate refused");
     if (req.headers.upgrade) {
       // A refused stream upgrade: answer on the raw socket and close it, or the half-open upgrade holds shutdown.
       reply.hijack();

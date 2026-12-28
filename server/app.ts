@@ -76,7 +76,7 @@ const HISTORY = 200;
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const { config, db, bridge, metrics } = deps;
   const app = Fastify({ logger: deps.logger ?? false, bodyLimit: 256 * 1024 });
-  installGate(app, { allowedLogin: config.allowedLogin, trustedProxies: config.trustedProxies, db });
+  installGate(app, { allowedLogin: config.allowedLogin, trustedProxies: config.trustedProxies, db, own: { address: config.address } });
   await app.register(fastifyWebsocket);
   const status = deps.status ?? new FakeStatus();
   const standing = new Standing(config.standing, bridge, new Settings(db), status);
