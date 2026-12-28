@@ -34,5 +34,14 @@
   "sessions": {
     "dir": "<NanoClaw data>/v2-sessions",
     "transcripts": "<NanoClaw data>/<.claude mounts root>"
+  },
+  "address": "https://my-machine.my-tailnet.ts.net",
+  "transcription": {
+    "url": "http://127.0.0.1:9000/transcribe",
+    "tokenFile": "<a file holding only the token>"
+  },
+  "previews": {
+    "port": 8741,
+    "address": "https://my-machine.my-tailnet.ts.net:8741"
   }
 }

@@ -75,6 +75,20 @@ export interface Config {
     /** 0.4.0 P1 D16: where agent groups' Claude transcripts sit (the `.claude` mounts), read-only. Unset = no tokens. */
     transcripts: string | null;
   };
+  /** 1.0.0: the address Mainiak opens Tidal at ("https://…"). Requests made by any other page are refused. Null = the request's own host. */
+  address: string | null;
+  /** 1.0.0: the service that turns voice notes into text. The token stays in a file of its own, never in this one. Null = off. */
+  transcription: { url: string | null; tokenFile: string | null };
+  /** 1.0.0: page previews: the second local port, and the separate address Tailscale Serve gives it. Null = off. */
+  previews: { port: number | null; address: string | null };
+}
+
+/** An address as a browser names it in `Origin`: scheme, host and port, nothing after. */
+function origin(name: string, value: string): string {
+  let url: URL;
+  try { url = new URL(value); } catch { throw new Error(`config: ${name} must be an address such as https://name:8741`); }
+  if (!/^https?:$/.test(url.protocol) || url.pathname !== "/" || url.search || url.hash || url.username) throw new Error(`config: ${name} must be an address with nothing after the host`);
+  return url.origin;
 }
 
 export const defaults: Omit<Config, "allowedLogin"> = {
@@ -92,6 +106,9 @@ export const defaults: Omit<Config, "allowedLogin"> = {
   chats: { bin: "ncl", wire: null, unwire: null, clear: null },
   guests: { contextLength: 20 },
   sessions: { dir: null, transcripts: null },
+  address: null,
+  transcription: { url: null, tokenFile: null },
+  previews: { port: null, address: null },
 };
 
 /** Reads the config file (`TIDAL_CONFIG`, else `tidal.config.json`) over the defaults. Relative paths resolve from the file. */
@@ -117,7 +134,21 @@ export function resolveConfig(raw: Partial<Config>, base: string): Config {
     chats: { ...defaults.chats, ...raw.chats },
     guests: { ...defaults.guests, ...raw.guests },
     sessions: { ...defaults.sessions, ...raw.sessions },
+    transcription: { ...defaults.transcription, ...raw.transcription },
+    previews: { ...defaults.previews, ...raw.previews },
   };
+  if (config.address) config.address = origin("address", config.address);
+  const { transcription, previews } = config;
+  if (!transcription.url !== !transcription.tokenFile) throw new Error("config: transcription needs both url and tokenFile");
+  if (transcription.url && !/^https?:$/.test(URL.parse(transcription.url)?.protocol ?? "")) throw new Error("config: transcription.url must be an http address");
+  if (transcription.tokenFile) transcription.tokenFile = resolve(base, transcription.tokenFile);
+  if (!previews.port !== !previews.address) throw new Error("config: previews needs both port and address");
+  if (previews.address) {
+    if (!Number.isInteger(previews.port) || previews.port! < 1 || previews.port! > 65535 || previews.port === config.port) throw new Error("config: previews.port must be a port of its own");
+    previews.address = origin("previews.address", previews.address);
+    // On Tidal's own address a page's code could reach the chats.
+    if (!config.address || previews.address === config.address) throw new Error("config: previews need Tidal's own address, and a different one for themselves");
+  }
   if (config.projects.dir) config.projects.dir = resolve(base, config.projects.dir);
   if (config.mirrors.dir) config.mirrors.dir = resolve(base, config.mirrors.dir);
   if (config.mirrors.lockSocket) config.mirrors.lockSocket = resolve(base, config.mirrors.lockSocket);
