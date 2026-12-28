@@ -208,15 +208,8 @@ describe("project header (0.4.0 P2 T11)", () => {
     expect(await text(page, ".side")).not.toContain("Main");
     await page.click(`${row} .menu > .ib`);
     await page.waitForSelector(`${row} .menu-list button`);
-    expect(await page.$$eval(`${row} .menu-list button`, (b) => b.map((e) => e.textContent).filter((t) => t!.includes("chat")))).toEqual(["New chat…", "Archive chat", "Delete chat…"]);
+    expect(await page.$$eval(`${row} .menu-list button`, (b) => b.map((e) => e.textContent).filter((t) => t!.includes("chat")))).toEqual(["New chat…"]);
     await page.click(`${row} .menu > .ib`);
-    await menu(row, "Delete chat…");
-    await page.waitForSelector('[data-testid="confirm-text"]');
-    expect(await text(page, '[data-testid="project-dialog"]')).toContain("Delete the main chat of Tidal Terminal?");
-    await page.type('[data-testid="confirm-text"]', "Main chat");
-    expect(await page.$eval('[data-testid="dialog-go"]', (e) => (e as HTMLButtonElement).disabled)).toBe(false);
-    await page.click('[data-testid="dialog-close"]');
-    await page.waitForSelector('[data-testid="project-dialog"]', { hidden: true });
     await page.click(arrow);
     await page.waitForSelector(later);
     expect(await page.$eval(arrow, (e) => { const b = e.getBoundingClientRect(); return Math.min(b.width, b.height); })).toBeGreaterThanOrEqual(28);
@@ -237,20 +230,31 @@ describe("project header (0.4.0 P2 T11)", () => {
     await page.setViewport({ width: 1280, height: 900 });
     await page.reload({ waitUntil: "networkidle0" });
     await page.waitForSelector(later);
-    await menu(row, "Archive chat");
-    await until(() => chats.list().find((c) => c.name === "Main")!.archived, 3000, "archived");
-    // The next oldest chat takes the row.
-    await page.waitForSelector(later, { hidden: true });
-    await chats.remove(chats.list().find((c) => c.name === "Later")!.id, "Later");
+    await menu(later, "Archive");
+    await until(() => chats.list().find((c) => c.name === "Later")!.archived, 3000, "archived");
     await page.waitForSelector('[data-testid="project-Tidal Terminal"] details.arch summary');
     await page.$eval('[data-testid="project-Tidal Terminal"] details.arch summary', (e) => (e as HTMLElement).click());
-    await menu('[data-testid="chat-Main"]', "Delete…");
+    await menu(later, "Delete…");
     await page.waitForSelector('[data-testid="confirm-text"]');
     expect(await page.$eval('[data-testid="dialog-go"]', (e) => (e as HTMLButtonElement).disabled)).toBe(true);
-    await page.type('[data-testid="confirm-text"]', "Main");
+    await page.type('[data-testid="confirm-text"]', "Later");
     await page.click('[data-testid="dialog-go"]');
-    await until(() => chats.list().length === 0, 3000, "deleted");
-    expect(wired).toContain("remove p1");
+    await until(() => chats.list().length === 1, 3000, "deleted");
+    expect(wired).toContain("remove p2");
+    // The main chat stays with its project; archived with it, the row still opens it.
+    await menu(row, "Archive");
+    await page.waitForFunction(() => [...document.querySelectorAll(".side button")].some((b) => b.textContent === "Archived projects (1)"));
+    await page.evaluate(() => ([...document.querySelectorAll(".side button")].find((b) => b.textContent === "Archived projects (1)") as HTMLElement).click());
+    await page.waitForSelector(`${row} .nm`);
+    await until(() => chats.archivedProjects().length === 1 && chats.list()[0].archived, 3000, "project archived");
+    await page.click(`${row} .nm`);
+    await page.waitForSelector('[aria-label="Project chat Tidal Terminal"]');
+    expect(await page.$('[data-testid="project-Tidal Terminal"] details.arch')).toBeNull();
+    await page.screenshot({ path: `${OUT}/s-archived.png` });
+    await menu(row, "Unarchive");
+    await until(() => !chats.list()[0].archived, 3000, "project back");
+    db.prepare("DELETE FROM project_chats").run();
+    chats.emit("change");
     await page.screenshot({ path: `${OUT}/p3-sidebar.png`, fullPage: true });
     // Touch reorder (Android hand test): Move up / Move down in the row menu, no long-press browser menu.
     const second = pstore.create("Second", { body: "x" });

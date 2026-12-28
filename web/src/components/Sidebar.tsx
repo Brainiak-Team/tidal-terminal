@@ -4,7 +4,6 @@ import { Glyph } from "./Glyph.tsx";
 import { AlertTriangle } from "./AlertTriangle.tsx";
 import { ProjectHeader } from "./ProjectHeader.tsx";
 import { Window } from "./Window.tsx";
-import { mainChat } from "../lib/main-chat.ts";
 import { Promote } from "./Promote.tsx";
 import { History } from "./History.tsx";
 
@@ -16,7 +15,7 @@ type Dialog =
   | { kind: "rename-project"; project: string }
   | { kind: "delete-project"; project: string; updates: string[]; chats: string[] }
   | { kind: "rename-chat"; chat: SidebarChat }
-  | { kind: "delete-chat"; chat: SidebarChat; /** A project's main chat, which goes by the project's name. */ main?: boolean }
+  | { kind: "delete-chat"; chat: SidebarChat }
   | { kind: "switches"; project: string }
   | { kind: "promote"; project: string }
   | { kind: "undo-promotion"; project: string }
@@ -102,7 +101,7 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
     void run(() => api.setSidebarOrder(next));
   };
 
-  const chatRow = (c: SidebarChat, name = c.name, under = c.owner, main = false) => (
+  const chatRow = (c: SidebarChat, name = c.name, under = c.owner) => (
     <div key={c.id} className={`c pc${current === `pc:${c.id}` ? " on" : ""}${c.frozen ? " frozen" : ""}`} data-testid={`chat-${c.name}`}>
       <button className="nm" onClick={() => onSelect(`pc:${c.id}`)}>
         {unread(c) && <i className="dot" aria-label="unread" />}{waiting(c) && <i className="wait" aria-label="waiting">…</i>}
@@ -110,7 +109,7 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
       </button>
       <Menu items={c.archived
         ? [["Unarchive", () => flip(`c:${c.id}`, false, () => api.chatAction(c.id, "unarchive"))], ["Delete…", () => setDialog({ kind: "delete-chat", chat: c })]]
-        : [...(main ? [] : [["Rename…", () => setDialog({ kind: "rename-chat", chat: c })] as [string, () => void]]), ["Archive", () => flip(`c:${c.id}`, true, () => api.chatAction(c.id, "archive"))], ["Delete…", () => setDialog({ kind: "delete-chat", chat: c, main })]]} />
+        : c.main ? [] : [["Rename…", () => setDialog({ kind: "rename-chat", chat: c })], ["Archive", () => flip(`c:${c.id}`, true, () => api.chatAction(c.id, "archive"))], ["Delete…", () => setDialog({ kind: "delete-chat", chat: c })]]} />
     </div>
   );
 
@@ -125,12 +124,13 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
     const bare = update && all.length === 0;
     const flat = !!only || bare;
     // A top-level project's row is its main chat; the arrow opens and closes the rest.
-    const main = only ?? (update ? null : mainChat(p, chatsOf(p), projects));
+    const main = only ?? data?.chats.find((c) => c.project === p && c.main) ?? null;
     const others = chatsOf(p).filter((c) => update || c !== main);
-    const inside = others.length > 0 || chatsOf(p, true).length > 0 || (!update && updatesOf(p).length > 0) || making.some((m) => m.project === p);
+    const shelved = chatsOf(p, true).filter((c) => update || c !== main);
+    const inside = others.length > 0 || shelved.length > 0 || (!update && updatesOf(p).length > 0) || making.some((m) => m.project === p);
     const startChat = () => setDialog({ kind: "start-chat", project: p });
     const openRow = () => (main ? onSelect(`pc:${main.id}`) : !update && isArchived ? fold(p) : !isArchived && !making.some((m) => m.project === p) && startChat());
-    const chatItems: Array<[string, () => void]> = !update && main ? [["New chat…", () => setDialog({ kind: "new-chat", project: p })]] : !update || (bare && !isArchived) ? [["Start its chat…", startChat]] : [];
+    const chatItems: Array<[string, () => void]> = !update && main ? [["New chat…", () => setDialog({ kind: "new-chat", project: p })], ...(main.archived ? [["Unarchive chat", () => void run(() => api.chatAction(main.id, "unarchive"))] as [string, () => void]] : [])] : !update || (bare && !isArchived) ? [["Start its chat…", startChat]] : [];
     return (
       <div key={p} className={`proj${update ? " upd" : ""}`} draggable={!update && !isArchived} onDragStart={(e) => { e.dataTransfer?.setData("text/plain", p); setDragging(p); }} onDragEnd={() => setDragging(null)}
         onContextMenu={(e) => e.preventDefault()}
@@ -146,7 +146,7 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
             ? [["Unarchive", () => flip(`p:${p}`, false, () => api.projectAction(p, "unarchive"))], ["History", () => setDialog({ kind: "history", project: p })], ["Delete…", () => void askDelete(p)]]
             : [...chatItems, ["History", () => setDialog({ kind: "history", project: p })], ["Rename…", () => setDialog({ kind: "rename-project", project: p })],
                profile ? ["Undo promotion…", () => setDialog({ kind: "undo-promotion", project: p })] : ["Promote…", () => setDialog({ kind: "promote", project: p })],
-               ...(main ? [["Archive chat", () => flip(`c:${main.id}`, true, () => api.chatAction(main.id, "archive"))], ["Delete chat…", () => setDialog({ kind: "delete-chat", chat: main, main: !update })]] as Array<[string, () => void]> : []),
+               ...(update && main ? [["Archive chat", () => flip(`c:${main.id}`, true, () => api.chatAction(main.id, "archive"))], ["Delete chat…", () => setDialog({ kind: "delete-chat", chat: main })]] as Array<[string, () => void]> : []),
                ...(update ? [] : [
                  ...(order.indexOf(p) > 0 ? [["Move up", () => move(p, -1)] as [string, () => void]] : []),
                  ...(order.indexOf(p) >= 0 && order.indexOf(p) < order.length - 1 ? [["Move down", () => move(p, 1)] as [string, () => void]] : []),
@@ -156,7 +156,7 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
           {makingRows(p)}
           {others.map((c) => chatRow(c))}
           {!update && updatesOf(p).map((u) => projectRow(u.name, true, isArchived))}
-          {chatsOf(p, true).length > 0 && <details className="arch"><summary className="muted">Archived chats ({chatsOf(p, true).length})</summary>{chatsOf(p, true).map((c) => chatRow(c))}</details>}
+          {shelved.length > 0 && <details className="arch"><summary className="muted">Archived chats ({shelved.length})</summary>{shelved.map((c) => chatRow(c))}</details>}
         </div>}
       </div>
     );
@@ -184,7 +184,7 @@ export function Sidebar({ agents, current, onSelect, projects, allAgents, data, 
           </button></div>
           {own.map((c) => {
             const parent = projects.find((p) => p.name === c.project)?.parent;
-            if (mainChat(c.project, chatsOf(c.project), projects) === c) return chatRow(c, c.project, "", true);
+            if (c.main) return chatRow(c, c.project, "");
             // An update's one chat goes by the update's name (item 18).
             return parent && data?.chats.filter((x) => x.project === c.project).length === 1 ? chatRow(c, c.project, parent) : chatRow(c, c.name, c.project);
           })}
@@ -223,6 +223,7 @@ function Menu({ items }: { items: Array<[string, () => void]> }) {
     if (r) setUp(window.innerHeight - r.bottom < items.length * 46 + 16 && r.top > window.innerHeight - r.bottom);
     setOpen((o) => !o);
   };
+  if (!items.length) return null;
   return (
     <span className="menu">
       <button ref={button} className="ib" aria-label="More" onClick={toggle}>⋯</button>
@@ -256,9 +257,8 @@ function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, make, onP
   const above = projects.find((p) => p.name === parent)?.switches ?? [];
   const firsts = [...above.filter((s) => s.state !== "off").map((s) => s.agent), ...allAgents.filter((a) => !above.some((s) => s.agent === a))];
   const first = firsts.includes(owner) ? owner : firsts[0] ?? "";
-  const confirmName = d.kind !== "delete-chat" ? "" : d.main ? "Main chat" : d.chat.name;
   let body: ReactNode;
-  const title = d.kind === "switches" ? d.project : d.kind === "new-chat" ? "New chat" : d.kind === "start-chat" ? `Start the chat of ${d.project}` : d.kind === "undo-promotion" ? `Undo the promotion of ${d.project}?` : d.kind === "new-project" ? "New project" : d.kind === "rename-project" ? "Rename project" : d.kind === "rename-chat" ? "Rename chat" : d.kind === "delete-project" ? `Delete ${d.project}?` : d.kind === "delete-chat" ? (d.main ? `Delete the main chat of ${d.chat.project}?` : `Delete "${d.chat.name}"?`) : "";
+  const title = d.kind === "switches" ? d.project : d.kind === "new-chat" ? "New chat" : d.kind === "start-chat" ? `Start the chat of ${d.project}` : d.kind === "undo-promotion" ? `Undo the promotion of ${d.project}?` : d.kind === "new-project" ? "New project" : d.kind === "rename-project" ? "Rename project" : d.kind === "rename-chat" ? "Rename chat" : d.kind === "delete-project" ? `Delete ${d.project}?` : d.kind === "delete-chat" ? `Delete "${d.chat.name}"?` : "";
   let action: [string, () => void, boolean] | null = null;
   switch (d.kind) {
     case "switches":
@@ -304,9 +304,9 @@ function SidebarDialog({ dialog: d, projects, allAgents, onClose, run, make, onP
       action = ["Delete", () => void go(() => api.deleteProject(d.project, text)), text !== d.project];
       break;
     case "delete-chat":
-      body = <><p>The chat and its history are gone for good, on both sides.{d.main ? " The project stays." : ""}</p>
-        <label>Type {confirmName} to confirm<input autoFocus value={text} onChange={(e) => setText(e.target.value)} data-testid="confirm-text" /></label></>;
-      action = ["Delete", () => void go(() => api.deleteChat(d.chat.id, d.chat.name)), text !== confirmName];
+      body = <><p>The chat and its history are gone for good, on both sides.</p>
+        <label>Type {d.chat.name} to confirm<input autoFocus value={text} onChange={(e) => setText(e.target.value)} data-testid="confirm-text" /></label></>;
+      action = ["Delete", () => void go(() => api.deleteChat(d.chat.id, d.chat.name)), text !== d.chat.name];
       break;
   }
   if (d.kind === "history") return <History project={d.project} onClose={onClose} />;

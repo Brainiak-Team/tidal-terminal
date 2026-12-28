@@ -17,7 +17,6 @@ import { statusLabel } from "./lib/glyphs.ts";
 import { arrivals } from "./lib/reveal.ts";
 import { BUSY_TAIL_MS, MARK_WAIT_MS, noteBusy, play, readySounds } from "./lib/sounds.ts";
 import { useDeviceSettings, useLayout } from "./lib/settings.ts";
-import { mainChat } from "./lib/main-chat.ts";
 
 const LAST = "tidal.agent";
 
@@ -101,7 +100,7 @@ export function App() {
   // 1.0.0 item 18: an update's one chat goes by the update's name.
   const above = projectChat && sidebar?.chats.filter((c) => c.project === projectChat.project).length === 1 ? projects?.projects.find((p) => p.name === projectChat.project)?.parent ?? null : null;
   // A top-level project's main chat goes by the project's name.
-  const isMain = !!projectChat && mainChat(projectChat.project, sidebar?.chats ?? [], projects?.projects ?? [])?.id === projectChat.id;
+  const isMain = !!projectChat?.main;
   const key = identity && agent ? `${identity}/${agent.chat}` : null;
 
   now.current = { chats, key, sound: settings.soundReply, reduce };

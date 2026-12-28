@@ -138,12 +138,13 @@ describe("project chats (0.4.0 P3 B1–B2)", () => {
     const s = setup();
     try {
       s.switches.add("TT", "regalis");
+      await s.chats.create("TT", "regalis", "First");
       const c = await s.chats.create("TT", "regalis", "Plan");
       await s.chats.archive(c.id);
       expect(s.chats.get(c.id).archived).toBe(true);
-      expect(s.chats.owned("TT", "regalis")).toEqual([]);
+      expect(s.chats.owned("TT", "regalis")).toEqual(["Main chat"]);
       await s.chats.unarchive(c.id);
-      expect(s.calls.slice(-2)).toEqual(["unwire regalis a1", "wire regalis a1"]);
+      expect(s.calls.slice(-2)).toEqual(["unwire regalis a2", "wire regalis a2"]);
       await s.chats.rename(c.id, "Roadmap");
       expect(s.chats.get(c.id).name).toBe("Roadmap");
       expect(s.chats.frozen(s.chats.get(c.id))).toBe(false);
@@ -151,8 +152,48 @@ describe("project chats (0.4.0 P3 B1–B2)", () => {
       expect(s.chats.frozen(s.chats.get(c.id))).toBe(true);
       await expect(s.chats.remove(c.id, "Plan")).rejects.toThrow(/type "Roadmap"/);
       await s.chats.remove(c.id, "Roadmap");
-      expect(s.calls.slice(-2)).toEqual(["unwire regalis a1", "remove w1 a1"]);
+      expect(s.calls.slice(-2)).toEqual(["unwire regalis a2", "remove w2 a2"]);
+      expect(s.chats.list().map((x) => x.name)).toEqual(["First"]);
+    } finally { s.done(); }
+  });
+
+  it("1.0.0: a top-level project keeps its main chat; only the project's archive or delete takes it along", async () => {
+    const s = setup();
+    try {
+      s.switches.add("TT", "regalis");
+      expect(s.chats.mainOf("TT")).toBeNull();
+      const insert = (id: string, archived: number, at: number) => s.db.prepare("INSERT INTO project_chats (id, project, owner, name, agent_chat, archived, created_at) VALUES (?, 'TT', 'regalis', ?, ?, ?, ?)").run(id, id, id, archived, at);
+      // From an older version: the oldest open chat is the main one, and an older chat brought back does not take over.
+      insert("older", 1, 1); insert("first", 0, 2); insert("second", 0, 3);
+      expect(s.chats.mainOf("TT")).toBe("first");
+      await s.chats.unarchive("older");
+      expect(s.chats.mainOf("TT")).toBe("first");
+      await expect(s.chats.archive("first")).rejects.toThrow("the main chat stays with its project; archive TT instead");
+      await expect(s.chats.remove("first", "first")).rejects.toThrow("the main chat stays with its project; delete TT instead");
+      await s.chats.archive("older");
+      // An update's one chat is no main chat.
+      const sub = await s.chats.create("U", "regalis", "U");
+      expect(s.chats.mainOf("U")).toBeNull();
+      await s.chats.archive(sub.id);
+      await s.chats.archiveProject("TT");
+      expect([s.chats.get("first").archived, s.chats.mainOf("TT")]).toEqual([true, "first"]);
+      await s.chats.unarchiveProject("TT");
+      expect([s.chats.get("first").archived, s.chats.get("older").archived]).toEqual([false, true]);
+      s.chats.renameProject("TT", "Tidal");
+      expect(s.chats.mainOf("Tidal")).toBe("first");
+      await s.chats.deleteProject("Tidal", "Tidal");
       expect(s.chats.list()).toEqual([]);
+    } finally { s.done(); }
+  });
+
+  it("1.0.0: a project archived before the update finds the chat that was open in it", async () => {
+    const s = setup();
+    try {
+      s.switches.add("TT", "regalis");
+      const insert = (id: string, archived: number, at: number) => s.db.prepare("INSERT INTO project_chats (id, project, owner, name, agent_chat, archived, created_at) VALUES (?, 'TT', 'regalis', ?, ?, ?, ?)").run(id, id, id, archived, at);
+      insert("older", 1, 1); insert("first", 0, 2);
+      await s.chats.archiveProject("TT");
+      expect(s.chats.mainOf("TT")).toBe("first");
     } finally { s.done(); }
   });
 
