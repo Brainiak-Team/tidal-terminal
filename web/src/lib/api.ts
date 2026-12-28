@@ -8,6 +8,7 @@ import type { PanelView, SlotView } from "../../../server/panel.ts";
 import type { DeletedList, FileHistory, FileKind, FileList, FileVersion, ProjectFile } from "../../../server/files.ts";
 import type { Behind } from "./behind.ts";
 import type { Command } from "../../../server/commands.ts";
+import type { TranscriptView } from "../../../server/transcribe.ts";
 import type { MergeView } from "../../../server/mirrors.ts";
 import type { GuestCall } from "../../../server/guests.ts";
 
@@ -73,6 +74,11 @@ export const api = {
   send: (identity: string, chat: string, text: string) => call<{ chat: string; messageId: string; delivery: string | null }>(`${chatPath(identity, chat)}/send`, json("POST", { text })),
   /** Item 10: what the `/` menu offers here. */
   commands: (identity: string, chat: string) => call<{ commands: Command[] }>(`${chatPath(identity, chat)}/commands`),
+  health: () => call<{ ok: boolean; version: string; transcription: boolean }>("/api/health"),
+  /** Item 22: the recording as raw bytes; the id asks for its text. */
+  transcribe: (note: Blob, signal?: AbortSignal) => call<{ id: string }>("/api/transcriptions", { method: "POST", headers: { "content-type": note.type || "audio/webm" }, body: note, signal }),
+  transcript: (id: string) => call<TranscriptView>(`/api/transcriptions/${encodeURIComponent(id)}`),
+  dropTranscript: (id: string) => call<unknown>(`/api/transcriptions/${encodeURIComponent(id)}`, { method: "DELETE" }),
   /** Sends a failed message of mine again under the same id (D6). */
   retry: (identity: string, chat: string, message: string) => call<{ chat: string; messageId: string }>(`${chatPath(identity, chat)}/messages/${encodeURIComponent(message)}/retry`, json("POST", {})),
   press: (identity: string, chat: string, message: string, button: string) => call<unknown>(`${chatPath(identity, chat)}/press`, json("POST", { message, button })),

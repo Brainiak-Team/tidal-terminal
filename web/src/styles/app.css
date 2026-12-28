@@ -163,6 +163,7 @@ button:disabled:hover{background:var(--raise)}
 .talk-fill i{position:absolute;top:0;bottom:0;left:0;width:34%;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--l-down) 26%,transparent),transparent);animation:talk 2.4s linear infinite}
 @keyframes talk{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
 .compose:is(.paused,.held) .talk-fill i{animation-play-state:paused}
+.compose.busy .talk-fill i{animation-play-state:running}
 [data-motion=reduce] .talk-fill i{display:none}
 /* item 27: where a note began and was finished */
 .voice-mark{display:flex;align-items:center;gap:10px;margin:10px 0 2px;font:11px var(--mono);color:var(--muted)}

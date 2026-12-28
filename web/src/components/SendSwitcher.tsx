@@ -14,10 +14,12 @@ const middle = (el: Element | null) => { const r = el?.getBoundingClientRect(); 
  * the radial (Voice, Agents, Chat), a tap only pulses. While a voice note records the text box decides what a swipe up
  * sends (1.0.0 item 27, lib/corner.ts); the finger that started the note can still go on into the swipe. In light theme the glow is a dot stipple (CSS).
  */
-export function SendSwitcher({ mode, text, sending = false, onEffect }: {
+export function SendSwitcher({ mode, text, transcribes = false, sending = false, onEffect }: {
   mode: Voice["mode"];
   /** The text box holds text. */
   text: boolean;
+  /** A swipe left turns the note into text (item 22). */
+  transcribes?: boolean;
   /** A text of mine is still sending: the glow pulses brighter (D3). */
   sending?: boolean;
   onEffect: (effect: Exclude<Effect, null | "radial">) => void;
@@ -70,7 +72,7 @@ export function SendSwitcher({ mode, text, sending = false, onEffect }: {
         className={`sw${recording ? ` rec ${mode}` : ""}${sending && !recording ? " sending" : ""}${pulse ? ` pulse${pulse % 2}` : ""}`}
         data-testid="switcher"
         role="button"
-        aria-label={recording ? "Voice note recording: swipe up to send" : "Send: swipe up. Hold for the switcher"}
+        aria-label={recording ? `Voice note recording: swipe up to send${transcribes ? ", left to transcribe" : ""}` : "Send: swipe up. Hold for the switcher"}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}
         onMouseDown={(e) => { if (recording) e.preventDefault(); /* a tap or swipe leaves the keyboard open while talking */ }}
         onContextMenu={(e) => e.preventDefault()}

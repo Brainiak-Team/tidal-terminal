@@ -1,8 +1,9 @@
-import { HOLD_MS, IDLE, SLOP_PX, SWIPE_PX, type Effect, type Gesture, type GestureEvent } from "./gesture.ts";
+import { HOLD_MS, IDLE, leftward, SLOP_PX, SWIPE_PX, type Effect, type Gesture, type GestureEvent } from "./gesture.ts";
 
 /**
  * One step of the corner while a voice note records and the finger that started it has lifted (1.0.0 item 27). The
- * text box decides: with text in it a swipe up sends the text, empty it sends the voice note. A tap pauses or goes on.
+ * text box decides: with text in it a swipe up sends the text, empty it sends the voice note. A swipe
+ * left turns the note into text, after what the box holds (item 22). A tap pauses or goes on.
  */
 export function cornerStep(g: Gesture, e: GestureEvent, text: boolean): [Gesture, Effect] {
   if (e.type === "cancel") return [IDLE, null];
@@ -12,6 +13,7 @@ export function cornerStep(g: Gesture, e: GestureEvent, text: boolean): [Gesture
     // A swipe down throws the note away only while the box is empty, so a slip never costs both.
     if (dy >= SWIPE_PX && Math.abs(dx) < dy) return [IDLE, text ? null : "voice-discard"];
     if (-dy >= SWIPE_PX && Math.abs(dx) < -dy) return [IDLE, text ? "send" : "voice-send"];
+    if (leftward(dx, dy)) return [IDLE, "voice-transcribe"];
     const moved = g.moved || Math.hypot(dx, dy) > SLOP_PX;
     return moved === g.moved ? [g, null] : [{ ...g, moved }, null];
   }

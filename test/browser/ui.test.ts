@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { deflateSync } from "node:zlib";
-import type { Server } from "node:http";
+import { createServer, type Server } from "node:http";
 import puppeteer, { type Browser, type BrowserContext, type Page } from "puppeteer-core";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../../server/app.ts";
@@ -50,6 +50,8 @@ let raw: DaemonConnection;
 let proxy: Server;
 let browser: Browser;
 let base = "";
+let whisper: Server;
+let hear: () => Promise<string | null> = async () => null;
 const status = new FakeStatus();
 const card = { kind: "buttons" as const, id: "ask-1", buttons: [{ id: "a", label: "A · Seal (rec.)" }, { id: "b", label: "B · Hold" }, { id: "o", label: "Other" }] };
 
@@ -72,11 +74,16 @@ const recordNote = async (page: Page) => {
 beforeAll(async () => {
   mkdirSync(OUT, { recursive: true });
   t = tempHome("work");
+  // Item 22: a stand-in for the transcription service; `hear` answers when the test lets it.
+  whisper = createServer((req, res) => { req.resume(); req.on("end", async () => { const text = await hear(); res.writeHead(text === null ? 500 : 200).end(JSON.stringify({ text })); }); });
+  await new Promise<void>((r) => whisper.listen(0, "127.0.0.1", r));
+  writeFileSync(join(t.home, "token"), "t");
   const config = resolveConfig({
     allowedLogin: LOGIN, dev: true,
     ghostly: { bin: FAKE_BIN, home: t.home, identities: [{ id: "work", profile: "work" }] },
     standing: { identity: "work", agents: AGENTS.map(([id, glyph], i) => ({ id, glyph, chat: `c${i + 1}`, ...(id === "alleniak" ? { group: "g-al" } : {}) })) },
     sessions: { dir: join(t.home, "sessions"), transcripts: null },
+    transcription: { url: `http://127.0.0.1:${(whisper.address() as { port: number }).port}/`, tokenFile: join(t.home, "token") },
   }, t.home);
   mkdirSync(join(t.home, "sessions/g-al/s1"), { recursive: true });
   const command = (name: string, hint = "", aliases: string[] = []) => ({ name, description: `What ${name} does, in one line that is long enough to be cut on a phone`, hint, aliases, owner: true });
@@ -115,6 +122,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await browser?.close();
   proxy?.close();
+  whisper?.closeAllConnections();
+  whisper?.close();
   raw?.close();
   await bridge?.stop();
   await app?.close();
@@ -820,6 +829,85 @@ describe("1.0.0 talking while chatting (items 8, 25, 27)", () => {
     await shot(page, "100-talk-sent");
     await swipe(-70);
   });
+});
+
+describe("1.0.0 transcription (item 22)", () => {
+  const value = (p: Page) => p.$eval(".compose textarea", (e) => (e as HTMLTextAreaElement).value);
+  const mode = (p: Page) => p.$eval(".compose", (e) => e.className);
+  const drag = async (p: Page, sel: string, dx: number, dy: number, fx = 0.5, fy = 0.5) => {
+    const r = (await (await p.$(sel))!.boundingBox())!, x = r.x + r.width * fx, y = r.y + r.height * fy;
+    await p.mouse.move(x, y); await p.mouse.down();
+    await p.mouse.move(x + dx, y + dy, { steps: 6 }); await p.mouse.up();
+  };
+
+  it("phone: a swipe left puts the words after the text in the box; a failure keeps the note; leaving the chat loses nothing", async () => {
+    const page = await open({ width: 390, height: 844, touch: true });
+    await choose(page, "lignorum");
+    const before = (await history("c4")).length;
+    let answer: (t: string | null) => void = () => {};
+    hear = () => new Promise((r) => { answer = r; });
+    await recordNote(page); // the thumb goes left to Voice, and that is no swipe
+    await page.mouse.up();
+    expect(await mode(page)).toContain("recording");
+    await page.type(".compose textarea", "Noted:");
+    await drag(page, "[data-testid=switcher]", -70, 0, 0.32, 0.32);
+    await page.waitForSelector(".compose.busy", { timeout: 3000 });
+    expect(await page.$eval(".cstatus", (e) => e.textContent)).toMatch(/^transcribing 0:0/);
+    await shot2(page, "i22-phone-busy");
+    await pause(700);
+    answer(null); // the service fails
+    await page.waitForSelector(".cstatus.err", { timeout: 5000 });
+    expect(await page.$eval(".cstatus", (e) => e.textContent)).toBe("not transcribed: the transcription service failed (500). The recording is kept.");
+    expect(await mode(page)).toContain("held");
+    await shot2(page, "i22-phone-failed");
+    // Again, from the pill this time; the text waits in the chat he left.
+    await drag(page, "[data-testid=record]", -60, 0);
+    await page.waitForSelector(".compose.busy", { timeout: 3000 });
+    await pause(700);
+    await choose(page, "picta");
+    expect(await mode(page)).not.toContain("talk");
+    answer("the tide is out");
+    await pause(1800);
+    await choose(page, "lignorum");
+    expect(await value(page)).toBe("Noted: the tide is out");
+    await pause(500);
+    expect(await mode(page)).not.toContain("talk");
+    expect((await history("c4")).length).toBe(before);
+    await page.reload({ waitUntil: "networkidle0" });
+    await choose(page, "lignorum");
+    await pause(500);
+    expect(await value(page)).toBe("Noted: the tide is out");
+    expect(await mode(page)).not.toContain("talk");
+  }, 60_000);
+
+  it("laptop: a drag left or the left arrow does the same; the note can still be sent meanwhile", async () => {
+    const page = await open({ width: 1440, height: 900 });
+    await page.click('.strip .ag[data-agent="lignorum"]');
+    const voices = async () => (await history("c4")).filter((m) => m.file?.voice).length, before = await voices();
+    const record = async () => {
+      const r = (await (await page.$("[data-testid=record]"))!.boundingBox())!;
+      await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2); await page.mouse.down();
+      await page.waitForSelector("[data-testid=record].rec", { timeout: 2000 });
+      await page.mouse.up();
+      await pause(1200);
+    };
+    hear = async () => "first words";
+    await record();
+    expect(await page.$eval("[data-testid=record] .arrows", (e) => e.textContent)).toBe("←↑↓");
+    await shot2(page, "i22-laptop");
+    await drag(page, "[data-testid=record]", -70, 0);
+    await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".compose textarea")!.value === "first words", { timeout: 8000 });
+    expect(await page.$("[data-testid=record].rec")).toBeNull();
+    hear = () => new Promise(() => {}); // never answers
+    await record();
+    await page.focus("[data-testid=record]");
+    await page.keyboard.press("ArrowLeft");
+    await page.waitForSelector(".compose.busy", { timeout: 3000 });
+    await page.keyboard.press("Enter");
+    await until(async () => (await voices()) === before + 1, 8000, "sent instead");
+    expect(await page.$(".compose.busy")).toBeNull();
+    expect(await value(page)).toBe("first words");
+  }, 60_000);
 });
 
 describe("1.0.0 drafts (item 21)", () => {

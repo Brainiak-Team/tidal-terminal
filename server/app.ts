@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import type { WebSocket } from "ws";
 import { commandsOf } from "./commands.ts";
+import { audioFormat, TRANSCRIBE_LIMIT, Transcriber } from "./transcribe.ts";
 import { nanoAgents, type Config } from "./config.ts";
 import { ProjectFiles, registerFileRoutes, sendFile } from "./files.ts";
 import { ProjectHistory, registerHistoryRoutes } from "./project-history.ts";
@@ -235,7 +236,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     for (const ws of clients) ws.close();
   });
 
-  app.get("/api/health", async () => ({ ok: true, version: VERSION }));
+  // 1.0.0 item 22: off until the config names the service.
+  const { url: whisper, tokenFile } = config.transcription;
+  const transcriber = whisper && tokenFile ? new Transcriber(whisper, tokenFile) : null;
+  app.addHook("onClose", async () => transcriber?.close());
+
+  app.get("/api/health", async () => ({ ok: true, version: VERSION, transcription: !!transcriber }));
   app.get("/api/status", async () => ({ identities: bridge.status() }));
 
   app.get<{ Params: { id: string } }>("/api/identities/:id/chats", async (req) => ({ chats: await bridge.get(req.params.id).chats() }));
@@ -306,6 +312,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser("*", { parseAs: "buffer", bodyLimit: UPLOAD_LIMIT }, (_req, body, done) => done(null, body));
+    scope.post("/api/transcriptions", { bodyLimit: TRANSCRIBE_LIMIT }, async (req, reply) => {
+      if (!transcriber) return reply.code(404).send({ error: "transcription is not set up" });
+      const body = req.body as unknown;
+      if (!Buffer.isBuffer(body) || !body.length) return reply.code(400).send({ error: "the recording is empty" });
+      const id = transcriber.start(body, audioFormat(String(req.headers["content-type"] ?? "")));
+      return id ? { id } : reply.code(429).send({ error: "too many recordings wait to be transcribed" });
+    });
     scope.post<{ Params: { id: string; chat: string }; Querystring: { name?: string; voice?: string } }>("/api/identities/:id/chats/:chat/files", { bodyLimit: UPLOAD_LIMIT }, async (req, reply) => {
       const body = req.body as unknown;
       if (!Buffer.isBuffer(body) || !body.length) return reply.code(400).send({ error: "the file is empty" });
@@ -330,6 +343,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       }
     });
   });
+
+  app.get<{ Params: { id: string } }>("/api/transcriptions/:id", async (req, reply) =>
+    transcriber?.view(req.params.id) ?? reply.code(404).send({ error: "the transcription is gone; try again" }));
+  app.delete<{ Params: { id: string } }>("/api/transcriptions/:id", async (req) => { transcriber?.drop(req.params.id); return { ok: true }; });
 
   // A message's file, fetched from the daemon once and kept; byte ranges for the phone's audio player.
   const files = join(config.dataDir, "files");

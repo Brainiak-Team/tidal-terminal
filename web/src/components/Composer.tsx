@@ -5,6 +5,7 @@ import { enterSends } from "../lib/delivery.ts";
 import { clock, IDLE, step, VOICE_LIMIT_MS, voiceHold, type Effect, type Gesture, type Voice } from "../lib/gesture.ts";
 import { draftText } from "../lib/outbox.ts";
 import type { Mark } from "../lib/marks.ts";
+import { canTranscribe, joined } from "../lib/transcribe.ts";
 import { useVoice } from "../lib/voice.ts";
 import { SendSwitcher } from "./SendSwitcher.tsx";
 
@@ -32,12 +33,17 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
   // 1.0.0 item 21: what is not sent yet stays with its chat on this device, text and recording.
   const draft = `${identity}/${chat}`;
   const [text, write] = useState(() => draftText.get(draft));
-  const setText = (t: string) => { write(t); draftText.set(draft, t); };
+  const box = useRef(text);
+  const setText = (t: string) => { box.current = t; write(t); draftText.set(draft, t); };
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const voice = useVoice(draft, onVoice, newest);
+  const voice = useVoice(draft, onVoice, newest, (t) => setText(joined(box.current, t)));
+  // Item 22: a swipe left does nothing while this Tidal has no transcription.
+  const [transcribes, setTranscribes] = useState(false);
+  useEffect(() => { let on = true; void canTranscribe().then((y) => { if (on) setTranscribes(y); }); return () => { on = false; }; }, []);
+  const busyNote = voice.transcribing !== null;
   const recording = voice.voice.mode !== "off";
   useEffect(() => { onBegan(voice.began); return () => onBegan(null); }, [voice.began]);
   // 0.4.2: the tag list works from the keyboard (arrows, Enter or Tab, Escape) and each whole row picks.
@@ -94,6 +100,7 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
     if (effect === "voice-pause") voice.pause();
     if (effect === "voice-send") voice.send();
     if (effect === "voice-discard") voice.discard();
+    if (effect === "voice-transcribe" && transcribes) voice.transcribe();
   };
 
   const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -112,7 +119,7 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
     sendText();
   };
 
-  const status = voice.error ?? error ?? busy;
+  const status = voice.error ?? error ?? busy ?? (busyNote ? `transcribing ${clock(voice.transcribing! * 1000)}` : null);
   return (
     <div className={`composer${touch ? " touch" : ""}`}>
       {status && <div className={`cstatus${voice.error || error ? " err" : ""}`} role="status">{status}</div>}
@@ -134,26 +141,26 @@ export function Composer({ identity, chat, label, touch, returnSends, sending, o
           ))}
         </div>
       )}
-      <div className={`compose${recording ? ` talk ${voice.voice.mode}` : ""}`}>
+      <div className={`compose${recording ? ` talk ${voice.voice.mode}${busyNote ? " busy" : ""}` : ""}`}>
         {/* Item 8: the box fills as the limit nears; the fill and its pulse stand still while paused (item 25). */}
         {recording && <div className="talk-fill" aria-hidden="true" data-testid="talk-fill" style={{ "--p": Math.min(1, voice.elapsed / VOICE_LIMIT_MS) } as CSSProperties}><i /></div>}
         <button className="ib attach" onClick={() => picker.current?.click()} aria-label="Attach files" title="Attach files">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
         </button>
         <input ref={picker} type="file" multiple hidden onChange={(e) => void attach(e.target.files)} data-testid="file-input" />
-        <textarea ref={input} rows={1} value={text} placeholder={touch && recording ? (voice.voice.mode === "recording" ? "Message" : voice.voice.mode === "paused" ? "Paused" : "Held") : `Message ${label}`} aria-label={`Message ${label}`}
+        <textarea ref={input} rows={1} value={text} placeholder={touch && recording ? (voice.voice.mode === "recording" ? "Message" : voice.voice.mode === "paused" ? "Paused" : busyNote ? "Transcribing" : "Held") : `Message ${label}`} aria-label={`Message ${label}`}
           onChange={(e) => { setText(e.target.value); setActive(0); }} onKeyDown={key} />
-        {(!touch || recording) && <RecordButton touch={touch} mode={voice.voice.mode} elapsed={voice.elapsed} onEffect={act} />}
+        {(!touch || recording) && <RecordButton touch={touch} mode={voice.voice.mode} transcribes={transcribes} busy={busyNote} elapsed={voice.elapsed} onEffect={act} />}
         {!touch && <button className="primary send" onClick={sendText} disabled={!text.trim()}>Send</button>}
       </div>
-      {touch && <SendSwitcher sending={sending} mode={voice.voice.mode} text={!!text.trim()} onEffect={act} />}
+      {touch && <SendSwitcher sending={sending} mode={voice.voice.mode} transcribes={transcribes} text={!!text.trim()} onEffect={act} />}
     </div>
   );
 }
 
-/** The recording pill, on the phone only while a note records (item 27). Laptop voice (§7): hold to record; stays on after release; drag up to send, down to discard; Enter / Escape too. A click pauses and goes on (1.0.0 item 25). */
-function RecordButton({ touch, mode, elapsed, onEffect }: {
-  touch: boolean; mode: Voice["mode"]; elapsed: number; onEffect: (e: Exclude<Effect, null | "radial">) => void;
+/** The recording pill, on the phone only while a note records (item 27). Laptop voice (§7): hold to record; stays on after release; drag up to send, down to discard, left to turn it into text (item 22); Enter, Escape and the left arrow too. A click pauses and goes on (1.0.0 item 25). */
+function RecordButton({ touch, mode, transcribes, busy, elapsed, onEffect }: {
+  touch: boolean; mode: Voice["mode"]; transcribes: boolean; busy: boolean; elapsed: number; onEffect: (e: Exclude<Effect, null | "radial">) => void;
 }) {
   const recording = mode !== "off";
   const g = useRef<Gesture>(IDLE);
@@ -166,7 +173,7 @@ function RecordButton({ touch, mode, elapsed, onEffect }: {
     // The machine's hold (it opens the radial on the glow) is what starts a note on this button.
     if (out === "radial") { g.current = voiceHold(x, y, performance.now()); onEffect("voice-start"); }
     else if (out === "pulse") { setHint(true); setTimeout(() => setHint(false), 1600); }
-    else if (out === "voice-send" || out === "voice-discard" || out === "voice-pause") onEffect(out);
+    else if (out === "voice-send" || out === "voice-discard" || out === "voice-pause" || out === "voice-transcribe") onEffect(out);
   };
   const down = (e: PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
@@ -179,13 +186,15 @@ function RecordButton({ touch, mode, elapsed, onEffect }: {
     if (!recording) return;
     if (e.key === "Enter") { e.preventDefault(); onEffect("voice-send"); }
     if (e.key === "Escape") { e.preventDefault(); onEffect("voice-discard"); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); onEffect("voice-transcribe"); }
   };
+  const left = transcribes ? ", left to transcribe" : "";
   return (
     <button
       className={`rec-btn${recording ? ` rec ${mode}` : ""}`}
       data-testid="record"
-      aria-label={recording ? "Voice note: click to pause or go on, drag up or Enter to send, drag down or Escape to discard" : "Hold to record a voice note"}
-      title={recording ? mode === "held" ? "Drag up to send, down to discard" : `Click to ${mode === "paused" ? "go on" : "pause"}, drag up to send, down to discard` : "Hold to record"}
+      aria-label={recording ? "Voice note: click to pause or go on, drag up or Enter to send, drag down or Escape to discard" + (transcribes ? ", drag left or Left arrow to transcribe" : "") : "Hold to record a voice note"}
+      title={recording ? mode === "held" ? `Drag up to send, down to discard${left}` : `Click to ${mode === "paused" ? "go on" : "pause"}, drag up to send, down to discard${left}` : "Hold to record"}
       onPointerDown={down}
       onPointerMove={(e) => feed("move", e.clientX, e.clientY)}
       onPointerUp={(e) => feed("up", e.clientX, e.clientY)}
@@ -196,7 +205,7 @@ function RecordButton({ touch, mode, elapsed, onEffect }: {
       onClick={(e) => { if (e.detail === 0) onEffect(recording ? "voice-pause" : "voice-start"); }}
     >
       {recording
-        ? <span className="rec-time mono" role="timer"><i className="rec-dot" aria-hidden="true" />{clock(elapsed)}{!touch && <>{mode !== "recording" && ` · ${mode}`} <span className="arrows" aria-hidden="true">↑↓</span></>}</span>
+        ? <span className="rec-time mono" role="timer"><i className="rec-dot" aria-hidden="true" />{clock(elapsed)}{!touch && <>{busy ? " · transcribing" : mode !== "recording" && ` · ${mode}`} <span className="arrows" aria-hidden="true">{transcribes && !busy ? "←" : ""}↑↓</span></>}</span>
         : <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="1.5" width="5" height="9" rx="2.5" /><path d="M3 8a5 5 0 0 0 10 0M8 13v2" /></svg>}
       {hint && <span className="hint">hold to record</span>}
     </button>

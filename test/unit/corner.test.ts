@@ -28,11 +28,11 @@ describe("1.0.0 the corner while a voice note records (item 27)", () => {
     expect(finger(false, 0, 60)).toEqual(["voice-discard"]);
   });
 
-  it("a tap pauses; a hold and a sideways swipe do nothing", () => {
+  it("a tap pauses; a hold and a swipe to the right do nothing", () => {
     for (const text of [true, false]) {
       expect(finger(text, 0, 0)).toEqual(["voice-pause"]);
       expect(finger(text, 0, 0, 500)).toEqual([]);
-      expect(finger(text, -60, 0)).toEqual([]);
+      expect(finger(text, 60, 0)).toEqual([]);
     }
   });
 });
