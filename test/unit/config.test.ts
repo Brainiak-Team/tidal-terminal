@@ -3,7 +3,7 @@ import { resolveConfig, type Config } from "../../server/config.ts";
 
 const load = (raw: object) => resolveConfig({ allowedLogin: "me@example.com", ...raw } as Partial<Config>, "/base");
 const address = "https://tidal.example.ts.net";
-const previews = { port: 8741, address: "https://tidal.example.ts.net:8741" };
+const previews = { port: 9443, address: "https://tidal.example.ts.net:9443" };
 
 describe("1.0.0 settings", () => {
   it("are off when absent", () => {
@@ -19,8 +19,8 @@ describe("1.0.0 settings", () => {
   it.each([
     ["half a transcription", { transcription: { url: "http://127.0.0.1:9000/transcribe" } }],
     ["a transcription address that is none", { transcription: { url: "whisper", tokenFile: "token" } }],
-    ["half a preview", { address, previews: { port: 8741 } }],
-    ["previews on Tidal's own address", { address, previews: { port: 8741, address } }],
+    ["half a preview", { address, previews: { port: 9443 } }],
+    ["previews on Tidal's own address", { address, previews: { port: 9443, address } }],
     ["previews on Tidal's own port", { address, previews: { ...previews, port: 8740 } }],
     ["previews without Tidal's own address", { previews }],
     ["an address with a path", { address: address + "/chats" }],

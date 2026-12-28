@@ -11,7 +11,7 @@ import { SwitchStore } from "../../server/switches.ts";
 import { tempHome } from "./helpers.ts";
 
 /** 1.0.0 item 24: the agents' finished pages. */
-const LOGIN = "mainiak@example.com", TIDAL = "https://tidal.example", ADDRESS = "https://tidal.example:8741";
+const LOGIN = "mainiak@example.com", TIDAL = "https://tidal.example", ADDRESS = "https://tidal.example:9443";
 let t: ReturnType<typeof tempHome>, previews: Previews, app: FastifyInstance, switches: SwitchStore;
 const at = (...p: string[]) => join(t.home, "mirrors", "alleniak", ".tidal", "previews", ...p);
 const put = (path: string, text = "x") => { mkdirSync(dirname(at(path)), { recursive: true }); writeFileSync(at(path), text); };

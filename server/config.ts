@@ -86,7 +86,7 @@ export interface Config {
 /** An address as a browser names it in `Origin`: scheme, host and port, nothing after. */
 function origin(name: string, value: string): string {
   let url: URL;
-  try { url = new URL(value); } catch { throw new Error(`config: ${name} must be an address such as https://name:8741`); }
+  try { url = new URL(value); } catch { throw new Error(`config: ${name} must be an address such as https://name:9443`); }
   if (!/^https?:$/.test(url.protocol) || url.pathname !== "/" || url.search || url.hash || url.username) throw new Error(`config: ${name} must be an address with nothing after the host`);
   return url.origin;
 }

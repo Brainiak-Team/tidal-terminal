@@ -41,7 +41,7 @@
     "tokenFile": "<a file holding only the token>"
   },
   "previews": {
-    "port": 8741,
-    "address": "https://my-machine.my-tailnet.ts.net:8741"
+    "port": 9443,
+    "address": "https://my-machine.my-tailnet.ts.net:9443"
   }
 }

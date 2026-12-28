@@ -73,7 +73,7 @@ describe("server process (T1)", () => {
       const port = 20000 + Math.floor(Math.random() * 20000), second = port + 1;
       const configFile = join(t.home, "tidal.config.json");
       writeFileSync(configFile, JSON.stringify({
-        allowedLogin: LOGIN, port, dataDir: "data", address: "https://tidal.example", previews: { port: second, address: "https://tidal.example:8741" },
+        allowedLogin: LOGIN, port, dataDir: "data", address: "https://tidal.example", previews: { port: second, address: "https://tidal.example:9443" },
         ghostly: { bin: FAKE_BIN, home: t.home, identities: [{ id: "a", profile: "a" }] }, standing: { identity: "a", agents: [{ id: "alleniak", glyph: "al", chat: "c1" }] },
         projects: { dir: "Projects" }, mirrors: { dir: "mirrors" },
       }));
