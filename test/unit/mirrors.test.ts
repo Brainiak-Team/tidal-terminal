@@ -277,8 +277,14 @@ describe("mirrors (0.4.0 P2 B2–B3)", () => {
       const access = s.m("regalis", "_access.md");
       expect(readFileSync(access, "utf8")).toMatch(/\| TT \| Read-only \|[\s\S]*\| TT\/U \| Read-only \|/);
       expect(statSync(access).mode & 0o222).toBe(0);
+      expect(readFileSync(access, "utf8")).not.toMatch(/preview/i);
+      s.mirrors.previews = true;
+      s.mirrors.outside("regalis");
+      expect(readFileSync(access, "utf8")).toContain("`.tidal/previews/<project folder>/<page name>/`");
       s.switches.clearTightened("regalis", "TT");
       force(s.m("regalis", "TT", "plan.md"), "x\n");
+      mkdirSync(s.m("regalis", ".tidal", "previews", "TT", "Site"), { recursive: true });
+      writeFileSync(s.m("regalis", ".tidal", "previews", "TT", "Site", "index.html"), "a page");
       s.mirrors.turnEnd("regalis");
       const lines = readFileSync(s.m("regalis", ".tidal", "notes.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
       expect(lines.at(-1).text).toMatch(/Read-only/);

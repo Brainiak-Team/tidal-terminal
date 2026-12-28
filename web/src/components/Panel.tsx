@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type AgentView, type FileList, type HeaderProject, type PanelView, type SlotView } from "../lib/api.ts";
 import { FilesTab, Shelf } from "./Files.tsx";
 import { Glyph } from "./Glyph.tsx";
+import { Previews } from "./Previews.tsx";
 import { Slot } from "./Slot.tsx";
 import { statusLabel } from "../lib/glyphs.ts";
 import { SpecPanel } from "./SpecPanel.tsx";
@@ -51,6 +52,7 @@ export function Panel({ project, agent, projects = [], rev, compact, onError, on
         {v?.slots.map((s) => <SlotCard key={`${project}/${s.file}`} slot={s} compact={compact} run={run} project={project} canFeature={v.slots.filter((x) => x.featured).length < v.maxFeatured} />)}
         {!!v?.over.length && <p className="muted pn-over" data-testid="panel-over">{v.over.length} more {v.over.length === 1 ? "slot is" : "slots are"} waiting for room.</p>}
       </div>}
+      {!agent && <Previews project={project} rev={rev} />}
       {!agent && <Shelf list={list} onOpen={() => setTab("files")} />}
       {v && !v.fabrication && <Limit key={v.limit} view={v} onSet={(n) => run(api.panelLimit(project, n))} />}
       </>}

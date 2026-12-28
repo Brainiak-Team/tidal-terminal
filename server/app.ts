@@ -11,6 +11,7 @@ import { nanoAgents, type Config } from "./config.ts";
 import { ProjectFiles, registerFileRoutes, sendFile } from "./files.ts";
 import { ProjectHistory, registerHistoryRoutes } from "./project-history.ts";
 import { installGate } from "./gate.ts";
+import type { Previews } from "./previews.ts";
 import type { Bridge, IdentityStatus, Message } from "./ghostly/bridge.ts";
 import { bare } from "./guests.ts";
 import type { CommitOnSend } from "./commit-on-send.ts";
@@ -50,6 +51,8 @@ export interface AppDeps {
   switches?: SwitchDeps;
   /** 1.0.0: commits his outstanding edits before a message leaves (item 4). */
   commitOnSend?: CommitOnSend;
+  /** 1.0.0: the agents' finished pages (item 24). Absent = off. */
+  previews?: Previews;
 }
 
 /** Largest upload from the composer (D7): files and voice notes. */
@@ -378,6 +381,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const held = new ProjectFiles(deps.switches.store), panel = deps.switches.panel;
     held.onWrite = () => panel?.onWrite?.(); // out to the agents' folders, like any change of Mainiak's
     registerFileRoutes(app, held, chatFile, changed);
+    app.get<{ Params: { project: string } }>("/api/projects/:project/previews", async (req) => (await deps.previews?.list(req.params.project)) ?? { on: false, pages: [] });
     registerHistoryRoutes(app, new ProjectHistory(deps.switches.store));
   }
 

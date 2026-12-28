@@ -7,6 +7,7 @@ import type { ProjectChat } from "../../../server/chats.ts";
 import type { PanelView, SlotView } from "../../../server/panel.ts";
 import type { DeletedList, FileHistory, FileKind, FileList, FileVersion, ProjectFile } from "../../../server/files.ts";
 import type { Behind } from "./behind.ts";
+import type { PreviewList } from "../../../server/previews.ts";
 import type { Command } from "../../../server/commands.ts";
 import type { TranscriptView } from "../../../server/transcribe.ts";
 import type { MergeView } from "../../../server/mirrors.ts";
@@ -19,7 +20,7 @@ export interface GuestView { calls: GuestCall[]; eligible: string[] }
 export interface SidebarChat extends ProjectChat { frozen: boolean; lastMessageAt: number }
 export interface SidebarData { order: string[]; archivedProjects: string[]; chats: SidebarChat[]; seen: Record<string, number> }
 
-export type { Command, MergeView, DeletedList, FileHistory, FileVersion, FileKind, FileList, ProjectFile, PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
+export type { Command, MergeView, DeletedList, FileHistory, FileVersion, FileKind, FileList, PreviewList, ProjectFile, PanelView, SlotView, AgentView, HeaderProject, SwitchState, IdentityStatus, Message, MessageFile, Reaction, StreamMessage };
 export type { ChangedFile, FileChangeView, ProjectChange, ProjectLog } from "../../../server/project-history.ts";
 import type { FileChangeView, ProjectLog } from "../../../server/project-history.ts";
 /** A message as the chat shows it: from history, or `local`, a send history does not hold yet (D1). */
@@ -48,6 +49,7 @@ export const api = {
   panelLimit: (project: string, slots: number) => call<PanelView>(`/api/projects/${encodeURIComponent(project)}/panel`, json("PUT", { slots })),
   setSlot: (project: string, file: string, change: { title?: string; featured?: boolean; locked?: boolean }) => call<PanelView>(slotPath(project, file), json("PUT", change)),
   tick: (project: string, file: string, index: number, text: string, done: boolean) => call<PanelView>(`${slotPath(project, file)}/tick`, json("POST", { index, text, done })),
+  previews: (project: string) => call<PreviewList>(`/api/projects/${encodeURIComponent(project)}/previews`),
   files: (project: string) => call<FileList>(`/api/projects/${encodeURIComponent(project)}/files`),
   deletedFiles: (project: string) => call<DeletedList>(`/api/projects/${encodeURIComponent(project)}/files/deleted`),
   fileHistory: (project: string, path: string) => call<FileHistory>(`/api/projects/${encodeURIComponent(project)}/file/history?path=${encodeURIComponent(path)}`),

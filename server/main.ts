@@ -13,6 +13,7 @@ import { ChatStore, ghostlyChats } from "./chats.ts";
 import { CommitOnSend } from "./commit-on-send.ts";
 import { GuestStore } from "./guests.ts";
 import { Mirrors } from "./mirrors.ts";
+import { buildPreviews, Previews } from "./previews.ts";
 import { PanelStore } from "./panel.ts";
 import { socketLock } from "./mirror-lock.ts";
 import { SwitchStore } from "./switches.ts";
@@ -150,7 +151,16 @@ if (config.projects.dir) {
   }
 }
 
-const app = await buildApp({ config, db, bridge, metrics, status, commitOnSend: commitOnSend ?? undefined, switches: switches && projectStore ? { store: projectStore, switches, setup: setup ?? undefined, chats: chats ?? undefined, guests: guests ?? undefined, mirrors: mirrors ?? undefined, panel: panel ?? undefined } : undefined, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
+// 1.0.0 item 24: finished pages, served from a second port and address of their own.
+let previews: Previews | null = null;
+if (config.previews.address && mirrors && switches && projectStore) {
+  const m = mirrors;
+  m.previews = true;
+  previews = new Previews({ address: config.previews.address, dir: (agent) => m.dir(agent), agents: () => nano.map((a) => a.id), store: projectStore, switches });
+}
+const pages = previews && buildPreviews(previews, { allowedLogin: config.allowedLogin, trustedProxies: config.trustedProxies, db, address: config.address! });
+
+const app = await buildApp({ config, previews: previews ?? undefined, db, bridge, metrics, status, commitOnSend: commitOnSend ?? undefined, switches: switches && projectStore ? { store: projectStore, switches, setup: setup ?? undefined, chats: chats ?? undefined, guests: guests ?? undefined, mirrors: mirrors ?? undefined, panel: panel ?? undefined } : undefined, webDir: resolve(import.meta.dirname, "../web/dist"), logger: true });
 
 page = () => app.projectsChanged();
 if (watcher) watcher.onProjects = () => page();
@@ -181,6 +191,7 @@ const shutdown = async (signal: string) => {
   if (sweep) clearInterval(sweep);
   sync?.stop();
   watcher?.stop();
+  await pages?.close();
   await app.close();
   await bridge.stop();
   db.close();
@@ -190,6 +201,8 @@ process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 
 await app.listen({ host: config.host, port: config.port });
+// Tidal runs without previews when their port is taken.
+await pages?.listen({ host: config.host, port: config.previews.port! }).then(() => { previews!.up = true; }, (err) => app.log.error({ err }, "previews are off: their port could not be opened"));
 await bridge.start();
 // 0.4.0 P4 D1: channels for agents already in projects; switch changes keep them in step after this.
 void guests?.sync().catch((err) => guests!.emit("error", err));

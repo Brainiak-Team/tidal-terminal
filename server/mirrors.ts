@@ -30,6 +30,8 @@ import type { SwitchState, SwitchStore } from "./switches.ts";
 /** Files the server keeps at the mirror root; never synced in. */
 export const ACCESS_FILE = "_access.md";
 export const SERVER_DIR = ".tidal";
+/** 1.0.0 item 24: finished pages an agent wants seen, in its own folder but outside every project. */
+export const PREVIEW_DIR = `${SERVER_DIR}/previews`;
 export const NOTES_FILE = "notes.jsonl";
 const STATE_TEXT = { direct: "Direct", approval: "Approval", readonly: "Read-only", off: "Off" } as const;
 
@@ -100,6 +102,9 @@ export class Mirrors {
 
   /** D5 locks. Tests and dev default to chmod; the host passes `socketLock()` (main.ts). */
   readonly lock: MirrorLock;
+
+  /** Tidal shows page previews, so `_access.md` says where they go. */
+  previews = false;
 
   constructor(root: string, db: Db, store: ProjectStore, switches: SwitchStore, now: () => number = Date.now, lock?: MirrorLock) {
     this.root = root;
@@ -399,8 +404,8 @@ export class Mirrors {
   private changes(agent: string, projects: Project[]): Array<{ path: string; base: string | null; current: string | null; pending: string | null }> {
     const recorded = new Map((this.db.prepare("SELECT path, hash, pending FROM mirror_files WHERE agent = ?").all(agent) as Array<{ path: string; hash: string | null; pending: string | null }>).map((r) => [r.path, r]));
     const seen = new Map<string, string>();
-    for (const path of walk(this.dir(agent))) {
-      if (path === ACCESS_FILE || path === SERVER_DIR || path.startsWith(`${SERVER_DIR}/`)) continue;
+    for (const path of walk(this.dir(agent), SERVER_DIR)) {
+      if (path === ACCESS_FILE || path === SERVER_DIR) continue;
       seen.set(path, blobId(readFileSync(join(this.dir(agent), path))));
     }
     const out: Array<{ path: string; base: string | null; current: string | null; pending: string | null }> = [];
@@ -646,6 +651,10 @@ export class Mirrors {
       "",
       `Your standing chat's panel: \`${own}\`, one Markdown file per slot. Nothing else in that folder is kept.`,
       "",
+      ...(this.previews ? [
+        `Page previews: \`${PREVIEW_DIR}/<project folder>/<page name>/\`, with the page's \`index.html\` directly in it. The project folder is as in the table above, and the page name is what the user sees. A preview needs no approval and is never committed.`,
+        "",
+      ] : []),
       "Direct: your edits are committed at the end of your turn. Approval: your edits wait for review. Read-only: edits are not kept.",
       "",
     ].join("\n");
@@ -730,13 +739,14 @@ export function ownerOf(path: string, projects: Project[]): Project | undefined 
   return best && isStanding(best.name) && slotFile(best, path) === null ? undefined : best;
 }
 
-/** Files under `dir`, relative, "/"-separated. Symlinks are skipped. */
-function walk(dir: string): string[] {
+/** Files under `dir`, relative, "/"-separated. Symlinks are skipped, and so is the folder `skip` at the top. */
+function walk(dir: string, skip?: string): string[] {
   const out: string[] = [];
   const visit = (d: string) => {
     let names: string[];
     try { names = readdirSync(d); } catch { return; }
     for (const n of names) {
+      if (n === skip && d === dir) continue;
       const p = join(d, n);
       const st = lstatSync(p);
       if (st.isSymbolicLink()) continue;
