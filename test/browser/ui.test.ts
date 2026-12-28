@@ -255,9 +255,13 @@ describe("T17 send-switcher", () => {
     // Hold: the radial; release on Agents opens the drawer.
     await page.mouse.move(x, y); await page.mouse.down();
     await page.waitForSelector(".radial", { timeout: 2000 });
-    expect(await page.$$eval(".radial .opt", (o) => o.map((e) => e.textContent))).toEqual(["Voice", "Agents", "Chat"]);
+    expect(await page.$$eval(".radial .opt", (o) => o.map((e) => [(e as HTMLElement).dataset.opt, !!e.querySelector("svg"), e.textContent]))).toEqual([["voice", true, ""], ["agents", true, ""], ["chat", true, ""]]); // images, no words (1.0.0 item 23)
     await page.mouse.move(x - 55, y - 55, { steps: 4 });
-    expect(await page.$eval(".radial .opt.on", (e) => e.textContent)).toBe("Agents");
+    expect(await page.$eval(".radial .opt.on", (e) => (e as HTMLElement).dataset.opt)).toBe("agents");
+    await pause(300);
+    const [bloom, corner] = await page.evaluate(() => ["[data-testid=bloom]", "[data-testid=switcher]"].map((q) => { const r = document.querySelector(q)!.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width }; }));
+    expect(bloom.w).toBeGreaterThan(corner.w * 1.5);
+    expect(Math.abs(bloom.x - corner.x) + Math.abs(bloom.y - corner.y)).toBeLessThan(2);
     await shot(page, "t17-radial");
     await page.mouse.up();
     expect(await page.$(".radial")).toBeNull();
@@ -533,6 +537,48 @@ describe("T15 (D11) floating composer", () => {
         expect(clear.last).toBeLessThanOrEqual((press ? Math.min(clear.pill, clear.glow) : clear.pill) + 1);
       }
       await shot2(page, `t15-d11-${name}`);
+    });
+  }
+});
+
+describe("1.0.0 the corner glow and the list (items 5, 14)", () => {
+  for (const [name, size] of [["phone", { width: 390, height: 844 }], ["tablet", { width: 1280, height: 800 }]] as const) {
+    it(`${name}: my newest message and the scroll bar stay above the glow`, async () => {
+      const page = await open({ ...size, touch: true });
+      for (let i = 0; i < 14; i++) await receive("c5", `Line ${i}\n\nof a long conversation\n\nthat scrolls.`);
+      if (name === "phone") await choose(page, "crispatus"); else await page.click('.strip .ag[data-agent="crispatus"]');
+      await page.waitForFunction(() => document.querySelector(".chat .msgs")!.textContent!.includes("Line 13"));
+      await page.type(".compose textarea", "Mine, on the right");
+      const sw = (await (await page.$("[data-testid=switcher]"))!.boundingBox())!;
+      const x = sw.x + sw.width * 0.32, y = sw.y + sw.height * 0.32;
+      await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - 4, y - 70, { steps: 5 }); await page.mouse.up();
+      await page.waitForFunction(() => [...document.querySelectorAll(".msgs .m.me")].some((e) => e.textContent?.includes("Mine, on the right")));
+      await pause(400);
+      const at = await page.evaluate(() => {
+        const list = document.querySelector<HTMLElement>(".chat .msgs")!, r = (q: string) => document.querySelector(q)!.getBoundingClientRect();
+        list.scrollTop = list.scrollHeight;
+        return new Promise<Record<string, unknown>>((done) => setTimeout(() => {
+          const s = r(".composer.touch .sw"), glow = s.top + s.height * 0.08, bar = r("[data-testid=own-bar]");
+          done({ glow, last: [...document.querySelectorAll(".msgs .m")].at(-1)!.getBoundingClientRect().bottom, bar: bar.bottom, height: bar.height,
+            on: document.querySelector("[data-testid=own-bar]")!.classList.contains("on"), native: getComputedStyle(list).scrollbarWidth });
+        }, 100));
+      });
+      expect(at.native).toBe("none");
+      expect(at.on).toBe(true);
+      expect(at.height).toBeGreaterThan(20);
+      expect(at.last).toBeLessThanOrEqual((at.glow as number) + 1);
+      expect(at.bar).toBeLessThanOrEqual(at.glow as number);
+      expect(at.bar).toBeGreaterThan((at.glow as number) - 30); // at the end of the list it reaches down to the glow
+      await shot(page, `100-glow-clear-${name}`);
+      await page.evaluate(() => { document.querySelector(".chat .msgs")!.scrollTop = 0; });
+      await pause(100);
+      expect(await page.evaluate(() => document.querySelector("[data-testid=own-bar]")!.getBoundingClientRect().top - document.querySelector(".chat .msgs")!.getBoundingClientRect().top)).toBeLessThan(12);
+      await page.mouse.move(x, y); await page.mouse.down();
+      await page.waitForSelector(".radial"); await pause(350);
+      await shot(page, `100-glow-menu-${name}`);
+      await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+      await shot(page, `100-glow-menu-${name}-light`);
+      await page.mouse.up();
     });
   }
 });

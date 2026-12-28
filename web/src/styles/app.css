@@ -20,7 +20,6 @@ button:disabled:hover{background:var(--raise)}
   ::-webkit-scrollbar-thumb{background:transparent;border:2px solid transparent;border-radius:999px;background-clip:padding-box;min-height:36px}
   [data-sb]::-webkit-scrollbar-thumb{background-color:var(--sb)}
   .msgs::-webkit-scrollbar-track{margin-bottom:var(--sb-clear,0px)}
-  .chat:has(.composer.touch) .msgs{--sb-clear:var(--glow-h,0px)}
   @supports not selector(::-webkit-scrollbar){*{scrollbar-width:thin;scrollbar-color:transparent transparent}[data-sb=on]{scrollbar-color:var(--sb) transparent}}
 }
 
@@ -187,8 +186,17 @@ button:disabled:hover{background:var(--raise)}
 /* on wide touch screens (tablet landscape) the glow sits in the chat pane's corner */
 .app.wide .composer.touch .sw{right:-190px;bottom:-190px}
 .radial{position:fixed;inset:0;z-index:40;pointer-events:none}
-.radial .opt{position:absolute;transform:translate(-50%,-50%);font:600 13px var(--sans);padding:9px 16px;border-radius:999px;background:var(--panel);color:var(--ink);box-shadow:var(--soft);border:1px solid var(--line)}
-.radial .opt.on{background:var(--ink);color:var(--ground);border-color:var(--ink)}
+/* 1.0.0 item 23: while the corner is held its glow grows over the text box and the newest messages; the choices are images in it */
+.radial{--glow:var(--signal)}.radial.rec{--glow:var(--l-down)}
+.radial .bloom{position:absolute;width:680px;height:680px;margin:-340px 0 0 -340px;border-radius:50%;animation:bloom .24s ease-out;
+  background:radial-gradient(circle closest-side,color-mix(in srgb,var(--glow) 82%,transparent) 0,color-mix(in srgb,var(--glow) 58%,transparent) 32%,color-mix(in srgb,var(--glow) 30%,transparent) 60%,color-mix(in srgb,var(--glow) 9%,transparent) 82%,transparent 100%)}
+[data-theme=light] .radial .bloom{background:radial-gradient(circle,var(--ink) 1.4px,transparent 1.8px) 0 0/7px 7px,var(--frame);
+  -webkit-mask:radial-gradient(circle closest-side,#000 0,rgba(0,0,0,.8) 40%,rgba(0,0,0,.45) 66%,transparent 100%);mask:radial-gradient(circle closest-side,#000 0,rgba(0,0,0,.8) 40%,rgba(0,0,0,.45) 66%,transparent 100%)}
+@keyframes bloom{from{transform:scale(.5);opacity:.3}}
+[data-motion=reduce] .radial :is(.bloom,.opt){animation:none;transition:none}
+.radial .opt{position:absolute;width:56px;height:56px;margin:-28px 0 0 -28px;display:grid;place-items:center;border-radius:50%;background:var(--panel);color:var(--ink);box-shadow:var(--soft);transition:transform .12s ease-out;animation:fade .2s ease-out}
+.radial .opt svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.radial .opt.on{background:var(--ink);color:var(--ground);transform:scale(1.2)}
 .radial .origin{position:absolute;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;border:1.5px dashed var(--line-hi)}
 
 /* drawer (D47, WF 22) */
@@ -217,9 +225,15 @@ button:disabled:hover{background:var(--raise)}
 .settings fieldset{border:0;display:flex;flex-direction:column;gap:6px}
 .seg{display:flex;gap:6px;flex-wrap:wrap}
 .seg button.on{background:var(--ink);color:var(--ground)}
+/* 1.0.0 item 5: touch screens draw their own bar over everything and nothing can shorten it, so it is replaced by one that ends above the glow */
+.chat:has(.composer.touch) .msgs{scrollbar-width:none}
+.chat:has(.composer.touch) .msgs::-webkit-scrollbar{display:none}
+.own-bar{position:absolute;z-index:2;right:3px;top:0;width:4px;border-radius:999px;background:color-mix(in srgb,var(--signal) 45%,var(--line-hi));opacity:0;transition:opacity .35s;pointer-events:none}
+.own-bar.on{opacity:1}
+[data-motion=reduce] .own-bar{transition:none}
 /* the last message rests above the pill and the corner glow; the composer floats over the list (D11) */
 .chat:has(.composer.touch) .msgs{padding-bottom:calc(var(--composer-h,110px) + 8px)}
-.chat:has(.composer.touch) .msgs-in:has(>.msg-wrap:last-child :is(a,button:not(:disabled))){padding-bottom:calc(var(--glow-h,0px) - var(--composer-h,0px))}
+.chat:has(.composer.touch) .msgs-in:has(>.msg-wrap:last-child :is(.m.me,a,button:not(:disabled))){padding-bottom:calc(var(--glow-h,0px) - var(--composer-h,0px))}
 
 /* ---- release 2: send feedback (D1–D8, D11), from the send-feedback mockups ---- */
 /* D11: on touch the composer floats over the bottom of the list, no band; only the pill and the glow take touches */

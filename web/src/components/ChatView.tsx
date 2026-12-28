@@ -3,6 +3,7 @@ import { api, type AgentView, type ChatMessage, type GuestView, type Message } f
 import { connecting, LATE_MS, latestPulse, seenBy } from "../lib/delivery.ts";
 import type { CornerRule } from "../lib/corner.ts";
 import { beginnings, markOf } from "../lib/marks.ts";
+import { LINGER_MS } from "../lib/scrollbars.ts";
 import { statusLabel } from "../lib/glyphs.ts";
 import { Composer } from "./Composer.tsx";
 import { Glyph } from "./Glyph.tsx";
@@ -44,7 +45,8 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
       const bottom = el.getBoundingClientRect().bottom;
       const pill = composer.querySelector(".compose")!.getBoundingClientRect(), glow = composer.querySelector(".sw")?.getBoundingClientRect();
       // 0.5.1: the newest message rests just above the text box. One with something to press rests above the glow,
-      // which would take the press (its circle covers 84% of its box).
+      // which would take the press (its circle covers 84% of its box); so does one of mine, which sits on the
+      // glow's side (1.0.0 item 14).
       el.style.setProperty("--composer-h", `${Math.ceil(bottom - pill.top)}px`);
       if (glow) el.style.setProperty("--glow-h", `${Math.ceil(bottom - glow.top - glow.height * 0.08)}px`);
       toEnd(); // the room changed under the list: a list that followed the newest message keeps following it
@@ -66,6 +68,26 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
     ro.observe(msgs);
     return () => { ro.disconnect(); msgs.style.removeProperty("--sb-clear"); };
   }, [touch]);
+
+  // 1.0.0 item 5: on touch, our own scroll bar, from the top of the list to just above the glow (or the text box in a
+  // chat without one). Shown while the list scrolls.
+  const ownBar = useRef<HTMLDivElement>(null);
+  const barTimer = useRef(0);
+  const moveBar = () => {
+    const el = list.current, bar = ownBar.current;
+    if (!el || !bar) return;
+    const style = getComputedStyle(section.current!);
+    const room = el.clientHeight - Math.max(0, parseFloat(style.getPropertyValue("--glow-h")) || 0) - 8;
+    const most = el.scrollHeight - el.clientHeight;
+    if (most <= 0 || room < 40) return bar.classList.remove("on");
+    const height = Math.max(28, (room * el.clientHeight) / el.scrollHeight);
+    bar.style.height = `${height}px`;
+    bar.style.transform = `translateY(${el.offsetTop + 4 + (room - height) * Math.min(1, Math.max(0, el.scrollTop / most))}px)`;
+    bar.classList.add("on");
+    clearTimeout(barTimer.current);
+    barTimer.current = window.setTimeout(() => bar.classList.remove("on"), LINGER_MS);
+  };
+  useEffect(() => () => clearTimeout(barTimer.current), []);
 
   const chosen = useMemo(() => {
     const out = new Map<string, string>();
@@ -94,6 +116,7 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) stick.current = true;
     else if (el.scrollTop < lastTop.current) stick.current = false;
     lastTop.current = el.scrollTop;
+    moveBar();
   };
   // After I send, the list goes to my message, wherever I was reading.
   const sendText = (text: string) => { stick.current = true; onSend(text); };
@@ -159,6 +182,7 @@ export function ChatView({ agent, identity, messages, loading, compact, touch, s
         ))}
         </div>
       </div>
+      {touch && <div className="own-bar" ref={ownBar} aria-hidden="true" data-testid="own-bar" />}
       {project && (project.archived || project.frozen)
         ? <div className="frozen-note muted" data-testid="chat-frozen">{project.archived ? "Archived: readable, no new messages. Unarchive from the sidebar." : `Frozen: ${agent.id} is Off or out of ${project.project}. Readable until switched back on.`}</div>
         : <Composer key={`${agent.id}/${agent.chat}`} identity={identity} chat={agent.chat} label={label} touch={touch} returnSends={returnSends} sending={pulse === "sending"} onSend={sendText} onVoice={sendVoice} onAgents={onAgents} onChat={onChat} tags={guests?.eligible}

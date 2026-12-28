@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
+import { CornerIcon } from "./CornerIcon.tsx";
 import { choices, cornerStep, type Corner } from "../lib/corner.ts";
 import { IDLE, RADIAL, step, type Effect, type Gesture, type GestureEvent, type Voice } from "../lib/gesture.ts";
 
 /** Where the radial options sit from the thumb, in px. */
 const REACH = 118;
+/** The middle of the glow, from the corner circle's own place on the screen. */
+const middle = (el: Element | null) => { const r = el?.getBoundingClientRect(); return r ? { left: r.left + r.width / 2, top: r.top + r.height / 2 } : undefined; };
 
 /**
  * The fused send-switcher (D48) at the bottom-right corner glow, on phone and tablet: swipe up sends, a hold opens
@@ -24,6 +27,7 @@ export function SendSwitcher({ mode, corner, sending = false, onEffect }: {
   const [pulse, setPulse] = useState(0);
   const g = useRef<Gesture>(IDLE);
   const pointer = useRef<number | null>(null);
+  const glow = useRef<HTMLDivElement>(null);
   const rec = useRef(recording);
   rec.current = recording;
   const rule = useRef<Corner | null>(null);
@@ -62,6 +66,7 @@ export function SendSwitcher({ mode, corner, sending = false, onEffect }: {
   return (
     <>
       <div
+        ref={glow}
         className={`sw${recording ? ` rec ${mode}` : ""}${sending && !recording ? " sending" : ""}${pulse ? ` pulse${pulse % 2}` : ""}`}
         data-testid="switcher"
         role="button"
@@ -72,13 +77,14 @@ export function SendSwitcher({ mode, corner, sending = false, onEffect }: {
       />
       {/* On the page itself: inside the chat, the chat's own effects would move and clip it (tablet landscape). */}
       {gesture.phase === "radial" && createPortal(
-        <div className="radial" aria-hidden="true">
+        <div className={`radial${recording ? " rec" : ""}`} aria-hidden="true">
+          <span className="bloom" data-testid="bloom" style={middle(glow.current)} />
           {(recording && rule.current ? choices(rule.current.rule) : RADIAL).map((o) => {
             const a = (o.angle * Math.PI) / 180;
             return (
               <span key={o.id} className={`opt${gesture.target === o.id ? " on" : ""}`} data-opt={o.id}
                 style={{ left: gesture.x + REACH * Math.cos(a), top: gesture.y - REACH * Math.sin(a) }}>
-                {o.label}
+                <CornerIcon id={o.id} />
               </span>
             );
           })}
