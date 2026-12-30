@@ -64,7 +64,7 @@ describe("project chats (0.4.0 P3 B1–B2)", () => {
       s.switches.add("TT", "regalis");
       const c = await s.chats.create("TT", "regalis", "Plan");
       const kick = s.sent[0].text;
-      let said: Array<{ mine: boolean; text: string; file?: boolean }> = [{ mine: true, text: kick }, { mine: false, text: "👋 joined" }, { mine: true, text: "Start with the menu." }, { mine: true, text: "voice.webm", file: true }];
+      let said: Array<{ mine: boolean; text: string; file?: boolean }> = [{ mine: true, text: kick }, { mine: false, text: "👋 joined" }, { mine: true, text: "Start with the menu." }, { mine: true, text: "voice.webm", file: true }, { mine: true, text: "⚑ Tidal: for the voice note sent with this line: began at the start; finished after regalis: “Hi”. No reply needed to this line." }];
       s.control.history = async () => said;
       expect(await s.chats.repeatKickoff(c.id)).toBe(true);
       const again = s.sent[1].text;

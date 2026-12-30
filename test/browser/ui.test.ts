@@ -861,6 +861,11 @@ describe("voice note marks after a pause", () => {
     expect(note.file!.name).toMatch(/began after peer \(where it begins\) finished after peer \(where it begins\)\./);
     await page.waitForFunction(() => /began after peer: “where it begins”/.test([...document.querySelectorAll("[data-testid=note-marks]")].at(-1)?.textContent ?? ""));
     await page.waitForSelector("[data-testid=voice-mark]");
+    // The voice add-on: the agent is told the same in a line of its own, which the page never shows.
+    await until(async () => (await raw.call<{ messages: Message[] }>("chat.history", { chat: "c5" })).messages.some((m) => /^⚑ Tidal: for the voice note .*began after peer: “where it begins”; finished/.test(m.text)), 5000, "the line for the agent");
+    await receive("c5", "heard it");
+    await page.waitForFunction(() => /heard it/.test(document.querySelector(".msgs")!.textContent!));
+    expect(await page.$eval(".msgs", (e) => /for the voice note sent/.test(e.textContent!))).toBe(false);
   });
 });
 

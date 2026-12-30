@@ -5,6 +5,7 @@ import { type ProjectStore } from "./projects.ts";
 import type { Db } from "./state.ts";
 import { SwitchError, type Switch, type SwitchState, type SwitchStore } from "./switches.ts";
 import type { GuestControl } from "./guests.ts";
+import { isVoiceLine } from "./voice-line.ts";
 
 /**
  * Project chats (0.4.0 P3 D1–D8). A project chat is its own wired conversation: a new Ghostly chat between Mainiak's
@@ -187,7 +188,7 @@ export class ChatStore extends EventEmitter {
   async repeatKickoff(id: string): Promise<boolean> {
     const chat = this.list().find((c) => c.id === id);
     if (!chat || chat.archived || this.frozen(chat) || !this.control.history || this.working(chat.owner)) return false;
-    const said = (await this.control.history(id, 50)).filter((m) => !m.text.startsWith("👋"));
+    const said = (await this.control.history(id, 50)).filter((m) => !m.text.startsWith("👋") && !(m.mine && isVoiceLine(m.text)));
     if (!said.length || said.some((m) => !m.mine) || !said[0].text.startsWith(KICKOFF_OPENING)) return false;
     const his = said.filter((m) => !m.text.startsWith(KICKOFF_OPENING));
     const texts = his.filter((m) => !m.file).map((m) => m.text.trim()).filter(Boolean), files = his.length - texts.length;
