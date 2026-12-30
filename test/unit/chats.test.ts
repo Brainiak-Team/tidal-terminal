@@ -123,6 +123,21 @@ describe("project chats (0.4.0 P3 B1–B2)", () => {
     } finally { s.done(); }
   });
 
+  it("a wiring stopped partway is taken back too, before the chat goes", async () => {
+    const s = setup();
+    try {
+      s.switches.add("TT", "regalis");
+      s.control.wire = async (owner, chat) => { s.calls.push(`wire ${owner} ${chat}`); throw new Error("timed out"); };
+      await expect(s.chats.create("TT", "regalis", "Plan")).rejects.toThrow(/timed out/);
+      expect(s.calls.slice(-3)).toEqual(["wire regalis a1", "unwire regalis a1", "remove w1 a1"]);
+      // A cleanup that fails as well still removes the chat and reports the first error.
+      s.control.unwire = async () => { throw new Error("nothing to unwire"); };
+      await expect(s.chats.create("TT", "regalis", "Plan")).rejects.toThrow(/timed out/);
+      expect(s.calls.at(-1)).toBe("remove w2 a2");
+      expect(s.chats.list()).toEqual([]);
+    } finally { s.done(); }
+  });
+
   it("a failed kickoff send undoes the row, the wiring and the chat (P3 test 2: no orphans per retry)", async () => {
     const s = setup();
     try {
