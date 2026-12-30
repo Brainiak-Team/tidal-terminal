@@ -69,6 +69,8 @@ export class ChatStore extends EventEmitter {
   /** The owner is in a turn now: the kickoff arrived, so it is not sent again. */
   working: (agent: string) => boolean = () => false;
 
+  private lastKnown: ReadonlyMap<string, number> = new Map();
+
   /** Updates whose one chat is being opened now. */
   private readonly opening = new Set<string>();
 
@@ -229,8 +231,15 @@ export class ChatStore extends EventEmitter {
     this.changed();
   }
 
-  /** Latest message per chat, for sorting (D3). */
-  lastMessages(): Promise<Map<string, number>> { return this.control.lastMessages(); }
+  /** Latest message per chat, for sorting and unread marks (D3). While they cannot be read, the last known times stand: without them every chat looks read. */
+  async lastMessages(): Promise<ReadonlyMap<string, number>> {
+    try {
+      this.lastKnown = new Map(await this.control.lastMessages());
+    } catch (err) {
+      console.warn("chats: the latest message times could not be read; the last known ones stand:", err instanceof Error ? err.message : err);
+    }
+    return this.lastKnown;
+  }
 
   /** P3 6B: when Mainiak last saw each chat, shared by every device. */
   seen(): Map<string, number> {

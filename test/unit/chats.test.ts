@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ChatError, ChatStore, kickoffText, type ChatControl } from "../../server/chats.ts";
@@ -136,6 +136,23 @@ describe("project chats (0.4.0 P3 B1–B2)", () => {
       expect(s.calls.at(-1)).toBe("remove w2 a2");
       expect(s.chats.list()).toEqual([]);
     } finally { s.done(); }
+  });
+
+  it("message times that cannot be read keep their last known values, and the error is logged", async () => {
+    const s = setup();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      s.last.set("w1", 5000);
+      expect([...await s.chats.lastMessages()]).toEqual([["w1", 5000]]);
+      const read = s.control.lastMessages;
+      s.control.lastMessages = async () => { throw new Error("no answer"); };
+      expect([...await s.chats.lastMessages()]).toEqual([["w1", 5000]]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("message times"), "no answer");
+      s.control.lastMessages = read;
+      s.last.clear();
+      s.last.set("w2", 7000);
+      expect([...await s.chats.lastMessages()]).toEqual([["w2", 7000]]);
+    } finally { warn.mockRestore(); s.done(); }
   });
 
   it("a failed kickoff send undoes the row, the wiring and the chat (P3 test 2: no orphans per retry)", async () => {
