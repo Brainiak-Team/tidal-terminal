@@ -647,6 +647,14 @@ describe("0.4.0 P1 D9 strip signals", () => {
     await until(async () => Object.fromEntries(await lights(page)).lignorum === "blockage", 5000, "blockage");
     await working("lignorum", true, "asleep");
     await page.waitForSelector('.strip .ag[data-agent="lignorum"] .glyph[data-state=sleeping]');
+    // The glyph goes unlit; the light on it keeps its colour.
+    const lit = (state: string) => page.$eval(`.strip .ag[data-agent="lignorum"] .glyph[data-state=${state}]`, (g) => [g.querySelector(":scope > svg")!, g.querySelector(".light svg")!].map((e) => { const c = getComputedStyle(e); return [c.opacity, c.filter.includes("grayscale"), c.animationName === "glyph-onoff"]; }));
+    expect(await lit("sleeping")).toEqual([["0.28", true, false], ["1", false, false]]);
+    await working("lignorum", true, "down");
+    await page.waitForSelector('.strip .ag[data-agent="lignorum"] .glyph[data-state=down]');
+    // Down, the agent has no light at all.
+    expect(await page.$('.strip .ag[data-agent="lignorum"] .glyph .light')).toBeNull();
+    await working("lignorum", false, "down");
     await working("lignorum", false, "asleep");
     await working("lignorum", false, "blocked");
     await working("picta", true, "down");
