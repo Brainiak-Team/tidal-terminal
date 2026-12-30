@@ -839,6 +839,31 @@ describe("1.0.0 talking while chatting (items 8, 25, 27)", () => {
   });
 });
 
+describe("voice note marks after a pause", () => {
+  it("phone: paused, a text sent, then the note: it still says where it began and finished", async () => {
+    const page = await open({ width: 390, height: 844, touch: true });
+    await choose(page, "crispatus");
+    await receive("c5", "where it begins");
+    await page.waitForFunction(() => /where it begins/.test(document.querySelector(".msgs")!.textContent!));
+    const at = await recordNote(page);
+    await page.mouse.up();
+    const pill = (await (await page.$("[data-testid=record]"))!.boundingBox())!, x = pill.x + pill.width / 2, y = pill.y + pill.height / 2;
+    await page.mouse.click(x, y);
+    await page.waitForSelector(".compose.paused");
+    await page.type(".compose textarea", "sent while paused");
+    const cx = at.x + 70;
+    await page.mouse.move(cx, at.y); await page.mouse.down(); await page.mouse.move(cx, at.y - 70, { steps: 5 }); await page.mouse.up();
+    await until(async () => (await history("c5")).some((m) => m.text === "sent while paused"), 5000, "the text sent");
+    await page.waitForFunction(() => /sent while paused/.test(document.querySelector(".msgs")!.textContent!));
+    const before = (await history("c5")).filter((m) => m.file?.voice).length;
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y - 70, { steps: 5 }); await page.mouse.up();
+    const note = await until(async () => { const v = (await history("c5")).filter((m) => m.file?.voice); return v.length > before ? v.at(-1) : undefined; }, 8000, "the note sent");
+    expect(note.file!.name).toMatch(/began after peer \(where it begins\) finished after peer \(where it begins\)\./);
+    await page.waitForFunction(() => /began after peer: “where it begins”/.test([...document.querySelectorAll("[data-testid=note-marks]")].at(-1)?.textContent ?? ""));
+    await page.waitForSelector("[data-testid=voice-mark]");
+  });
+});
+
 describe("1.0.0 transcription (item 22)", () => {
   const value = (p: Page) => p.$eval(".compose textarea", (e) => (e as HTMLTextAreaElement).value);
   const mode = (p: Page) => p.$eval(".compose", (e) => e.className);
